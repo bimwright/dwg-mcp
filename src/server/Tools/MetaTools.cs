@@ -128,6 +128,56 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("activate_document", request, request);
         }
 
+        [McpServerTool(Name = "dwg_get_workflow", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false), Description(
+            "List or load bundled AutoCAD workflow procedures (translate_text, review_large_drawing, safe_edit). " +
+            "Omit name to list available workflows and their one-line descriptions; pass an id, prompt name, skill name or skill:// URI to read the full procedure adapted to the active toolsets and --read-only mode. " +
+            "Read-only and server-only; never contacts AutoCAD or modifies any drawing.")]
+        public static Task<string> GetWorkflow(
+            [Description("Optional workflow id (translate_text, review_large_drawing, safe_edit), prompt name, skill name or skill:// URI. Omit to list all workflows.")] string name = null)
+        {
+            var config = ServerState.Config ?? new DwgMcpConfig();
+            var clientName = PluginClient.ResolveCurrentClientName();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                McpFeatureLogging.LogWorkflowTool(null, null, "stdio", clientName);
+                var workflows = Prompts.WorkflowCatalog.All.Select(def =>
+                {
+                    var missing = Prompts.WorkflowCatalog.GetMissingToolsets(def, config);
+                    return new
+                    {
+                        id = def.Id,
+                        skill_uri = def.SkillUri,
+                        prompt = def.PromptName,
+                        description = def.Description,
+                        available = missing.Length == 0,
+                        missing_toolsets = missing
+                    };
+                }).ToArray();
+                return Ok(new { read_only = config.ReadOnlyOrDefault, workflows });
+            }
+
+            if (!Prompts.WorkflowCatalog.TryFind(name, out var matched))
+            {
+                McpFeatureLogging.LogWorkflowTool(name, null, "stdio", clientName);
+                var available = string.Join(", ", Prompts.WorkflowCatalog.All.Select(w => w.Id));
+                return Refuse($"INVALID_ARGUMENT: Unknown workflow '{name.Trim()}'. Available: {available}.");
+            }
+
+            McpFeatureLogging.LogWorkflowTool(name, matched, "stdio", clientName);
+            var missingToolsets = Prompts.WorkflowCatalog.GetMissingToolsets(matched, config);
+            return Ok(new
+            {
+                id = matched.Id,
+                skill_uri = matched.SkillUri,
+                prompt = matched.PromptName,
+                description = matched.Description,
+                read_only = config.ReadOnlyOrDefault,
+                available = missingToolsets.Length == 0,
+                missing_toolsets = missingToolsets,
+                body = Prompts.WorkflowCatalog.RenderBody(matched, config)
+            });
+        }
+
         private static Task<string> Refuse(string error)
             => Task.FromResult(JsonConvert.SerializeObject(new McpResponse { Ok = false, Error = error }));
 

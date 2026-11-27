@@ -29,10 +29,10 @@ namespace Bimwright.Dwg.Server.Prompts
             catch (Exception) { return null; }
         }
 
-        public static string Render(string body, string[] requiredToolsets, IReadOnlyDictionary<string, string> args = null)
+        public static string Render(string body, string[] requiredToolsets, IReadOnlyDictionary<string, string> args = null, DwgMcpConfig config = null)
         {
             if (body == null) return "This prompt's body was not found in the installed server build.";
-            var enabled = ToolsetFilter.Resolve(ServerState.Config);
+            var enabled = ToolsetFilter.Resolve(config ?? ServerState.Config);
             var missing = (requiredToolsets ?? Array.Empty<string>()).Where(t => !enabled.Contains(t)).OrderBy(t => t, StringComparer.Ordinal).ToArray();
             if (missing.Length > 0) return MissingToolsetsNotice(missing, enabled);
             if (args != null)

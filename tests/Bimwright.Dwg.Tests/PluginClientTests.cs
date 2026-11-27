@@ -240,6 +240,14 @@ namespace Bimwright.Dwg.Tests
                 Assert.Equal("claude-code", PluginClient.ClientName);
                 Assert.Equal("claude-code", wireRequest?.Value<string>("client_name"));
 
+                // SDK-CLIENT-NAME: every subsequent tools/call refreshes ClientName instead of relying on stale static state.
+                PluginClient.ClientName = null;
+                wireRequest = null;
+                var second = await client.CallToolAsync("dwg_probe_client_name", cancellationToken: deadline.Token);
+                Assert.False(second.IsError == true);
+                Assert.Equal("claude-code", PluginClient.ClientName);
+                Assert.Equal("claude-code", wireRequest?.Value<string>("client_name"));
+
                 await client.DisposeAsync();
                 await host.StopAsync(deadline.Token);
             }

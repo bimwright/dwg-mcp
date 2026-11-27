@@ -19,19 +19,19 @@ namespace Bimwright.Dwg.Tests
     public class RuntimeSwitchProtocolTests
     {
         [Theory]
-        [InlineData("", 54, true, true)]
-        [InlineData("--disable-send-code", 53, false, true)]
-        [InlineData("--read-only --enable-send-code", 23, false, false)]
-        [InlineData("--toolsets all", 78, true, true)]
-        [InlineData("--toolsets all --disable-send-code", 77, false, true)]
-        [InlineData("--toolsets all --read-only --enable-send-code", 29, false, false)]
-        [InlineData("--toolsets all --disable-toolbaker", 72, true, true)]
+        [InlineData("", 55, true, true)]
+        [InlineData("--disable-send-code", 54, false, true)]
+        [InlineData("--read-only --enable-send-code", 24, false, false)]
+        [InlineData("--toolsets all", 79, true, true)]
+        [InlineData("--toolsets all --disable-send-code", 78, false, true)]
+        [InlineData("--toolsets all --read-only --enable-send-code", 30, false, false)]
+        [InlineData("--toolsets all --disable-toolbaker", 73, true, true)]
         [InlineData("--toolsets query", 12, false, false)]
-        [InlineData("--toolsets meta", 15, true, true)]
+        [InlineData("--toolsets meta", 16, true, true)]
         [InlineData("--toolsets modify", 21, false, false)]
         [InlineData("--toolsets code", 2, true, true)]
-        [InlineData("--toolsets meta,code", 15, true, true)]
-        [InlineData("--toolsets meta --disable-send-code", 14, false, true)]
+        [InlineData("--toolsets meta,code", 16, true, true)]
+        [InlineData("--toolsets meta --disable-send-code", 15, false, true)]
         [InlineData("--toolsets code --disable-send-code", 1, false, true)]
         [InlineData("--toolsets view --read-only", 3, false, false)]
         [InlineData("--toolsets block --read-only", 2, false, false)]
@@ -204,11 +204,11 @@ namespace Bimwright.Dwg.Tests
             }
         }
 
-        // SDK-UPGRADE, SDK-OLD-AND-NEW-CLIENT: server/discover (MCP 2026-07-28) delivers versions,
-        // serverInfo (_meta), <= 2 KB instructions ending with Safety & permissions, and tools/list metadata.
+        // SDK-UPGRADE, SDK-OLD-AND-NEW-CLIENT, SDK-TOOLS-SNAPSHOT: server/discover (MCP 2026-07-28) delivers versions,
+        // serverInfo (_meta), tasks/skills extensions, <= 2 KB instructions ending with Safety & permissions, and tools/list metadata.
         [Theory]
-        [InlineData("", 54)]
-        [InlineData("--read-only", 23)]
+        [InlineData("", 55)]
+        [InlineData("--read-only", 24)]
         public async Task Server_discover_negotiates_2026_07_28_and_delivers_tools_over_stdio(string flags, int expectedCount)
         {
             var root = Path.Combine(Path.GetTempPath(), "dwg-discover-" + Guid.NewGuid().ToString("N"));
@@ -245,6 +245,9 @@ namespace Bimwright.Dwg.Tests
                 var versions = ((JArray)discover["result"]["supportedVersions"]).Values<string>().ToArray();
                 Assert.Contains("2026-07-28", versions);
                 Assert.NotNull(discover["result"]?["capabilities"]?["tools"]);
+                var extensions = discover["result"]?["capabilities"]?["extensions"] as JObject;
+                Assert.NotNull(extensions?["io.modelcontextprotocol/tasks"]);
+                Assert.NotNull(extensions?["io.modelcontextprotocol/skills"]);
 
                 var serverInfo = discover["result"]?["_meta"]?["io.modelcontextprotocol/serverInfo"];
                 Assert.Equal("dwg-mcp", serverInfo?.Value<string>("name"));
@@ -260,6 +263,11 @@ namespace Bimwright.Dwg.Tests
                 var names = wireTools.Select(t => t.Value<string>("name")).ToArray();
                 Assert.Equal(expectedCount, names.Length);
                 Assert.Contains("dwg_health", names);
+                Assert.Contains("dwg_get_workflow", names);
+                // SDK-TOOLS-SNAPSHOT: verify deterministic wire registration order against a second list call.
+                var listedAgain = await Request(process, 3, "tools/list", new JObject { ["_meta"] = modernMeta });
+                var namesAgain = ((JArray)listedAgain["result"]["tools"]).Select(t => t.Value<string>("name")).ToArray();
+                Assert.Equal(names, namesAgain);
 
                 var expectedAlwaysLoad = new[] { "dwg_health", "dwg_list_available_targets", "dwg_report_task_result", "dwg_switch_target" }
                     .Where(names.Contains).ToArray();

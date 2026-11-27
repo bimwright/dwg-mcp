@@ -44,6 +44,20 @@ namespace Bimwright.Dwg.Server
             (new[] { "drawing" }, typeof(DrawingWriteTools), true, static mcp => mcp.WithTools<DrawingWriteTools>())
         };
 
+        internal static IMcpServerBuilder RegisterMcpSurface(
+            IMcpServerBuilder mcp, HashSet<string> enabled, DwgMcpConfig config, DwgTaskStore taskStore = null)
+        {
+            var sessionObserver = new McpSessionObserver("stdio");
+            mcp = McpFeatureLogging.Register(mcp, sessionObserver);
+            mcp = ResponseBudget.Register(mcp, config);
+            mcp = ToolArgumentGuard.Register(mcp);
+            mcp = DwgTaskSupport.Register(mcp, taskStore);
+            mcp = RegisterToolsets(mcp, enabled);
+            mcp.WithPrompts<Prompts.DwgPrompts>();
+            mcp = DwgSkills.Register(mcp, config, sessionObserver);
+            return mcp;
+        }
+
         private static IMcpServerBuilder RegisterToolsets(IMcpServerBuilder mcp, HashSet<string> enabled)
         {
             var toolTypes = new List<Type>(ResolveToolTypesForRegistration(enabled, ServerState.IsReadOnly));

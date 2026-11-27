@@ -19,6 +19,9 @@ namespace Bimwright.Dwg.Server
         internal static bool IsBlocked(string command, DwgMcpConfig config)
             => (config?.ReadOnlyOrDefault ?? false) && Normalize(command) != "history_drawing_key" && !ReadCommands.Contains(Normalize(command));
 
+        internal static bool IsReadOnlyCommand(string command)
+            => !string.IsNullOrWhiteSpace(command) && ReadCommands.Contains(Normalize(command));
+
         internal static IEnumerable<MethodInfo> ExposedMethods(Type type, bool readOnly)
             => SendCodePolicy.ExposedMethods(type, true)
                 .Where(method => !readOnly || method.GetCustomAttribute<McpServerToolAttribute>().ReadOnly);

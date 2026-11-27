@@ -27,12 +27,12 @@ namespace Bimwright.Dwg.Server
 
         internal const string ToolIndex =
             "Tools (dwg_; more via --toolsets all):\n"
-            + "- read: get_drawing_profile (large drawings), query_entities, get_entity_properties, list_layers\n"
+            + "- read: get_drawing_profile, query_entities, get_entity_properties, list_layers\n"
             + "- edit: create_line, create_text, insert_block, move_entities, erase_entities, update_texts\n"
             + "- text: get_selected_texts -> translate_and_rewrite\n"
             + "- view: capture_view_image -> inspect_view_region\n"
             + "- drawings: list_open_documents, open_drawing, save_drawing, export_dxf\n"
-            + "- batch_execute, send_code, run_baked_tool";
+            + "- workflows: get_workflow; batch_execute, send_code, run_baked_tool";
 
         // INSTR-SAFETY-BLOCK / FC-SRV-06 / BW-PERM-001 R-C: always the last block.
         internal const string SafetyAndPermissions =

@@ -9,7 +9,7 @@ namespace Bimwright.Dwg.Server
 {
     internal static class ToolGateway
     {
-        internal static readonly PluginClient Client = PluginClient.FromDiscoveryFile();
+        internal static PluginClient Client { get; set; } = PluginClient.FromDiscoveryFile();
 
         private static readonly object CatalogGate = new object();
         private static string _catalogKey;
@@ -29,18 +29,21 @@ namespace Bimwright.Dwg.Server
             if (SendCodePolicy.IsBlocked(toolName, pluginParams, ServerState.Config))
                 return JsonConvert.SerializeObject(new McpResponse { Ok = false, Error = SendCodePolicy.Refusal });
 
+            var taskCtx = DwgTaskContext.Current;
+            taskCtx?.ThrowIfPreDispatchCancelled();
+
             var sendOverride = SendOverride;
             if (sendOverride != null)
                 return AgentReportReminder.Default.Serialize(reportCommand ?? toolName, await sendOverride(toolName, pluginParams));
 
-            var requestId = Guid.NewGuid().ToString("N");
+            var requestId = taskCtx?.TaskId ?? Guid.NewGuid().ToString("N");
             var sw = Stopwatch.StartNew();
             ServerLogger.Default.LogStart(requestId, toolName, inputParams);
             try
             {
                 var call = Capture(toolName);
                 await EnsureCatalogAsync(call);
-                var resp = await Client.SendBoundAsync(toolName, pluginParams, requestId, call);
+                var resp = await Client.SendBoundAsync(toolName, pluginParams, requestId, call, bindTask: taskCtx != null);
                 sw.Stop();
                 ServerLogger.Default.LogFinish(requestId, toolName, resp.Ok, sw.ElapsedMilliseconds, resp.Error);
                 return AgentReportReminder.Default.Serialize(reportCommand ?? toolName, resp);
@@ -61,13 +64,16 @@ namespace Bimwright.Dwg.Server
             if (SendCodePolicy.IsBlocked(toolName, pluginParams, ServerState.Config))
                 return new McpResponse { Ok = false, Error = SendCodePolicy.Refusal };
 
+            var taskCtx = DwgTaskContext.Current;
+            taskCtx?.ThrowIfPreDispatchCancelled();
+
             var sendOverride = SendOverride;
             if (sendOverride != null)
                 return await sendOverride(toolName, pluginParams);
 
             var call = Capture(toolName);
             await EnsureCatalogAsync(call);
-            return await Client.SendBoundAsync(toolName, pluginParams, requestId, call);
+            return await Client.SendBoundAsync(toolName, pluginParams, requestId ?? taskCtx?.TaskId, call, bindTask: taskCtx != null);
         }
 
         private static TargetCall Capture(string command)
@@ -112,7 +118,7 @@ namespace Bimwright.Dwg.Server
             {
                 var payload = ToolCatalogBuilder.Build(ServerState.EnabledToolTypes,
                     ServerState.Config?.EnableSendCodeOrDefault ?? true, ServerState.IsReadOnly);
-                var response = await Client.SendBoundAsync("set_tool_catalog", payload, null, call);
+                var response = await Client.SendBoundAsync("set_tool_catalog", payload, null, call, bindTask: false);
                 pushed = response != null && response.Ok;
                 if (!pushed)
                     ServerLogger.Default.LogFinish("catalog", "set_tool_catalog", false, 0, response?.Error);

@@ -144,7 +144,7 @@ namespace Bimwright.Dwg.Tests
         [Fact]
         public void Every_tool_description_fits_in_4096_characters_INSTR_MOVE_TO_TOOL()
         {
-            Assert.Equal(78, AllToolMethods.Length);
+            Assert.Equal(79, AllToolMethods.Length);
             Assert.All(AllToolMethods, tool =>
             {
                 Assert.False(string.IsNullOrWhiteSpace(tool.Description), $"{tool.Name} has an empty description.");

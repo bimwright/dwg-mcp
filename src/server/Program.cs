@@ -34,10 +34,7 @@ namespace Bimwright.Dwg.Server
             var mcp = builder.Services
                 .AddMcpServer(ConfigureMcpServerOptions)
                 .WithStdioServerTransport();
-            mcp = RegisterToolsets(mcp, enabled);
-            mcp.WithPrompts<Prompts.DwgPrompts>();
-            mcp = ResponseBudget.Register(mcp, config);
-            mcp = ToolArgumentGuard.Register(mcp);
+            mcp = RegisterMcpSurface(mcp, enabled, config);
 
             await builder.Build().RunAsync();
         }
