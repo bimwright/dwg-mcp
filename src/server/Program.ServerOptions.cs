@@ -9,7 +9,7 @@ namespace Bimwright.Dwg.Server
             .Cast<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "0.0.0";
         internal static readonly string ServerVersion = ServerInformationalVersion.Split('+')[0];
 
-        private static void ConfigureMcpServerOptions(ModelContextProtocol.Server.McpServerOptions opts)
+        internal static void ConfigureMcpServerOptions(ModelContextProtocol.Server.McpServerOptions opts)
         {
             opts.ServerInfo = new ModelContextProtocol.Protocol.Implementation
             {

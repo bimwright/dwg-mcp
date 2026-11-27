@@ -204,6 +204,87 @@ namespace Bimwright.Dwg.Tests
             }
         }
 
+        // SDK-UPGRADE, SDK-OLD-AND-NEW-CLIENT: server/discover (MCP 2026-07-28) delivers versions,
+        // serverInfo (_meta), <= 2 KB instructions ending with Safety & permissions, and tools/list metadata.
+        [Theory]
+        [InlineData("", 54)]
+        [InlineData("--read-only", 23)]
+        public async Task Server_discover_negotiates_2026_07_28_and_delivers_tools_over_stdio(string flags, int expectedCount)
+        {
+            var root = Path.Combine(Path.GetTempPath(), "dwg-discover-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var start = new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardInputEncoding = new UTF8Encoding(false),
+                StandardOutputEncoding = Encoding.UTF8
+            };
+            start.ArgumentList.Add(typeof(Program).Assembly.Location);
+            start.ArgumentList.Add("--config");
+            start.ArgumentList.Add(Path.Combine(root, "absent-config.json"));
+            start.ArgumentList.Add("--disable-call-log");
+            foreach (var flag in flags.Split(' ', StringSplitOptions.RemoveEmptyEntries)) start.ArgumentList.Add(flag);
+            foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("BIMWRIGHT_DWG_", StringComparison.OrdinalIgnoreCase)).ToArray())
+                start.Environment.Remove(key);
+            start.Environment["LOCALAPPDATA"] = root;
+            using var process = Process.Start(start);
+            var stderr = process.StandardError.ReadToEndAsync();
+            try
+            {
+                var modernMeta = new JObject
+                {
+                    ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+                    ["io.modelcontextprotocol/clientCapabilities"] = new JObject(),
+                    ["io.modelcontextprotocol/clientInfo"] = new JObject { ["name"] = "dwg-modern-smoke", ["version"] = "1.0.0" }
+                };
+
+                var discover = await Request(process, 1, "server/discover", new JObject { ["_meta"] = modernMeta });
+                var versions = ((JArray)discover["result"]["supportedVersions"]).Values<string>().ToArray();
+                Assert.Contains("2026-07-28", versions);
+                Assert.NotNull(discover["result"]?["capabilities"]?["tools"]);
+
+                var serverInfo = discover["result"]?["_meta"]?["io.modelcontextprotocol/serverInfo"];
+                Assert.Equal("dwg-mcp", serverInfo?.Value<string>("name"));
+                Assert.Equal(Program.ServerInformationalVersion, serverInfo?.Value<string>("version"));
+
+                var instructions = discover["result"].Value<string>("instructions");
+                Assert.False(string.IsNullOrEmpty(instructions));
+                Assert.True(Encoding.UTF8.GetByteCount(instructions) <= 2048);
+                Assert.EndsWith(ServerInstructions.SafetyAndPermissions, instructions, StringComparison.Ordinal);
+
+                var listed = await Request(process, 2, "tools/list", new JObject { ["_meta"] = modernMeta });
+                var wireTools = (JArray)listed["result"]["tools"];
+                var names = wireTools.Select(t => t.Value<string>("name")).ToArray();
+                Assert.Equal(expectedCount, names.Length);
+                Assert.Contains("dwg_health", names);
+
+                var expectedAlwaysLoad = new[] { "dwg_health", "dwg_list_available_targets", "dwg_report_task_result", "dwg_switch_target" }
+                    .Where(names.Contains).ToArray();
+                foreach (var alwaysLoadKey in new[] { "anthropic/alwaysLoad", "antigravity/alwaysLoad" })
+                {
+                    var actualAlwaysLoad = wireTools
+                        .Where(t => t["_meta"]?[alwaysLoadKey] is { Type: JTokenType.Boolean } flag && flag.Value<bool>())
+                        .Select(t => t.Value<string>("name"))
+                        .OrderBy(n => n, StringComparer.Ordinal)
+                        .ToArray();
+                    Assert.Equal(expectedAlwaysLoad, actualAlwaysLoad);
+                }
+
+                process.StandardInput.Close();
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                Assert.Equal(0, process.ExitCode);
+            }
+            finally
+            {
+                if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); }
+                await stderr;
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
         private static async Task<JObject> Request(Process process, int id, string method, object parameters)
         {
             await process.StandardInput.WriteLineAsync(JsonConvert.SerializeObject(new { jsonrpc = "2.0", id, method, @params = parameters }));

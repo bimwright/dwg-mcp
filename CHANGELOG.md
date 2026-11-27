@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Update `ModelContextProtocol` from `1.4.2` to `2.4.0`. The server now negotiates MCP `2026-07-28` (`server/discover`) while still accepting older clients (`initialize`).
+
 ## 2.5.2 — 2026-11-26
 
 This release begins an ongoing MCP gateway upgrade focused on cleaner server instructions, tool discovery, and client compatibility.

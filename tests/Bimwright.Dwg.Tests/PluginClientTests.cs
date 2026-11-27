@@ -13,6 +13,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
+using System.Text;
 using System.Threading;
 
 namespace Bimwright.Dwg.Tests
@@ -180,9 +182,11 @@ namespace Bimwright.Dwg.Tests
             }
         }
 
-        [Fact]
-        // FC-TST-03
-        public async Task MCP_filter_records_the_client_name_sent_at_initialize_and_forwards_it()
+        [Theory]
+        [InlineData("2026-07-28")]
+        [InlineData("2025-11-25")]
+        // SDK-CLIENT-NAME, SDK-OLD-AND-NEW-CLIENT, FC-TST-03
+        public async Task MCP_filter_records_the_client_name_and_forwards_it(string protocolVersion)
         {
             var previous = PluginClient.ClientName;
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -205,7 +209,7 @@ namespace Bimwright.Dwg.Tests
                 var tool = McpServerTool.Create(typeof(ClientNameProbeTool).GetMethod(nameof(ClientNameProbeTool.Probe)), _ => fixture);
                 var builder = Host.CreateApplicationBuilder();
                 builder.Logging.ClearProviders();
-                var mcp = builder.Services.AddMcpServer().WithStreamServerTransport(input, input).WithTools(new[] { tool });
+                var mcp = builder.Services.AddMcpServer(Program.ConfigureMcpServerOptions).WithStreamServerTransport(input, input).WithTools(new[] { tool });
                 mcp = ResponseBudget.Register(mcp, new DwgMcpConfig());
                 mcp = ToolArgumentGuard.Register(mcp);
                 using var host = builder.Build();
@@ -213,8 +217,22 @@ namespace Bimwright.Dwg.Tests
 
                 await using var client = await McpClient.CreateAsync(
                     new StreamClientTransport(output, output),
-                    new McpClientOptions { ClientInfo = new Implementation { Name = "claude-code", Version = "2.1.330" } },
+                    new McpClientOptions
+                    {
+                        ProtocolVersion = protocolVersion,
+                        ClientInfo = new Implementation { Name = "claude-code", Version = "2.1.330" }
+                    },
                     cancellationToken: deadline.Token);
+
+                Assert.Equal(protocolVersion, client.NegotiatedProtocolVersion);
+                Assert.Equal("dwg-mcp", client.ServerInfo?.Name);
+                Assert.Equal(Program.ServerInformationalVersion, client.ServerInfo?.Version);
+                Assert.False(string.IsNullOrEmpty(client.ServerInstructions));
+                Assert.True(Encoding.UTF8.GetByteCount(client.ServerInstructions) <= 2048);
+                Assert.EndsWith(ServerInstructions.SafetyAndPermissions, client.ServerInstructions, StringComparison.Ordinal);
+
+                var tools = await client.ListToolsAsync(cancellationToken: deadline.Token);
+                Assert.Contains("dwg_probe_client_name", tools.Select(t => t.Name));
 
                 Assert.Null(PluginClient.ClientName);
                 var response = await client.CallToolAsync("dwg_probe_client_name", cancellationToken: deadline.Token);
