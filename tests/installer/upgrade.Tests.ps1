@@ -407,6 +407,19 @@ try {
         Undo-InstallChanges
         Assert ((Get-SetupSha256 $script:cursor) -eq $before) 'CLI failure lost original client config'
     }
+    Test 'Bundle manifest uses Platform=AutoCAD* for all years and upgrades legacy Platform=AutoCAD' {
+        [xml]$template=[IO.File]::ReadAllText((Join-Path $repo 'scripts/PackageContents.xml'))
+        $reqs=@($template.ApplicationPackage.Components | ForEach-Object { [string]$_.RuntimeRequirements.Platform })
+        Assert ($reqs.Count -eq 6) "Expected 6 RuntimeRequirements entries, got $($reqs.Count)"
+        Assert (@($reqs | Where-Object { $_ -cne 'AutoCAD*' }).Count -eq 0) "Expected Platform='AutoCAD*' for all years, got: $($reqs -join ', ')"
+        New-Fixture
+        $existingXml=Join-Path $script:bundleTargetRoot 'PackageContents.xml'
+        Put $existingXml (([IO.File]::ReadAllText($existingXml)).Replace('Platform="AutoCAD*"', 'Platform="AutoCAD"'))
+        Invoke-FixtureInstall
+        [xml]$installed=[IO.File]::ReadAllText($existingXml)
+        $installedPlatforms=@($installed.ApplicationPackage.Components | ForEach-Object { [string]$_.RuntimeRequirements.Platform })
+        Assert ($installedPlatforms.Count -ge 1 -and @($installedPlatforms | Where-Object { $_ -cne 'AutoCAD*' }).Count -eq 0) "Upgraded bundle did not rewrite Platform to AutoCAD*: $($installedPlatforms -join ', ')"
+    }
 } finally {
     if ($script:held) { $script:held.Dispose() }
     $env:USERPROFILE=$savedProfile.USERPROFILE; $env:APPDATA=$savedProfile.APPDATA; $env:LOCALAPPDATA=$savedProfile.LOCALAPPDATA
