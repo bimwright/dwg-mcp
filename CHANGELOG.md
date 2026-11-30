@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Use `Platform="AutoCAD*"` in `scripts/PackageContents.xml` for all AutoCAD years (2022–2027) so the bundle autoloads in AutoCAD-based vertical products such as Advance Steel, Civil 3D, Map 3D, Plant 3D and MEP (issue #5).
+
 ## 2.5.2 — 2026-11-26
 
 This release begins an ongoing MCP gateway upgrade focused on cleaner server instructions, tool discovery, and client compatibility.
