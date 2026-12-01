@@ -11,6 +11,9 @@ $publicDocs = @(
     'README.md', 'README.vi.md', 'README.ja.md', 'README.zh-CN.md',
     'CHANGELOG.md', 'CONTRIBUTING.md', 'CODE_OF_CONDUCT.md', 'SECURITY.md',
     'ARCHITECTURE.md', 'AGENTS.md', 'CLAUDE.md', 'THIRD_PARTY_NOTICES.md',
+    'docs/install.md', 'docs/mcp-client-wiring.md', 'docs/tools.md',
+    'docs/configuration.md', 'docs/safety.md', 'docs/host-ui.md', 'docs/workflows.md',
+    'docs/readme-contract.json',
     'lib/acad24/README.md', 'src/shared/assets/fonts/README.md',
     'src/server/Prompts/review_large_drawing.md', 'src/server/Prompts/translate_text.md'
 )

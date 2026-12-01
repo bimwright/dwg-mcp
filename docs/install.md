@@ -1,0 +1,75 @@
+# Installation, Upgrade, and Uninstall
+
+`dwg-mcp` ships as a Setup ZIP containing a self-contained .NET 10 MCP server (`dwg-mcp.exe`) and version-specific AutoCAD plugins (`Bimwright.Dwg.bundle`).
+
+## Setup ZIP (Recommended)
+
+Download the latest release ZIP and its `.sha256` checksum from [GitHub Releases](https://github.com/bimwright/dwg-mcp/releases/latest). Check `packedAutocadYears` in the downloaded ZIP's `manifest.json` and `PackageContents.xml` for included years, and check release notes for host years verified live.
+
+```powershell
+$tag = (Invoke-RestMethod https://api.github.com/repos/bimwright/dwg-mcp/releases/latest).tag_name
+$zip = "$env:TEMP\DwgMcp.Setup-$tag-win-x64.zip"
+$dir = "$env:TEMP\DwgMcp.Setup-$tag-win-x64"
+Invoke-WebRequest "https://github.com/bimwright/dwg-mcp/releases/download/$tag/DwgMcp.Setup-$tag-win-x64.zip" -OutFile $zip
+Invoke-WebRequest "https://github.com/bimwright/dwg-mcp/releases/download/$tag/DwgMcp.Setup-$tag-win-x64.zip.sha256" -OutFile "$zip.sha256"
+$expected = ((Get-Content "$zip.sha256" -Raw).Trim() -split '\s+')[0]
+if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Setup ZIP checksum mismatch' }
+if (Test-Path -LiteralPath $dir) { throw 'Use a fresh extraction directory; existing files were preserved.' }
+Expand-Archive $zip -DestinationPath $dir
+
+# Preview first, then install (use -Client none to skip MCP client edits):
+powershell -ExecutionPolicy Bypass -File "$dir\install.ps1" -WhatIf -Years 2024 -Client none -SetupZip $zip -ReleaseTag $tag
+powershell -ExecutionPolicy Bypass -File "$dir\install.ps1" -Years 2024 -Client none -SetupZip $zip -ReleaseTag $tag
+```
+
+What `install.ps1` does:
+
+- Detects installed AutoCAD years (where `acad.exe` exists) and installs every matching packed year; `-Years 2024,2027` selects an explicit list.
+- Requires AutoCAD to be closed; caught errors trigger hash-verified recovery of recorded server, plugin, and client-config replacements, reporting retained backup paths if restoration is incomplete.
+- Deploys `%APPDATA%\Autodesk\ApplicationPlugins\Bimwright.Dwg.bundle\` (removing stale bundles with the same ProductCode) and installs the server at the fixed path `%LOCALAPPDATA%\Bimwright\dwg-mcp\server\current\dwg-mcp.exe`.
+- Seeds `%LOCALAPPDATA%\Bimwright\dwg-mcp\dwgmcp.config.json` with `"toolsets": ["all"]` on a fresh install; an existing `toolsets` key is preserved.
+- Wires clients selected by `-Client <names>` (`none` skips edits; omitting `-Client` wires detected clients). Config edits preserve JSONC comments and keep unique `.bak` backups. Existing Codex entries receive command-only repoints so args, env, and other TOML tables survive. Entry name is `dwg-mcp`.
+
+Restart AutoCAD and wired MCP clients after installation.
+
+## Upgrade
+
+1. Close AutoCAD and all MCP clients connected to `dwg-mcp`.
+2. Download the reviewed release tag ZIP and verify its `.sha256` sidecar.
+3. Preview with `-WhatIf`, then run `install.ps1` in place with the same year and client scope.
+
+The server path stays `%LOCALAPPDATA%\Bimwright\dwg-mcp\server\current\dwg-mcp.exe`, and the installer preserves settings, ToolBaker data, and captures. Ambiguous legacy/current data roots stop without merging; a committed DWG migration marker permits retaining both separately. Uninstall is not an upgrade rollback.
+
+## Uninstall
+
+Run `uninstall.ps1` from the Setup ZIP to remove the AutoCAD bundle, server copies, discovery files, and caches under `%LOCALAPPDATA%\Bimwright\dwg-mcp\`. User settings, config, logs, and captures are preserved unless you pass `-Purge`.
+
+`uninstall.ps1` does not edit MCP client configs. Remove the `dwg-mcp` entry yourself, or run `install.ps1 -Uninstall -Client <names>` first.
+
+## NuGet (Gateway Only)
+
+```powershell
+dotnet tool install --global Bimwright.Dwg.Server --version 2.5.2
+```
+
+This installs only the framework-dependent gateway (requires .NET 10). Install the matching AutoCAD plugins from the Setup ZIP separately.
+
+## Claude Desktop Extension (MCPB)
+
+Download `dwg-mcp-desktop-2.5.2.mcpb` and its `.sha256` checksum from the same release as Setup ZIP, then install it in Claude Desktop via **Settings > Extensions > Advanced settings**.
+
+- Install Setup ZIP with `-Client none` first so you do not create duplicate manual and extension registrations.
+- The extension launches the exact `dwg-mcp.exe` installed by the matching 2.5.2 Setup ZIP (verified by SHA-256) and does not fall back to a NuGet or PATH copy.
+
+## Build From Source (Developer)
+
+All six AutoCAD plugin shells (2022-2027) compile against Autodesk's `AutoCAD.NET` NuGet reference packages without AutoCAD installed (requires .NET 8 and .NET 10 SDKs). Autodesk DLLs are compile-time only and are never redistributed.
+
+```powershell
+git clone https://github.com/bimwright/dwg-mcp.git
+cd dwg-mcp
+dotnet build src/Bimwright.Dwg.sln
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Years 2024
+```
+
+`NETLOAD` remains available inside AutoCAD for loading Debug builds directly.

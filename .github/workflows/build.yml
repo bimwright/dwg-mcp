@@ -47,6 +47,12 @@ jobs:
       - name: Check public tree
         shell: pwsh
         run: ./scripts/check-public-tree.ps1
+      - name: Test README contract boundaries
+        shell: pwsh
+        run: ./tests/ci/readme-contract.Tests.ps1
+      - name: Check README contract
+        shell: pwsh
+        run: ./scripts/check-readme-contract.ps1
 
   installer:
     needs: changes

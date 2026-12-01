@@ -6,8 +6,8 @@ namespace Bimwright.Dwg.Server
     internal static class ServerInstructions
     {
         internal const string Product =
-            "dwg-mcp - Autodesk AutoCAD 2022-2027 MCP gateway for DWG: layers, blocks, entities, dimensions, "
-            + "DBText/MText, SHX/Unicode, Vietnamese translation, text rewriting, view capture, DXF export. "
+            "dwg-mcp - Autodesk AutoCAD 2022-2027 MCP gateway for DWG: entities, layers, blocks, dimensions, "
+            + "views, DXF export, C# scripting, DBText/MText, SHX/Unicode, and text rewriting/translation. "
             + "Active drawing entities use hex handles.";
 
         internal const string Session =
