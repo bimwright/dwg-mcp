@@ -51,6 +51,10 @@
 
 ## 实测示例
 
+[![通过 dwg-mcp 在 AutoCAD 2025 中原生绘制的 ISO A1 总布置图：平面图、A-A 剖面图、底板与法兰大样、原生 BOM 表及 BIMwright 标题栏](.github/assets/showcase/autocad-engineering-sheet.png)](.github/assets/showcase/autocad-engineering-sheet.png)
+
+*AutoCAD 2025 原生 ISO A1 工程图 (494 个原生实体：属性块、填充、标注、原生 BOM 表格与光栅徽标)，通过 `dwg_send_code`、`dwg_attach_image` 与 `dwg_capture_view_image` 生成。点击查看全分辨率原图 (`3308 x 2337`)。*
+
 已在 AutoCAD 2025 完成全部 78 个工具基准测试 ([基准报告](docs/benchmarks/2026-11-23-autocad-2025.md)) 并在实际施工图中累计 220 次生产调用。
 
 可直接尝试的示例指令：
