@@ -124,6 +124,8 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | AutoCAD 2025-2026 | 25.0-25.1 | `net8.0-windows` | Named Pipe | Avoids Windows loopback firewall prompt |
 | AutoCAD 2027 | 26.0 | `net10.0-windows` | Named Pipe | Native .NET 10 host target |
 
+Release Setup ZIPs pack prebuilt plugins for all 6 AutoCAD years (`2022-2027`), verified in `manifest.json`.
+
 ## Tools
 
 | Toolset | Default | Read-only | Count | Examples |
@@ -147,7 +149,7 @@ Complete tool catalog: [docs/tools.md](docs/tools.md). Benchmark: [docs/benchmar
 - Local-only loopback transport authenticated by a per-session random GUID token.
 - Explicit PID and active-document confirmation required before writes (`dwg_switch_target`).
 - `--read-only` strips all write and code-execution tools at registration time.
-- `dwg_run_lisp` is always blocked; `dwg_send_code` is full-trust C# controlled by `--disable-send-code` and `MCPDISABLECODE`.
+- Third-party AutoLISP scripts carry a long history of unreviewed side effects and security risks, so `dwg_run_lisp` is always blocked. Use `dwg_inspect_lisp` to inspect legacy `.lsp` logic without running it, and let the agent re-implement workflows deliberately using typed tools or controlled, synchronous C# via `dwg_send_code` (`--disable-send-code`, `MCPDISABLECODE`).
 - Never approve broad `mcp__dwg-mcp__*` wildcards; use the test-verified 29-tool read-only allowlist in [docs/safety.md](docs/safety.md).
 - Detailed security, auto mode, response budgets, and opt-in logging: [docs/safety.md](docs/safety.md) | [docs/configuration.md](docs/configuration.md).
 

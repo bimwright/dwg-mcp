@@ -74,6 +74,12 @@ mcp__dwg-mcp__dwg_zoom_window
 - **`dwg_run_lisp` is always blocked** at both server and plugin regardless of input, scanner verdict, or `MCPENABLECODE`. No LISP wrapper, trusted path, or `SECURELOAD` change occurs. Never bypass a LISP refusal through `dwg_send_code`, batches, or ToolBaker.
 - **`dwg_inspect_lisp`** provides local read-only static triage of `.lsp` files or inline LISP without executing code or requiring AutoCAD. Sources over 2,000,000 characters or regex timeouts report incomplete/dangerous. Reports always set `execution_authorized=false` and `safety_assured=false`; `clean` means no known pattern matched, not safe.
 
+### Why AutoLISP Execution Is Blocked While C# Scripting Is Allowed
+
+- **Legacy LISP risk:** Third-party and team-shared `.lsp` scripts circulating in CAD environments have a long history of unreviewed side effects, security risks (including AutoLISP malware and hidden command side effects), and reliance on weakening AutoCAD's `SECURELOAD` / `TRUSTEDPATHS` protections.
+- **Execution boundary:** Running AutoLISP from an external gateway relies on asynchronous command-line injection (`SendStringToExecute`), which cannot be wrapped in a single atomic transaction, can hang on hidden prompts or modal dialogs, and lacks cooperative cancellation.
+- **Deliberate re-implementation over blind execution:** Rather than running legacy LISP as-is, `dwg-mcp` blocks `dwg_run_lisp` outright, provides `dwg_inspect_lisp` so an agent can inspect legacy `.lsp` logic without executing it, and lets the agent intentionally rebuild the needed workflow with typed MCP tools or controlled, reviewable synchronous C# via `dwg_send_code` (single `Document.LockDocument()` transaction, 30-second cooperative cancellation, JSON DTO return, call logging, and explicit `--disable-send-code` / `MCPDISABLECODE` off switches).
+
 ## Runtime Health and Update Checks (`dwg_health`)
 
 - `dwg_health()` is offline and read-only. Select the target at session start, call `dwg_health(check_updates=true)` once, and keep later routine probes offline.
