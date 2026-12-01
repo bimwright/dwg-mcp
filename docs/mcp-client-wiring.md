@@ -6,7 +6,7 @@ After running `install.ps1`, the gateway executable lives at a fixed path:
 
 ## Standard MCP Client Configuration
 
-Use this entry in `.mcp.json`, Claude Desktop (`claude_desktop_config.json`), Cursor, OpenCode, or another stdio MCP client:
+Use this entry in `.mcp.json`, Claude Desktop (`claude_desktop_config.json`), Antigravity, Codex, Grok Build, Pi, OpenCode, Devin, Kilo, Hermes, OpenClaw, or another stdio MCP client:
 
 ```json
 {

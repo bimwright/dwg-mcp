@@ -20,6 +20,10 @@
     "layers",
     "blocks"
   ],
+  "forbiddenTerms": [
+    "translation",
+    "Cursor"
+  ],
   "requiredHeadings": [
     "Overview",
     "Capabilities",

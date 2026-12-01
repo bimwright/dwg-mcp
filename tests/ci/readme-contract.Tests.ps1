@@ -23,6 +23,7 @@ function New-ValidFixture([string]$Root) {
         maxOverviewLine = 35
         maxQuickStartLines = 45
         requiredKeywords = @('AutoCAD', '2022-2027', 'DWG', 'MCP', '.NET', 'local', 'entities', 'layers', 'blocks')
+        forbiddenTerms = @('translation', 'Cursor')
         requiredHeadings = @('Overview', 'Capabilities', 'Showcase', 'Quick Start', 'Architecture', 'Supported Versions', 'Tools', 'Safety and Permissions', 'Documentation', 'The bimwright Family', 'License')
         optionalHeadings = @('Showcase')
         requiredLanguages = @('README.md', 'README.vi.md', 'README.zh-CN.md', 'README.ja.md')
@@ -188,6 +189,12 @@ Assert-RuleFails 'missing-keyword' 'DOC-TOP-02' { param($d)
     $p = Join-Path $d 'README.md'
     (Get-Content -LiteralPath $p -Raw) -replace 'blocks', 'items' | Set-Content -LiteralPath $p -Encoding UTF8
 }
+Assert-RuleFails 'forbidden-term-translation' 'DOC-TOP-02' { param($d)
+    Add-Content -LiteralPath (Join-Path $d 'README.md') -Value "`nSupports drawing translation."
+}
+Assert-RuleFails 'forbidden-term-cursor' 'DOC-TOP-02' { param($d)
+    Add-Content -LiteralPath (Join-Path $d 'README.md') -Value "`nWorks with Cursor."
+}
 Assert-RuleFails 'wrong-heading-order' 'DOC-SEC-01' { param($d)
     $p = Join-Path $d 'README.md'
     (Get-Content -LiteralPath $p -Raw) -replace '## Capabilities', '## Custom Intro' | Set-Content -LiteralPath $p -Encoding UTF8
@@ -221,4 +228,4 @@ Assert-RuleFails 'public-tree-missing-allowlist' 'DOC-TREE-01' { param($d)
 
 # 3. Live check against this repository
 $liveResult = & $checker -RepoRoot $repoRoot
-"README contract fixture checks passed: 18/18. Live: $liveResult"
+"README contract fixture checks passed: 20/20. Live: $liveResult"

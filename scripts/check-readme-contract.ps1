@@ -231,6 +231,13 @@ if (Test-Path -LiteralPath $enReadmePath) {
     if ($enHeadings.Count -gt 0 -and $enHeadings[0].Text -ne 'Overview') {
         Add-Violation 'DOC-TOP-02' "README.md:$($enHeadings[0].Line)" "First ## heading must be 'Overview', found '$($enHeadings[0].Text)'"
     }
+    if ($contract.PSObject.Properties.Name -contains 'forbiddenTerms') {
+        foreach ($term in $contract.forbiddenTerms) {
+            if ($enRaw -match "(?i)\b$([regex]::Escape($term))\b") {
+                Add-Violation 'DOC-TOP-02' 'README.md' "Forbidden positioning/client term found in README.md: '$term'"
+            }
+        }
+    }
 
     # DOC-SEC-01
     $actualNames = @($enHeadings | ForEach-Object { $_.Text })

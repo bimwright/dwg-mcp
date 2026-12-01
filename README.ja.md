@@ -24,7 +24,7 @@
 
 ## 概要
 
-`dwg-mcp` は MCP 対応 AI クライアント (Claude、Cursor、Codex、OpenCode) をローカルの Autodesk AutoCAD 2022-2027 セッションにネイティブ ObjectARX .NET API 経由で直接接続します。エンティティ・画層・ブロックの照会、DWG 作図と編集、ビュー取得、DXF 出力、図面テキストの書き換えと翻訳、C# スクリプト実行をクラウド中継なしでローカル完結できます。
+`dwg-mcp` は MCP 対応 AI クライアント (Claude、Antigravity、Codex、Grok Build、Pi、OpenCode、Devin、Kilo、Hermes、OpenClaw ほか stdio MCP クライアント) をローカルの Autodesk AutoCAD 2022-2027 セッションにネイティブ ObjectARX .NET API 経由で直接接続します。エンティティ・画層・ブロックの照会、DWG 作図と編集、ビュー取得、DXF 出力、注釈更新、C# スクリプト実行をクラウド中継なしでローカル完結できます。
 
 | 項目 | 内容 |
 |---|---|
@@ -45,7 +45,7 @@
 | ブロック・注釈・寸法 | ブロック定義一覧・挿入・分解・属性編集；DBText・MText・MLeader・表・長さ/平行/半径/直径寸法の作成。 |
 | 図面管理と出力 | 最近開いた図面と開いている図面の一覧、図面のオープンと切替、許可済みシステム変数の読み書き、保存、`dry_run` 付き Purge、DXF 出力。 |
 | 視覚確認 | 全体・窓・エンティティズーム；`CapturePreviewImage` によるネイティブビュー取得、部分領域拡大確認、カメラ復元。 |
-| テキスト書換と翻訳 | 図面テキストの空間クラスタリング、SHX から `Bimwright_Unicode` への変換、CJK/欧文高さ補正、1 トランザクションでの置換。 |
+| テキスト・Unicode 整形 | 図面テキストの空間クラスタリング、SHX から `Bimwright_Unicode` への変換、文字高さ調整、1 トランザクションでの一括更新。 |
 | C# スクリプトと ToolBaker | 構造化 JSON `data` と `compile_only` 診断付きで同期 Roslyn C# を実行；反復手順をベイクツール化。 |
 | ホスト UI と変更履歴 | アクティビティトースト (`MCPTOAST`)、セッション履歴 (`MCPHISTORY`)、`dwg:` クリック遷移付きレポート画面 (`MCPREPORTS`)、図面別 SQLite 履歴。 |
 
@@ -58,13 +58,13 @@ AutoCAD 2025 で全 78 ツールのベンチマークを検証済み ([ベンチ
 - "この DWG のプロファイルを取得し、モデル空間で要素数が多い画層を一覧化して AutoCAD リンク付きで報告して。"
 - "ハンドル `7F5AD` と `7F5AE` の影響調査を行い、画層 `A-NOTE` に移動してプロパティを再確認して。"
 - "`(1200, 450)` にブロック `VALVE-CHECK` を挿入し、属性 `V-104` を設定して周辺ビューをキャプチャして。"
-- "選択中テキストのクラスタを読み取り、翻訳表を確認したうえで Unicode フォントで置き換えて。"
+- "画層 `A-DIM` の通り芯に沿って長さ寸法を追加し、`dry_run=true` で未使用オブジェクトを確認して DXF に出力して。"
 
 ## クイックスタート
 
 ### 方法 1: AI エージェントによる自動インストール
 
-ローカル端末を実行できる AI エージェント (Claude Code、Codex、Cursor) に以下を貼り付けます:
+ローカル端末を実行できる AI エージェント (Claude、Antigravity、Codex、Grok Build、Pi、OpenCode、Devin、Kilo、Hermes、OpenClaw など) に以下を貼り付けます:
 
 ```text
 Check the current version of AutoCAD in this PC and install the BIMwright dwg-mcp latest release for me
@@ -96,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Years 2024
 ## アーキテクチャ
 
 ```text
-AI クライアント (Claude / Cursor / Codex / OpenCode)
+AI クライアント (Claude / Antigravity / Codex / Grok Build / Pi / OpenCode / ...)
   |  MCP over stdio
   v
 Bimwright.Dwg.Server (.NET 10 コンソールゲートウェイ)
@@ -125,7 +125,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | ツールセット | 既定 | 読取専用 | 件数 | 代表例 |
 |---|---:|---:|---:|---|
 | `query` | はい | 12 | 12 | `dwg_health`, `dwg_get_drawing_profile`, `dwg_query_entities`, `dwg_cluster_bands`, `dwg_inspect_lisp` |
-| `modify` | はい | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_translate_and_rewrite` |
+| `modify` | はい | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_erase_entities` |
 | `meta` (`code`) | はい | 8 | 15 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
 | `view` | はい | 3 | 6 | `dwg_zoom_extents`, `dwg_zoom_to_entity`, `dwg_capture_view_image`, `dwg_inspect_view_region`, `dwg_restore_view` |
 | `toolbaker` | 任意 | 3 | 6 | `dwg_list_baked_tools`, `dwg_run_baked_tool`, `dwg_list_bake_suggestions`, `dwg_accept_bake_suggestion` |
@@ -154,12 +154,12 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | [ARCHITECTURE.md](ARCHITECTURE.md) | プロセス構成、スレッド、検出、Roslyn スクリプト、プロトコル |
 | [AGENTS.md](AGENTS.md) | AI エージェント向け導入・運用ガイド |
 | [docs/install.md](docs/install.md) | Setup ZIP、更新、削除、NuGet、Claude Desktop MCPB、ソースビルド |
-| [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Claude Desktop、Claude Code、Cursor、Codex、OpenCode 設定 |
+| [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Claude、Antigravity、Codex、Grok Build、Pi、OpenCode、Devin、Kilo、Hermes、OpenClaw 設定 |
 | [docs/tools.md](docs/tools.md) | 全 78 ツール仕様、空間ページング、出力パスポリシー |
 | [docs/configuration.md](docs/configuration.md) | CLI オプション、環境変数、レスポンス予算、出力アーティファクト、ログ |
 | [docs/safety.md](docs/safety.md) | ターゲット固定、読取専用許可リスト、権限、C# スクリプト、LISP 制限、ヘルス確認 |
 | [docs/host-ui.md](docs/host-ui.md) | トースト通知、セッション履歴、レポート画面、図面別変更履歴 |
-| [docs/workflows.md](docs/workflows.md) | 大規模図面監査、安全編集、図面翻訳、スモークチェック |
+| [docs/workflows.md](docs/workflows.md) | 大規模図面監査、安全編集、Unicode テキスト整形、スモークチェック |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | AutoCAD 2025 全 78 ツール公開ベンチマーク |
 | [CHANGELOG.md](CHANGELOG.md) | バージョン履歴とリリースノート |
 

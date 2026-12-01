@@ -24,7 +24,7 @@
 
 ## Tổng quan
 
-`dwg-mcp` kết nối các AI client hỗ trợ MCP (Claude, Cursor, Codex, OpenCode) trực tiếp tới phiên Autodesk AutoCAD 2022-2027 chạy trên máy bạn thông qua ObjectARX .NET API nguyên bản. Đọc và kiểm tra entity, layer, block, vẽ và chỉnh sửa hình học DWG, chụp góc nhìn, xuất DXF, dịch và viết lại text kỹ thuật, chạy C# script hoàn toàn cục bộ không qua cloud.
+`dwg-mcp` kết nối các AI client hỗ trợ MCP (Claude, Antigravity, Codex, Grok Build, Pi, OpenCode, Devin, Kilo, Hermes, OpenClaw và các stdio MCP client khác) trực tiếp tới phiên Autodesk AutoCAD 2022-2027 chạy trên máy bạn thông qua ObjectARX .NET API nguyên bản. Đọc và kiểm tra entity, layer, block, vẽ và chỉnh sửa hình học DWG, chụp góc nhìn, xuất DXF, cập nhật chú thích và chạy C# script hoàn toàn cục bộ không qua cloud.
 
 | Hạng mục | Chi tiết |
 |---|---|
@@ -45,7 +45,7 @@
 | Block, chú thích, kích thước | Liệt kê, chèn, phá vỡ và sửa thuộc tính block; tạo DBText, MText, MLeader, bảng và kích thước thẳng, nghiêng, bán kính, đường kính. |
 | Quản lý bản vẽ và xuất file | Liệt kê bản vẽ gần đây và đang mở, mở hoặc chuyển bản vẽ, đọc/ghi biến hệ thống cho phép, lưu, purge có `dry_run` và xuất DXF. |
 | Quan sát hình ảnh | Zoom toàn bản vẽ, vùng chọn hoặc đối tượng; chụp ảnh viewport nguyên bản bằng `CapturePreviewImage`, soi vùng con và khôi phục camera. |
-| Viết lại và dịch text | Gom cụm text theo không gian, chuyển SHX sang `Bimwright_Unicode`, cân chiều cao CJK/Latin và viết lại bản dịch trong một transaction. |
+| Xử lý text và Unicode | Gom cụm text theo không gian, chuẩn hóa font SHX sang `Bimwright_Unicode`, cân chiều cao chữ và cập nhật hàng loạt DBText/MText trong một transaction. |
 | C# scripting và ToolBaker | Chạy đoạn C# Roslyn đồng bộ với dữ liệu JSON `data` tách biệt và kiểm tra biên dịch `compile_only`; đóng gói quy trình lặp thành baked tool. |
 | Giao diện AutoCAD và lịch sử | Theo dõi activity toast (`MCPTOAST`), xem lịch sử phiên (`MCPHISTORY`), mở báo cáo có link `dwg:` nhảy tới đối tượng (`MCPREPORTS`) và lưu lịch sử SQLite theo bản vẽ. |
 
@@ -58,13 +58,13 @@ Một vài câu lệnh bạn có thể thử ngay:
 - "Lập hồ sơ bản vẽ DWG này, liệt kê các layer nhiều đối tượng nhất trong model space và gửi báo cáo kèm link nhảy tới đối tượng."
 - "Khảo sát ảnh hưởng của handle `7F5AD` và `7F5AE`, chuyển sang layer `A-NOTE` rồi đọc lại để xác nhận."
 - "Chèn block `VALVE-CHECK` tại `(1200, 450)`, đặt thuộc tính tag `V-104` và chụp ảnh khu vực đó."
-- "Đọc các cụm text tôi vừa chọn, hiện bảng dịch tiếng Việt để tôi duyệt, sau đó viết lại tại chỗ bằng font Unicode."
+- "Tạo kích thước thẳng dọc các trục trên layer `A-DIM`, xem trước đối tượng thừa với `dry_run=true` và xuất bản vẽ sang DXF."
 
 ## Cài đặt nhanh
 
 ### Cách 1: Nhờ AI agent tự cài
 
-Dán câu lệnh sau vào AI agent có quyền chạy terminal trên máy (Claude Code, Codex, Cursor):
+Dán câu lệnh sau vào AI agent có quyền chạy terminal trên máy (Claude, Antigravity, Codex, Grok Build, Pi, OpenCode, Devin, Kilo, Hermes, OpenClaw, ...):
 
 ```text
 Check the current version of AutoCAD in this PC and install the BIMwright dwg-mcp latest release for me
@@ -96,7 +96,7 @@ Hướng dẫn đầy đủ (nâng cấp, gỡ cài, NuGet, Claude Desktop MCPB,
 ## Kiến trúc
 
 ```text
-AI Client (Claude / Cursor / Codex / OpenCode)
+AI Client (Claude / Antigravity / Codex / Grok Build / Pi / OpenCode / ...)
   |  MCP qua stdio
   v
 Bimwright.Dwg.Server (Gateway console .NET 10)
@@ -125,7 +125,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | Toolset | Mặc định | Chỉ đọc | Số lượng | Ví dụ |
 |---|---:|---:|---:|---|
 | `query` | Có | 12 | 12 | `dwg_health`, `dwg_get_drawing_profile`, `dwg_query_entities`, `dwg_cluster_bands`, `dwg_inspect_lisp` |
-| `modify` | Có | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_translate_and_rewrite` |
+| `modify` | Có | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_erase_entities` |
 | `meta` (`code`) | Có | 8 | 15 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
 | `view` | Có | 3 | 6 | `dwg_zoom_extents`, `dwg_zoom_to_entity`, `dwg_capture_view_image`, `dwg_inspect_view_region`, `dwg_restore_view` |
 | `toolbaker` | Tùy chọn | 3 | 6 | `dwg_list_baked_tools`, `dwg_run_baked_tool`, `dwg_list_bake_suggestions`, `dwg_accept_bake_suggestion` |
@@ -154,12 +154,12 @@ Danh mục đầy đủ 78 công cụ: [docs/tools.md](docs/tools.md). Benchmark
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Mô hình tiến trình, luồng, phát hiện target, Roslyn scripting, giao thức |
 | [AGENTS.md](AGENTS.md) | Hướng dẫn cài đặt và vận hành dành cho AI agent |
 | [docs/install.md](docs/install.md) | Setup ZIP, nâng cấp, gỡ cài, NuGet, Claude Desktop MCPB, build từ nguồn |
-| [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Cấu hình cho Claude Desktop, Claude Code, Cursor, Codex, OpenCode |
+| [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Cấu hình cho Claude, Antigravity, Codex, Grok Build, Pi, OpenCode, Devin, Kilo, Hermes, OpenClaw |
 | [docs/tools.md](docs/tools.md) | Danh mục đầy đủ 78 công cụ MCP, phân trang không gian và chính sách đường dẫn |
 | [docs/configuration.md](docs/configuration.md) | Cờ CLI, biến môi trường, ngân sách phản hồi, output artifact, nhật ký lời gọi |
 | [docs/safety.md](docs/safety.md) | Ghim target, danh sách allowlist chỉ đọc, phân quyền, C# scripting, LISP, health |
 | [docs/host-ui.md](docs/host-ui.md) | Activity toast, lịch sử phiên, cửa sổ Reports, lịch sử thay đổi theo bản vẽ |
-| [docs/workflows.md](docs/workflows.md) | Quy trình rà soát bản vẽ lớn, chỉnh sửa an toàn, dịch bản vẽ và smoke test |
+| [docs/workflows.md](docs/workflows.md) | Quy trình rà soát bản vẽ lớn, chỉnh sửa an toàn, chuẩn hóa text Unicode và smoke test |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | Benchmark công khai đủ 78 công cụ trên AutoCAD 2025 |
 | [CHANGELOG.md](CHANGELOG.md) | Lịch sử phiên bản và ghi chú phát hành |
 

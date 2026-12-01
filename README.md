@@ -24,7 +24,7 @@
 
 ## Overview
 
-`dwg-mcp` connects MCP-capable AI clients (Claude, Cursor, Codex, OpenCode) directly to a local Autodesk AutoCAD 2022-2027 session through its native ObjectARX .NET API. Query entities, layers, and blocks, draft and edit DWG geometry, capture views, export DXF, rewrite technical text, and run C# scripts locally with no cloud relay.
+`dwg-mcp` connects MCP-capable AI clients (Claude, Antigravity, Codex, Grok Build, Pi, OpenCode, Devin, Kilo, Hermes, OpenClaw, and other stdio MCP clients) directly to a local Autodesk AutoCAD 2022-2027 session through its native ObjectARX .NET API. Query entities, layers, and blocks, draft and edit DWG geometry, capture views, export DXF, update annotations, and run C# scripts locally with no cloud relay.
 
 | Aspect | Details |
 |---|---|
@@ -45,7 +45,7 @@
 | Blocks, annotations, dimensions | List, insert, explode, and edit block attributes; create DBText, MText, MLeaders, tables, and linear, aligned, radial, and diameter dimensions. |
 | Drawings and export | List recent and open drawings, open or activate DWGs, read/set allowlisted system variables, save, purge with `dry_run`, and export DXF. |
 | Visual inspection | Zoom extents, window, or entity; capture native viewport images via `CapturePreviewImage`, inspect sub-regions, and restore the camera. |
-| Text rewriting and translation | Spatially cluster technical text, convert SHX to `Bimwright_Unicode`, scale CJK/Latin heights, and rewrite translated text in one transaction. |
+| Text and Unicode formatting | Spatially cluster technical text, normalize SHX fonts to `Bimwright_Unicode`, scale text heights, and batch-rewrite DBText/MText in one transaction. |
 | C# scripting and ToolBaker | Run synchronous Roslyn C# snippets with structured JSON `data` and `compile_only` diagnostics; turn repeated workflows into baked tools. |
 | Host UI and change history | Monitor live activity toasts (`MCPTOAST`), inspect session history (`MCPHISTORY`), open reports with clickable `dwg:` links (`MCPREPORTS`), and track per-drawing SQLite history. |
 
@@ -58,13 +58,13 @@ Example prompts you can run immediately:
 - "Profile this DWG, list the heaviest layers in model space, and report findings with clickable AutoCAD links."
 - "Survey impact on handles `7F5AD` and `7F5AE`, move them to layer `A-NOTE`, and verify the updated properties."
 - "Insert block `VALVE-CHECK` at `(1200, 450)`, set tag attribute `V-104`, and capture a view image of that area."
-- "Read my selected text clusters, show a Vietnamese translation table for approval, then rewrite them in place with Unicode font."
+- "Add linear dimensions along the grid lines on layer `A-DIM`, preview unused objects with `dry_run=true`, and export the drawing to DXF."
 
 ## Quick Start
 
 ### Option 1: Agent-assisted install
 
-Paste this prompt into an AI agent with local terminal access (Claude Code, Codex, Cursor):
+Paste this prompt into an AI agent with local terminal access (Claude, Antigravity, Codex, Grok Build, Pi, OpenCode, Devin, Kilo, Hermes, OpenClaw, ...):
 
 ```text
 Check the current version of AutoCAD in this PC and install the BIMwright dwg-mcp latest release for me
@@ -96,7 +96,7 @@ Full setup details (upgrade, uninstall, NuGet, Claude Desktop MCPB, per-client w
 ## Architecture
 
 ```text
-AI Client (Claude / Cursor / Codex / OpenCode)
+AI Client (Claude / Antigravity / Codex / Grok Build / Pi / OpenCode / ...)
   |  MCP over stdio
   v
 Bimwright.Dwg.Server (.NET 10 console gateway)
@@ -125,7 +125,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | Toolset | Default | Read-only | Count | Examples |
 |---|---:|---:|---:|---|
 | `query` | Yes | 12 | 12 | `dwg_health`, `dwg_get_drawing_profile`, `dwg_query_entities`, `dwg_cluster_bands`, `dwg_inspect_lisp` |
-| `modify` | Yes | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_translate_and_rewrite` |
+| `modify` | Yes | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_erase_entities` |
 | `meta` (`code`) | Yes | 8 | 15 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
 | `view` | Yes | 3 | 6 | `dwg_zoom_extents`, `dwg_zoom_to_entity`, `dwg_capture_view_image`, `dwg_inspect_view_region`, `dwg_restore_view` |
 | `toolbaker` | Optional | 3 | 6 | `dwg_list_baked_tools`, `dwg_run_baked_tool`, `dwg_list_bake_suggestions`, `dwg_accept_bake_suggestion` |
@@ -154,12 +154,12 @@ Complete tool catalog: [docs/tools.md](docs/tools.md). Benchmark: [docs/benchmar
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Process model, threading, discovery, Roslyn scripting, wire protocol |
 | [AGENTS.md](AGENTS.md) | Agent installation and operating instructions |
 | [docs/install.md](docs/install.md) | Setup ZIP, upgrades, uninstall, NuGet, Claude Desktop MCPB, build from source |
-| [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Configuration for Claude Desktop, Claude Code, Cursor, Codex, OpenCode |
+| [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Configuration for Claude, Antigravity, Codex, Grok Build, Pi, OpenCode, Devin, Kilo, Hermes, OpenClaw |
 | [docs/tools.md](docs/tools.md) | Full reference for all 78 MCP tools, spatial paging, and path policies |
 | [docs/configuration.md](docs/configuration.md) | CLI flags, environment variables, response budgets, output artifacts, call logging |
 | [docs/safety.md](docs/safety.md) | Target pinning, read-only allowlist, permissions, C# scripting, LISP policy, health |
 | [docs/host-ui.md](docs/host-ui.md) | Activity toast, session history, Reports window, per-drawing change history |
-| [docs/workflows.md](docs/workflows.md) | Large drawing audit, safe edits, drawing translation, and smoke checklist |
+| [docs/workflows.md](docs/workflows.md) | Large drawing audit, safe edits, Unicode text rewriting, and smoke checklist |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | Public 78-tool benchmark on AutoCAD 2025 |
 | [CHANGELOG.md](CHANGELOG.md) | Version history and release notes |
 

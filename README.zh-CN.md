@@ -24,7 +24,7 @@
 
 ## 概述
 
-`dwg-mcp` 将支持 MCP 的 AI 客户端 (Claude、Cursor、Codex、OpenCode) 通过原生 ObjectARX .NET API 直接连接到本地 Autodesk AutoCAD 2022-2027 会话。支持实体、图层与块查询、DWG 几何绘制与编辑、视图截图、DXF 导出、技术文本重写与翻译以及 C# 脚本执行，全部在本地运行，无需云端中转。
+`dwg-mcp` 将支持 MCP 的 AI 客户端 (Claude、Antigravity、Codex、Grok Build、Pi、OpenCode、Devin、Kilo、Hermes、OpenClaw 及其他 stdio MCP 客户端) 通过原生 ObjectARX .NET API 直接连接到本地 Autodesk AutoCAD 2022-2027 会话。支持实体、图层与块查询、DWG 几何绘制与编辑、视图截图、DXF 导出、注释更新以及 C# 脚本执行，全部在本地运行，无需云端中转。
 
 | 项目 | 说明 |
 |---|---|
@@ -45,7 +45,7 @@
 | 块、注释与标注 | 列出、插入、分解并读写块属性；创建单行/多行文字、多重引线、表格以及线性、对齐、半径和直径标注。 |
 | 图纸与导出 | 列出最近与已打开图纸、打开或切换图纸、读写白名单系统变量、保存、支持 `dry_run` 的清理以及导出 DXF。 |
 | 视觉检查 | 全图/窗口/实体缩放；通过 `CapturePreviewImage` 截取原生视口图像、局部放大检查并恢复视角。 |
-| 文本重写与翻译 | 空间聚类技术文本、将 SHX 转为 `Bimwright_Unicode`、自动适配中英文高度并在单事务内原地重写。 |
+| 文本与 Unicode 排版 | 空间聚类图纸文本、将 SHX 字体规范为 `Bimwright_Unicode`、适配字高并在单事务内批量更新 DBText/MText。 |
 | C# 脚本与 ToolBaker | 运行同步 Roslyn C# 脚本，支持独立 JSON `data` 与 `compile_only` 诊断；将高频流程固化为可复用工具。 |
 | 宿主界面与变更历史 | 查看实时活动浮窗 (`MCPTOAST`)、会话历史 (`MCPHISTORY`)、带 `dwg:` 跳转链接的报告窗口 (`MCPREPORTS`) 及按图纸保存的 SQLite 历史。 |
 
@@ -58,13 +58,13 @@
 - "分析当前 DWG 概览，列出模型空间中实体最多的图层，并生成带 AutoCAD 实体跳转链接的报告。"
 - "先评估句柄 `7F5AD` 和 `7F5AE` 的变更影响，将其移动到图层 `A-NOTE` 并回读属性确认。"
 - "在 `(1200, 450)` 插入块 `VALVE-CHECK`，将属性标签设为 `V-104`，并截取该区域视图。"
-- "读取我选中的文字分组，先给出翻译对照表待确认，再用 Unicode 字体原地重写。"
+- "在图层 `A-DIM` 沿轴网添加线性标注，使用 `dry_run=true` 预览可清理对象，并将图纸导出为 DXF。"
 
 ## 快速开始
 
 ### 方式 1：由 AI Agent 自动安装
 
-将以下提示词粘贴到具备本地终端权限的 AI Agent (Claude Code、Codex、Cursor)：
+将以下提示词粘贴到具备本地终端权限的 AI Agent (Claude、Antigravity、Codex、Grok Build、Pi、OpenCode、Devin、Kilo、Hermes、OpenClaw 等)：
 
 ```text
 Check the current version of AutoCAD in this PC and install the BIMwright dwg-mcp latest release for me
@@ -96,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Years 2024
 ## 架构
 
 ```text
-AI 客户端 (Claude / Cursor / Codex / OpenCode)
+AI 客户端 (Claude / Antigravity / Codex / Grok Build / Pi / OpenCode / ...)
   |  MCP over stdio
   v
 Bimwright.Dwg.Server (.NET 10 控制台网关)
@@ -125,7 +125,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | 工具集 | 默认启用 | 只读数 | 总数 | 示例 |
 |---|---:|---:|---:|---|
 | `query` | 是 | 12 | 12 | `dwg_health`, `dwg_get_drawing_profile`, `dwg_query_entities`, `dwg_cluster_bands`, `dwg_inspect_lisp` |
-| `modify` | 是 | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_translate_and_rewrite` |
+| `modify` | 是 | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_erase_entities` |
 | `meta` (`code`) | 是 | 8 | 15 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
 | `view` | 是 | 3 | 6 | `dwg_zoom_extents`, `dwg_zoom_to_entity`, `dwg_capture_view_image`, `dwg_inspect_view_region`, `dwg_restore_view` |
 | `toolbaker` | 可选 | 3 | 6 | `dwg_list_baked_tools`, `dwg_run_baked_tool`, `dwg_list_bake_suggestions`, `dwg_accept_bake_suggestion` |
@@ -154,12 +154,12 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 进程模型、线程调度、实例发现、Roslyn 脚本与协议 |
 | [AGENTS.md](AGENTS.md) | 面向 AI Agent 的安装与操作指南 |
 | [docs/install.md](docs/install.md) | Setup ZIP、升级、卸载、NuGet、Claude Desktop MCPB 与源码编译 |
-| [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Claude Desktop、Claude Code、Cursor、Codex、OpenCode 配置 |
+| [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Claude、Antigravity、Codex、Grok Build、Pi、OpenCode、Devin、Kilo、Hermes、OpenClaw 配置 |
 | [docs/tools.md](docs/tools.md) | 全部 78 个 MCP 工具参考、空间分页与输出路径策略 |
 | [docs/configuration.md](docs/configuration.md) | CLI 参数、环境变量、响应预算、输出工件与调用日志 |
 | [docs/safety.md](docs/safety.md) | 目标锁定、只读白名单、权限策略、C# 脚本、LISP 限制与健康检查 |
 | [docs/host-ui.md](docs/host-ui.md) | 活动浮窗、会话历史、报告窗口与按图纸变更历史 |
-| [docs/workflows.md](docs/workflows.md) | 大图纸审计、安全编辑、图纸翻译与冒烟检查清单 |
+| [docs/workflows.md](docs/workflows.md) | 大图纸审计、安全编辑、Unicode 文本规范与冒烟检查清单 |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | AutoCAD 2025 全部 78 个工具公开基准 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本历史与发布说明 |
 
