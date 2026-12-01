@@ -51,6 +51,10 @@
 
 ## 活用例
 
+[![dwg-mcp により AutoCAD 2025 でネイティブ作成した ISO A1 一般配置図: 平面図、A-A 断面図、ベースプレート・フランジ詳細図、ネイティブ BOM 表、BIMwright 表題欄](.github/assets/showcase/autocad-engineering-sheet.png)](.github/assets/showcase/autocad-engineering-sheet.png)
+
+*AutoCAD 2025 ネイティブ ISO A1 図面 (494 ネイティブエンティティ: 属性付きブロック、ハッチング、寸法、ネイティブ BOM 表、ロゴ画像) を `dwg_send_code`、`dwg_attach_image`、`dwg_capture_view_image` で作成。クリックでフル解像度 (`3308 x 2337`) を表示します。*
+
 AutoCAD 2025 で全 78 ツールのベンチマークを検証済み ([ベンチマーク記録](docs/benchmarks/2026-11-23-autocad-2025.md))、実務図面で 220 回の実行実績があります。
 
 すぐ試せるプロンプト例:

@@ -51,6 +51,10 @@
 
 ## Minh họa thực tế
 
+[![Bản vẽ bố trí tổng thể ISO A1 dựng nguyên bản trên AutoCAD 2025 qua dwg-mcp: mặt bằng, mặt cắt A-A, chi tiết bản đế và mặt bích, bảng BOM native và khung tên BIMwright](.github/assets/showcase/autocad-engineering-sheet.png)](.github/assets/showcase/autocad-engineering-sheet.png)
+
+*Bản vẽ ISO A1 nguyên bản trên AutoCAD 2025 (494 đối tượng native: block có thuộc tính, hatch, dim, bảng BOM native và logo gắn ảnh) dựng qua `dwg_send_code`, `dwg_attach_image` và `dwg_capture_view_image`. Nhấn vào ảnh để xem độ phân giải gốc (`3308 x 2337`).*
+
 Đã kiểm chuẩn đủ 78 công cụ trên AutoCAD 2025 ([bảng benchmark](docs/benchmarks/2026-11-23-autocad-2025.md)) và 220 lượt chạy thực tế trên bản vẽ thi công.
 
 Một vài câu lệnh bạn có thể thử ngay:

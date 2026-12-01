@@ -51,6 +51,10 @@
 
 ## Showcase
 
+[![Native AutoCAD 2025 ISO A1 general arrangement sheet created via dwg-mcp: plan view, section A-A, baseplate and flange details, native BOM table, and BIMwright title block](.github/assets/showcase/autocad-engineering-sheet.png)](.github/assets/showcase/autocad-engineering-sheet.png)
+
+*Native AutoCAD 2025 ISO A1 sheet (494 native entities: blocks with attributes, hatches, dimensions, native BOM table, and attached logo) generated via `dwg_send_code`, `dwg_attach_image`, and `dwg_capture_view_image`. Click to inspect at full resolution (`3308 x 2337`).*
+
 Verified across all 78 tools on AutoCAD 2025 ([benchmark record](docs/benchmarks/2026-11-23-autocad-2025.md)) and 220 production calls on construction drawings.
 
 Example prompts you can run immediately:
