@@ -124,6 +124,8 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | AutoCAD 2025-2026 | 25.0-25.1 | `net8.0-windows` | Named Pipe | Tránh hộp thoại firewall loopback trên Windows |
 | AutoCAD 2027 | 26.0 | `net10.0-windows` | Named Pipe | Đích .NET 10 nguyên bản |
 
+Gói Setup ZIP phát hành đóng gói sẵn plugin cho đủ cả 6 phiên bản AutoCAD (`2022-2027`), đối chiếu qua `manifest.json`.
+
 ## Công cụ
 
 | Toolset | Mặc định | Chỉ đọc | Số lượng | Ví dụ |
@@ -147,7 +149,7 @@ Danh mục đầy đủ 78 công cụ: [docs/tools.md](docs/tools.md). Benchmark
 - Kênh truyền chỉ chạy cục bộ trên loopback và xác thực bằng token GUID ngẫu nhiên mỗi phiên.
 - Bắt buộc xác nhận PID và bản vẽ đang mở trước khi ghi (`dwg_switch_target`).
 - Cờ `--read-only` gỡ bỏ toàn bộ công cụ ghi và thực thi mã ngay lúc đăng ký.
-- `dwg_run_lisp` luôn bị chặn; `dwg_send_code` là C# toàn quyền được kiểm soát qua `--disable-send-code` và `MCPDISABLECODE`.
+- Các script AutoLISP do bên thứ ba tự viết trong quá khứ tiềm ẩn nhiều rủi ro bảo mật và tác dụng phụ khó kiểm soát, nên `dwg_run_lisp` luôn bị chặn hoàn toàn. Hãy dùng `dwg_inspect_lisp` để đọc tĩnh logic `.lsp` cũ mà không thực thi, rồi để AI agent viết lại có chủ đích bằng công cụ có kiểu hoặc C# đồng bộ có kiểm soát qua `dwg_send_code` (`--disable-send-code`, `MCPDISABLECODE`).
 - Không duyệt wildcard rộng `mcp__dwg-mcp__*`; hãy dùng đúng danh sách 29 công cụ chỉ đọc đã có test đối chiếu tại [docs/safety.md](docs/safety.md).
 - Chính sách chi tiết, auto mode, ngân sách phản hồi và nhật ký opt-in: [docs/safety.md](docs/safety.md) | [docs/configuration.md](docs/configuration.md).
 

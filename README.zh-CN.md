@@ -124,6 +124,8 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | AutoCAD 2025-2026 | 25.0-25.1 | `net8.0-windows` | 命名管道 | 避免 Windows 回环防火墙弹窗 |
 | AutoCAD 2027 | 26.0 | `net10.0-windows` | 命名管道 | 原生 .NET 10 宿主目标 |
 
+发布的 Setup ZIP 已预打包全部 6 个 AutoCAD 年份插件 (`2022-2027`)，可在 `manifest.json` 中核验。
+
 ## 工具
 
 | 工具集 | 默认启用 | 只读数 | 总数 | 示例 |
@@ -147,7 +149,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 - 仅限本地回环通信，每次启动生成随机 GUID 会话令牌校验请求。
 - 写入前必须通过 `dwg_switch_target` 显式确认 PID 与当前活动文档。
 - `--read-only` 在工具注册阶段彻底移除全部写入与代码执行工具。
-- `dwg_run_lisp` 始终拒绝执行；`dwg_send_code` 为完全信任的 C# 执行通道，可通过 `--disable-send-code` 与 `MCPDISABLECODE` 关闭。
+- 第三方与历史遗留 AutoLISP 脚本长期存在未审计副作用与安全风险，因此 `dwg_run_lisp` 始终完全禁用。请使用 `dwg_inspect_lisp` 静态分析旧 `.lsp` 逻辑而不执行，由 AI Agent 使用类型化工具或受控同步 C# (`dwg_send_code`，支持 `--disable-send-code` 与 `MCPDISABLECODE`) 有意识地重写所需流程。
 - 请勿放行宽泛通配符 `mcp__dwg-mcp__*`，请使用 [docs/safety.md](docs/safety.md) 中经过测试校验的 29 个只读白名单。
 - 详细安全策略、自动模式、响应预算与可选日志：[docs/safety.md](docs/safety.md) | [docs/configuration.md](docs/configuration.md)。
 

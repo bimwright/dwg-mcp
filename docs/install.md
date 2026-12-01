@@ -4,7 +4,7 @@
 
 ## Setup ZIP (Recommended)
 
-Download the latest release ZIP and its `.sha256` checksum from [GitHub Releases](https://github.com/bimwright/dwg-mcp/releases/latest). Check `packedAutocadYears` in the downloaded ZIP's `manifest.json` and `PackageContents.xml` for included years, and check release notes for host years verified live.
+Download the latest release ZIP and its `.sha256` checksum from [GitHub Releases](https://github.com/bimwright/dwg-mcp/releases/latest). Release Setup ZIPs since `v2.1.1` pack prebuilt plugins for all 6 AutoCAD years (`2022-2027`). Verify `packedAutocadYears` in the downloaded ZIP's `manifest.json` and `PackageContents.xml`, and check release notes for host years verified live.
 
 ```powershell
 $tag = (Invoke-RestMethod https://api.github.com/repos/bimwright/dwg-mcp/releases/latest).tag_name
@@ -24,7 +24,7 @@ powershell -ExecutionPolicy Bypass -File "$dir\install.ps1" -Years 2024 -Client 
 
 What `install.ps1` does:
 
-- Detects installed AutoCAD years (where `acad.exe` exists) and installs every matching packed year; `-Years 2024,2027` selects an explicit list.
+- Detects installed AutoCAD years (where `acad.exe` exists) and installs every matching packed year; `-Years 2024,2025,2026` selects an explicit list.
 - Requires AutoCAD to be closed; caught errors trigger hash-verified recovery of recorded server, plugin, and client-config replacements, reporting retained backup paths if restoration is incomplete.
 - Deploys `%APPDATA%\Autodesk\ApplicationPlugins\Bimwright.Dwg.bundle\` (removing stale bundles with the same ProductCode) and installs the server at the fixed path `%LOCALAPPDATA%\Bimwright\dwg-mcp\server\current\dwg-mcp.exe`.
 - Seeds `%LOCALAPPDATA%\Bimwright\dwg-mcp\dwgmcp.config.json` with `"toolsets": ["all"]` on a fresh install; an existing `toolsets` key is preserved.

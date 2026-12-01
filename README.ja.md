@@ -124,6 +124,8 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | AutoCAD 2025-2026 | 25.0-25.1 | `net8.0-windows` | 名前付きパイプ | Windows ループバックファイアウォール警告を回避 |
 | AutoCAD 2027 | 26.0 | `net10.0-windows` | 名前付きパイプ | ネイティブ .NET 10 ホスト対応 |
 
+リリース版 Setup ZIP には AutoCAD `2022-2027` 全 6 バージョン向けのビルド済みプラグインを同梱しており、`manifest.json` で確認できます。
+
 ## ツール
 
 | ツールセット | 既定 | 読取専用 | 件数 | 代表例 |
@@ -147,7 +149,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 - ローカルループバック専用通信で、セッション毎のランダム GUID トークンにより検証します。
 - 書き込み前に `dwg_switch_target` で PID とアクティブ図面の明示確認が必要です。
 - `--read-only` は登録時に全書き込み・スクリプト実行ツールを除外します。
-- `dwg_run_lisp` は常時拒否され、`dwg_send_code` は `--disable-send-code` と `MCPDISABLECODE` で制御します。
+- 過去に第三者が作成した AutoLISP スクリプトには未検証の副作用やセキュリティリスクが多く存在するため、`dwg_run_lisp` は常時ブロックされます。旧 `.lsp` は `dwg_inspect_lisp` で実行せずに静的解析し、型付きツールまたは制御された同期 C# (`dwg_send_code`、`--disable-send-code` と `MCPDISABLECODE` で無効化可能) で AI エージェントが意図的に再実装する方針です。
 - 広範なワイルドカード `mcp__dwg-mcp__*` は許可せず、[docs/safety.md](docs/safety.md) のテスト検証済み 29 ツール読取専用許可リストを使用してください。
 - 詳細ポリシー、自動モード、レスポンス予算、任意ログ: [docs/safety.md](docs/safety.md) | [docs/configuration.md](docs/configuration.md)。
 
