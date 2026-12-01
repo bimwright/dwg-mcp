@@ -12,6 +12,9 @@ try {
         @{ Path = 'src/example.cs'; Allowed = $true },
         @{ Path = 'lib/acad24/README.md'; Allowed = $true },
         @{ Path = 'docs/benchmarks/example.md'; Allowed = $true },
+        @{ Path = 'docs/install.md'; Allowed = $true },
+        @{ Path = 'docs/safety.md'; Allowed = $true },
+        @{ Path = 'docs/readme-contract.json'; Allowed = $true },
         @{ Path = 'src/server/Prompts/review_large_drawing.md'; Allowed = $true },
         @{ Path = 'src/server/Prompts/translate_text.md'; Allowed = $true },
         @{ Path = 'src/server/Prompts/operator-notes.md'; Allowed = $false },
@@ -38,7 +41,7 @@ try {
         # Validate each path independently; never mutate the product checkout.
         Remove-Item -LiteralPath $file
     }
-    'Public-tree fixture checks passed: 15/15.'
+    "Public-tree fixture checks passed: $($cases.Count)/$($cases.Count)."
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
     $resolvedFixture = [IO.Path]::GetFullPath($fixture)
