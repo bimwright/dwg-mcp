@@ -25,9 +25,9 @@ image-file creation; permitted view navigation can still change transient UI sta
 ## Reporting a vulnerability
 
 Avoid public issues for reports containing credentials, private drawings or exploit
-details. Use [GitHub private vulnerability reporting](https://github.com/bimwright/dwg-mcp/security/advisories/new)
-when it is available. Otherwise contact the maintainer privately using the email
-in this repository's commit metadata.
+details. Report vulnerabilities privately using
+[GitHub Private Vulnerability Reporting](https://github.com/bimwright/dwg-mcp/security/advisories/new)
+(Security tab -> Report a vulnerability).
 
 Include the gateway/plugin versions and build identities, AutoCAD year,
 reproduction steps, expected and actual behavior, and the affected trust boundary.
