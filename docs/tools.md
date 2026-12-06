@@ -1,6 +1,6 @@
 # Tool Reference (78 Tools)
 
-Version 2.5.2 exposes **54 tools** at bare default startup (`query`, `modify`, `meta`, `view`) and **78 tools** when all toolsets are enabled (`--toolsets all`, seeded automatically by `install.ps1`). Under `--read-only`, bare default exposes **23 tools** and `--toolsets all --read-only` exposes **29 tools**.
+Version 2.5.3 exposes **54 tools** at bare default startup (`query`, `modify`, `meta`, `view`) and **78 tools** when all toolsets are enabled (`--toolsets all`, seeded automatically by `install.ps1`). Under `--read-only`, bare default exposes **23 tools** and `--toolsets all --read-only` exposes **29 tools**.
 
 General CAD tools operate on the active document in the confirmed AutoCAD instance and identify entities by hexadecimal AutoCAD handles (for example `7F5AD`).
 
