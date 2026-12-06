@@ -17,6 +17,68 @@ namespace Bimwright.Dwg.Tests
     public class SecurityIpcHardeningTests
     {
         [Fact]
+        public void TransportAuth_generates_32_byte_csprng_tokens_and_verifies_constant_time()
+        {
+            var token1 = TransportAuth.GenerateToken();
+            var token2 = TransportAuth.GenerateToken();
+
+            Assert.NotEqual(token1, token2);
+            Assert.DoesNotContain("\n", token1, StringComparison.Ordinal);
+            Assert.DoesNotContain("\r", token1, StringComparison.Ordinal);
+            Assert.Equal(TransportAuth.TokenByteLength, Convert.FromBase64String(token1).Length);
+            Assert.Equal(TransportAuth.TokenByteLength, Convert.FromBase64String(token2).Length);
+
+            Assert.True(TransportAuth.Verify(token1, token1));
+            Assert.False(TransportAuth.Verify(token1, token2));
+            Assert.False(TransportAuth.Verify(token1, null));
+            Assert.False(TransportAuth.Verify(token1, ""));
+            Assert.False(TransportAuth.Verify(token1, token1.Substring(0, token1.Length - 1)));
+            var flipped = (token1[0] == 'A' ? 'B' : 'A') + token1.Substring(1);
+            Assert.False(TransportAuth.Verify(token1, flipped));
+        }
+
+        [Fact]
+        public void Discovery_publish_restricts_file_acl_to_current_user_only()
+        {
+            if (Path.DirectorySeparatorChar != '\\')
+                return;
+
+            using var root = new TempDiscoveryRoot();
+            var token = TransportAuth.GenerateToken();
+            var publisher = new TransportDiscovery("2025", token);
+            try
+            {
+                publisher.Publish("pipe", null, "dwg-acl-test-" + Guid.NewGuid().ToString("N"));
+                Assert.True(TransportDiscovery.TryGetCurrentUserSidString(out var currentSid, out var sidErr), "sidErr=" + sidErr);
+
+                var dir = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "Bimwright", "dwg-mcp");
+                var aliasPath = Path.Combine(dir, "acad-2025.json");
+                var pidPath = Path.Combine(dir, "acad-2025-" + Environment.ProcessId + ".json");
+
+                foreach (var file in new[] { aliasPath, pidPath })
+                {
+                    Assert.True(File.Exists(file));
+                    Assert.True(TransportDiscovery.TryReadFileDaclSddl(file, out var sddl));
+                    Assert.StartsWith("D:P", sddl, StringComparison.Ordinal);
+                    Assert.Contains("(A;;FA;;;" + currentSid + ")", sddl, StringComparison.OrdinalIgnoreCase);
+                    // Exactly one ACE in the protected DACL: only the current Windows user SID.
+                    var aceCount = sddl.Split('(').Length - 1;
+                    Assert.Equal(1, aceCount);
+                }
+
+                // Republishing over an existing file must preserve the single-user protected DACL.
+                publisher.Publish("pipe", null, "dwg-acl-test-2-" + Guid.NewGuid().ToString("N"));
+                Assert.True(TransportDiscovery.TryReadFileDaclSddl(aliasPath, out var replacedSddl));
+                Assert.StartsWith("D:P", replacedSddl, StringComparison.Ordinal);
+                Assert.Equal(1, replacedSddl.Split('(').Length - 1);
+            }
+            finally
+            {
+                publisher.Close();
+            }
+        }
+
+        [Fact]
         public void Ipc_mutex_names_use_local_session_namespace_and_enforce_mutual_exclusion()
         {
             var tempDir = Path.Combine(Path.GetTempPath(), "dwg-mutex-" + Guid.NewGuid().ToString("N"));

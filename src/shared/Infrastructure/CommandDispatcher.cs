@@ -120,7 +120,7 @@ namespace Bimwright.Dwg.Plugin
                 id = (string)request["id"];
 
                 var auth = (string)request["auth"];
-                if (!string.Equals(auth, _authToken, StringComparison.Ordinal))
+                if (!TransportAuth.Verify(_authToken, auth))
                     return ErrorJson(id, "unauthorized");
 
                 App.ToastNotifier?.SetAgent(request.Value<string>("client_name"));

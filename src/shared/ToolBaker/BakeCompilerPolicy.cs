@@ -28,6 +28,10 @@ namespace Bimwright.Dwg.Plugin.ToolBaker
             "FieldInfo",
             "GetType(",
             "typeof(",
+            "System.Linq.Expressions",
+            "Expression.",
+            "IQueryProvider",
+            "AsQueryable",
             "Bimwright.Dwg.Plugin.ToolBaker"
         };
 

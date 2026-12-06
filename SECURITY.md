@@ -29,6 +29,11 @@ image-file creation; permitted view navigation can still change transient UI sta
 
 ### Named Pipe, TCP and shared-machine isolation
 
+- **Per-session cryptographic token and discovery ACL:** each AutoCAD plugin session
+  generates a 32-byte cryptographic random token (`RandomNumberGenerator`, Base64)
+  verified with constant-time comparison. Discovery files (`acad-<year>-<pid>.json`,
+  `acad-<year>.json`, and legacy `portAcad24.txt`) are ACL-restricted (best-effort)
+  with a protected DACL granting `FullControl` solely to the current Windows user SID.
 - **TCP listener (AutoCAD 2022-2024):** binds `127.0.0.1` only. Non-JSON frames,
   unauthorized requests and idle unauthenticated peers (15 s) close the connection
   immediately. The gateway does not verify loopback socket ownership before sending

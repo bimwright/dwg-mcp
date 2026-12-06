@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -111,10 +112,196 @@ namespace Bimwright.Dwg.Plugin
             try
             {
                 File.WriteAllText(temporary, value, new UTF8Encoding(false));
+                TryRestrictAcl(temporary);
                 if (File.Exists(path)) File.Replace(temporary, path, null);
                 else File.Move(temporary, path);
+                TryRestrictAcl(path);
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
+
+        private static void TryRestrictAcl(string path)
+        {
+            try
+            {
+                if (!RestrictFileAclToCurrentUser(path, out var err))
+                    Debug.WriteLine("[Bimwright.Dwg] Discovery ACL restriction skipped (win32=" + err + ")");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[Bimwright.Dwg] Discovery ACL restriction failed: " + ex.Message);
+            }
+        }
+
+        internal static bool RestrictFileAclToCurrentUser(string path, out int win32Error)
+        {
+            win32Error = 0;
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return true;
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                win32Error = 87; // ERROR_INVALID_PARAMETER
+                return false;
+            }
+
+            if (!TryGetCurrentUserSidString(out var sidString, out win32Error))
+                return false;
+
+            // Protected DACL (no inherited ACEs) granting FILE_ALL_ACCESS solely to the current user SID.
+            var sddl = "D:P(A;;FA;;;" + sidString + ")";
+            IntPtr pSd = IntPtr.Zero;
+            try
+            {
+                if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SddlRevision1, out pSd, out _))
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    return false;
+                }
+                if (!GetSecurityDescriptorDacl(pSd, out var daclPresent, out var pDacl, out _) || !daclPresent)
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    return false;
+                }
+
+                uint result = SetNamedSecurityInfoW(
+                    path,
+                    SeFileObject,
+                    DaclSecurityInformation | ProtectedDaclSecurityInformation,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    pDacl,
+                    IntPtr.Zero);
+                win32Error = unchecked((int)result);
+                return result == 0;
+            }
+            finally
+            {
+                if (pSd != IntPtr.Zero) LocalFree(pSd);
+            }
+        }
+
+        internal static bool TryGetCurrentUserSidString(out string sidString, out int win32Error)
+        {
+            sidString = null;
+            win32Error = 0;
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return false;
+
+            IntPtr token = IntPtr.Zero;
+            IntPtr buffer = IntPtr.Zero;
+            IntPtr pSidStr = IntPtr.Zero;
+            try
+            {
+                if (!OpenProcessToken(GetCurrentProcess(), TokenQuery, out token))
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    return false;
+                }
+
+                GetTokenInformation(token, TokenUserClass, IntPtr.Zero, 0, out var needed);
+                if (needed == 0)
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    return false;
+                }
+
+                buffer = Marshal.AllocHGlobal((int)needed);
+                if (!GetTokenInformation(token, TokenUserClass, buffer, needed, out _))
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    return false;
+                }
+
+                // TOKEN_USER starts with SID_AND_ATTRIBUTES { IntPtr Sid; uint Attributes; }.
+                var pSid = Marshal.ReadIntPtr(buffer);
+                if (!ConvertSidToStringSidW(pSid, out pSidStr))
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    return false;
+                }
+
+                sidString = Marshal.PtrToStringUni(pSidStr);
+                return !string.IsNullOrWhiteSpace(sidString);
+            }
+            finally
+            {
+                if (pSidStr != IntPtr.Zero) LocalFree(pSidStr);
+                if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+                if (token != IntPtr.Zero) CloseHandle(token);
+            }
+        }
+
+        internal static bool TryReadFileDaclSddl(string path, out string sddl)
+        {
+            sddl = null;
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || string.IsNullOrWhiteSpace(path))
+                return false;
+
+            IntPtr pSd = IntPtr.Zero;
+            IntPtr pSddl = IntPtr.Zero;
+            try
+            {
+                uint status = GetNamedSecurityInfoW(
+                    path,
+                    SeFileObject,
+                    DaclSecurityInformation,
+                    out _,
+                    out _,
+                    out _,
+                    out _,
+                    out pSd);
+                if (status != 0 || pSd == IntPtr.Zero)
+                    return false;
+                if (!ConvertSecurityDescriptorToStringSecurityDescriptorW(pSd, SddlRevision1, DaclSecurityInformation, out pSddl, out _))
+                    return false;
+                sddl = Marshal.PtrToStringUni(pSddl);
+                return !string.IsNullOrWhiteSpace(sddl);
+            }
+            finally
+            {
+                if (pSddl != IntPtr.Zero) LocalFree(pSddl);
+                if (pSd != IntPtr.Zero) LocalFree(pSd);
+            }
+        }
+
+        private const uint TokenQuery = 0x0008;
+        private const int TokenUserClass = 1;
+        private const uint SddlRevision1 = 1;
+        private const int SeFileObject = 1;
+        private const uint DaclSecurityInformation = 0x00000004u;
+        private const uint ProtectedDaclSecurityInformation = 0x80000000u;
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr LocalFree(IntPtr hMem);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass, IntPtr tokenInformation, uint tokenInformationLength, out uint returnLength);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool ConvertSidToStringSidW(IntPtr pSid, out IntPtr stringSid);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string stringSecurityDescriptor, uint stringSDRevision, out IntPtr securityDescriptor, out uint securityDescriptorSize);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool GetSecurityDescriptorDacl(IntPtr pSecurityDescriptor, out bool bDaclPresent, out IntPtr pDacl, out bool bDaclDefaulted);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint SetNamedSecurityInfoW(string pObjectName, int objectType, uint securityInfo, IntPtr psidOwner, IntPtr psidGroup, IntPtr pDacl, IntPtr pSacl);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint GetNamedSecurityInfoW(string pObjectName, int objectType, uint securityInfo, out IntPtr ppsidOwner, out IntPtr ppsidGroup, out IntPtr ppDacl, out IntPtr ppSacl, out IntPtr ppSecurityDescriptor);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(IntPtr securityDescriptor, uint requestedStringSDRevision, uint securityInformation, out IntPtr stringSecurityDescriptor, out uint stringSecurityDescriptorLen);
     }
 }

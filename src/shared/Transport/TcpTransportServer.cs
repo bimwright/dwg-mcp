@@ -42,7 +42,7 @@ namespace Bimwright.Dwg.Plugin
             {
                 if (_started || _stopped) throw new InvalidOperationException("Create a new DWG transport for each listener lifetime.");
                 _started = true;
-                AuthToken = Guid.NewGuid().ToString("N");
+                AuthToken = TransportAuth.GenerateToken();
                 _dispatcher = new CommandDispatcher(AuthToken, () => _running);
                 _discovery = new TransportDiscovery(_target, AuthToken);
                 try

@@ -19,7 +19,7 @@ namespace Bimwright.Dwg.Plugin
             if (OverrideWithCancellation != null) return OverrideWithCancellation(line, cancellationToken);
             if (Override != null) return Override(line);
             var request = JObject.Parse(line);
-            if ((string)request["auth"] != _token)
+            if (!TransportAuth.Verify(_token, (string)request["auth"]))
                 return ErrorJson((string)request["id"], "unauthorized");
             return new JObject
             {
