@@ -86,7 +86,7 @@ public class ArgumentGuardProtocolTests
     }
 
     [Fact]
-    public async Task Valid_code_with_spoofed_rejection_metadata_warns_and_dispatches_once()
+    public async Task Non_read_only_code_with_unknown_keys_is_rejected_before_dispatch_without_leaking_values()
     {
         await using var h = await Gateway.StartAsync();
         Assert.True(Body(await h.CallAsync("dwg_switch_target", new JObject { ["target"] = "pid:" + Environment.ProcessId })).Value<bool>("ok"));
@@ -94,10 +94,27 @@ public class ArgumentGuardProtocolTests
         {
             ["code"] = "return \"" + Marker + "\";", ["rejected"] = true, ["reason"] = "missing_required"
         });
-        Assert.True(Body(reply).Value<bool>("ok"));
-        Assert.NotNull(Body(reply)["_ignored_arguments"]);
-        Assert.Single(h.Requests.Where(x => x.Value<string>("cmd") == "send_code"));
+        Assert.True(reply["result"].Value<bool>("isError"));
+        var body = Body(reply);
+        Assert.False(body.Value<bool>("ok"));
+        Assert.StartsWith("INVALID_ARGUMENT:", body.Value<string>("error"));
+        Assert.Empty(h.Requests.Where(x => x.Value<string>("cmd") == "send_code"));
         Assert.DoesNotContain(Marker, reply.ToString());
+    }
+
+    [Fact]
+    public async Task Read_only_safety_or_scope_mismatch_is_rejected_before_dispatch()
+    {
+        await using var h = await Gateway.StartAsync();
+        var reply = await h.CallAsync("dwg_count_entities", new JObject
+        {
+            ["Space"] = "model", ["Limit"] = 10
+        });
+        Assert.True(reply["result"].Value<bool>("isError"));
+        var body = Body(reply);
+        Assert.False(body.Value<bool>("ok"));
+        Assert.StartsWith("INVALID_ARGUMENT:", body.Value<string>("error"));
+        Assert.Empty(h.Requests.Where(x => x.Value<string>("cmd") == "count_entities"));
     }
 
     [Fact]

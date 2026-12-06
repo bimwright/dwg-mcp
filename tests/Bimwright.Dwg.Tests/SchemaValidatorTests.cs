@@ -202,6 +202,58 @@ namespace Bimwright.Dwg.Tests
             Assert.Contains("distance", result.Error);
         }
 
+        [Fact]
+        public void Validate_RejectUnknownKeys_BlocksUndeclaredFieldsWhenSchemaHasProperties()
+        {
+            var rejected = SchemaValidator.Validate(
+                "create_line",
+                JObject.Parse("{\"start\":{\"x\":0,\"y\":0},\"end\":{\"x\":10,\"y\":0},\"dryRun\":true}"),
+                CommandSchemas.CreateLine,
+                rejectUnknownKeys: true);
+            Assert.False(rejected.Ok);
+            Assert.Contains("INVALID_ARGUMENT", rejected.Error);
+            Assert.Contains("dryRun", rejected.Error);
+
+            var lenientDefault = SchemaValidator.Validate(
+                "create_line",
+                JObject.Parse("{\"start\":{\"x\":0,\"y\":0},\"end\":{\"x\":10,\"y\":0},\"dryRun\":true}"),
+                CommandSchemas.CreateLine);
+            Assert.True(lenientDefault.Ok, lenientDefault.Error);
+
+            var emptySchema = SchemaValidator.Validate(
+                "zoom_extents",
+                JObject.Parse("{\"extra\":1}"),
+                CommandSchema.Empty,
+                rejectUnknownKeys: true);
+            Assert.True(emptySchema.Ok, emptySchema.Error);
+        }
+
+        [Fact]
+        public void Validate_ApplyBakeSchema_AcceptsFullBuildApplyRequestPayloadWithStrictUnknownCheck()
+        {
+            var payload = JObject.Parse(@"{
+                ""suggestion_id"": ""sug-1"",
+                ""tool_name"": ""my_tool"",
+                ""description"": ""desc"",
+                ""source"": ""preset"",
+                ""output_choice"": ""mcp_only"",
+                ""params_schema"": ""{}"",
+                ""handler_tool"": ""create_line"",
+                ""fixed_args"": {},
+                ""sequence"": [""create_line""],
+                ""source_code"": ""// code"",
+                ""created_from_suggestion_id"": ""sug-1""
+            }");
+
+            var ok = SchemaValidator.Validate("apply_bake", payload, CommandSchemas.ApplyBake, rejectUnknownKeys: true);
+            Assert.True(ok.Ok, ok.Error);
+
+            payload["unexpected_key"] = true;
+            var bad = SchemaValidator.Validate("apply_bake", payload, CommandSchemas.ApplyBake, rejectUnknownKeys: true);
+            Assert.False(bad.Ok);
+            Assert.Contains("unexpected_key", bad.Error);
+        }
+
         private static CommandSchema TransformSchema(string commandName)
         {
             switch (commandName)

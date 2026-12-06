@@ -183,15 +183,51 @@ public class ToolArgumentGuardTests
     }
 
     [Fact]
-    public async Task Valid_call_cannot_spoof_guard_rejection_logging()
+    public async Task Valid_read_only_call_cannot_spoof_guard_rejection_logging()
     {
         await using var h = await Harness.StartAsync();
-        var result = await h.CallAsync("fixture_code", "{\"code\":\"private-code-marker\",\"rejected\":true,\"reason\":\"missing_required\"}");
+        var result = await h.CallAsync("fixture_read_optional", "{\"limit\":5,\"rejected\":true,\"reason\":\"missing_required\"}");
         Assert.True(Text(result).Value<bool>("ok"));
         Assert.NotNull(Text(result)["_ignored_arguments"]);
         Assert.Equal(1, h.Tools.Calls);
         Assert.Empty(h.Logs()); // This fixture has no body logger; the guard must not create a rejection log.
+    }
+
+    [Fact]
+    public async Task Non_read_only_unknown_key_is_rejected_before_dispatch_with_key_only_log()
+    {
+        await using var h = await Harness.StartAsync();
+        var result = await h.CallAsync("fixture_code", "{\"code\":\"private-code-marker\",\"dryRun\":true,\"extra\":\"secret-extra\"}");
+        Assert.True(result.Value<bool>("isError"));
+        var body = Text(result);
+        Assert.False(body.Value<bool>("ok"));
+        Assert.StartsWith("INVALID_ARGUMENT:", body.Value<string>("error"));
+        Assert.Equal(0, h.Tools.Calls);
         Assert.DoesNotContain("private-code-marker", result.ToString());
+        Assert.DoesNotContain("secret-extra", result.ToString());
+        var logs = h.Logs();
+        Assert.Equal(2, logs.Length);
+        Assert.True(logs[0]["params"].Value<bool>("rejected"));
+        Assert.Equal("unknown_arguments", logs[0]["params"].Value<string>("reason"));
+        Assert.DoesNotContain("private-code-marker", string.Join("\n", logs.Select(x => x.ToString())));
+        Assert.DoesNotContain("secret-extra", string.Join("\n", logs.Select(x => x.ToString())));
+    }
+
+    [Theory]
+    [InlineData("{\"Limit\":10}", "limit")]
+    [InlineData("{\"dryRun\":true}", null)]
+    [InlineData("{\"space\":\"model\"}", null)]
+    public async Task Read_only_safety_or_scope_unknown_key_is_rejected_before_dispatch(string arguments, string expectedSuggestion)
+    {
+        await using var h = await Harness.StartAsync();
+        var result = await h.CallAsync("fixture_read_optional", arguments);
+        Assert.True(result.Value<bool>("isError"));
+        var body = Text(result);
+        Assert.False(body.Value<bool>("ok"));
+        Assert.StartsWith("INVALID_ARGUMENT:", body.Value<string>("error"));
+        Assert.Equal(0, h.Tools.Calls);
+        if (expectedSuggestion != null)
+            Assert.Equal(expectedSuggestion, body["invalid_arguments"]["unknown"][0].Value<string>("did_you_mean"));
     }
 
     private static JObject Text(JObject result) => JObject.Parse(result["content"].First(x => x.Value<string>("type") == "text").Value<string>("text"));
@@ -213,6 +249,10 @@ public class ToolArgumentGuardTests
         public string Optional(int limit = 5)
         { Calls++; return new JObject { ["ok"] = true, ["limit"] = limit }.ToString(); }
 
+        [McpServerTool(Name = "fixture_read_optional", ReadOnly = true)]
+        public string ReadOptional(int limit = 5)
+        { Calls++; return new JObject { ["ok"] = true, ["limit"] = limit }.ToString(); }
+
         [McpServerTool(Name = "fixture_code")]
         public string Code(string code)
         { Calls++; return "{\"ok\":true}"; }
@@ -221,7 +261,7 @@ public class ToolArgumentGuardTests
         public string Throw(string kind)
         { Calls++; throw kind == "json" ? new System.Text.Json.JsonException("body error") : new ArgumentException("body error", "arguments"); }
 
-        [McpServerTool(Name = "fixture_content")]
+        [McpServerTool(Name = "fixture_content", ReadOnly = true)]
         public CallToolResult Content(string mode)
         {
             Calls++;

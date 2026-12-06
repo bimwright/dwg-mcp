@@ -98,7 +98,7 @@ namespace Bimwright.Dwg.Plugin
                 { "purge_drawing",           new PurgeDrawingHandler() },
             };
             _commands.Add("apply_bake", new ApplyBakeSuggestionHandler((cmd, parameters) => ValidateCommand(cmd, parameters, out _, _currentRuntime)));
-            _commands.Add("batch_execute", new BatchExecuteHandler(ExecuteCommand));
+            _commands.Add("batch_execute", new BatchExecuteHandler(ExecuteBatchSubcommand));
             _commands.Add("run_baked_tool", new RunBakedToolHandler(ExecuteCommand));
         }
 
@@ -219,15 +219,18 @@ namespace Bimwright.Dwg.Plugin
         }
 
         private CommandResult ExecuteCommand(Autodesk.AutoCAD.ApplicationServices.Document doc, string cmd, JToken parameters)
-            => ExecuteCommand(doc, cmd, parameters, _currentRuntime);
+            => ExecuteCommand(doc, cmd, parameters, _currentRuntime, rejectUnknownKeys: false);
 
-        private CommandResult ExecuteCommand(Autodesk.AutoCAD.ApplicationServices.Document doc, string cmd, JToken parameters, JObject runtime)
+        private CommandResult ExecuteBatchSubcommand(Autodesk.AutoCAD.ApplicationServices.Document doc, string cmd, JToken parameters)
+            => ExecuteCommand(doc, cmd, parameters, _currentRuntime, rejectUnknownKeys: true);
+
+        private CommandResult ExecuteCommand(Autodesk.AutoCAD.ApplicationServices.Document doc, string cmd, JToken parameters, JObject runtime, bool rejectUnknownKeys = false)
         {
             var previousRuntime = _currentRuntime;
             _currentRuntime = runtime;
             try
             {
-                var preflight = ValidateCommand(cmd, parameters, out var handler, runtime);
+                var preflight = ValidateCommand(cmd, parameters, out var handler, runtime, rejectUnknownKeys);
                 if (!preflight.Ok)
                     return preflight;
                 return DocumentChangeCapture.ExecuteHandler(cmd, () => handler.Execute(doc, parameters));
@@ -238,7 +241,7 @@ namespace Bimwright.Dwg.Plugin
             }
         }
 
-        private CommandResult ValidateCommand(string cmd, JToken parameters, out IAcadCommand handler, JObject runtime = null)
+        private CommandResult ValidateCommand(string cmd, JToken parameters, out IAcadCommand handler, JObject runtime = null, bool rejectUnknownKeys = false)
         {
             handler = null;
             var normalized = cmd?.Trim();
@@ -257,7 +260,7 @@ namespace Bimwright.Dwg.Plugin
             if (string.IsNullOrEmpty(normalized) || !_commands.TryGetValue(normalized, out handler))
                 return CommandResult.Fail($"unknown command: {cmd}");
 
-            var validation = SchemaValidator.Validate(normalized, parameters, handler.Schema);
+            var validation = SchemaValidator.Validate(normalized, parameters, handler.Schema, rejectUnknownKeys);
             if (!validation.Ok)
                 return CommandResult.Fail(validation.Error);
 
