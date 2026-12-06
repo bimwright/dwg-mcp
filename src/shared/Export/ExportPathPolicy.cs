@@ -629,7 +629,7 @@ namespace Bimwright.Dwg.Plugin.Export
             var dirs = new[]
             {
                 AppDomain.CurrentDomain.BaseDirectory,
-                Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)
+                GetExecutingAssemblyDirectory()
             };
 
             foreach (var baseDir in dirs)
@@ -654,6 +654,16 @@ namespace Bimwright.Dwg.Plugin.Export
             }
 
             return null;
+        }
+
+        private static string GetExecutingAssemblyDirectory()
+        {
+            // Single-file server publish leaves Assembly.Location empty (covered by BaseDirectory above),
+            // while AutoCAD plugin DLLs loaded into acad.exe still need their own directory here.
+#pragma warning disable IL3000
+            var location = Assembly.GetExecutingAssembly().Location;
+#pragma warning restore IL3000
+            return string.IsNullOrEmpty(location) ? null : Path.GetDirectoryName(location);
         }
 
         private static string SafeFolderPath(Environment.SpecialFolder folder)

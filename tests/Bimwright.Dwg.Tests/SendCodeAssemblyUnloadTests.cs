@@ -97,6 +97,62 @@ namespace Bimwright.Dwg.Tests
             Assert.True(after <= before + 1, $"Expected dynamic assemblies to unload; before={before}, after={after}.");
         }
 
+        [Fact]
+        public void Host_pinned_mode_reuses_loaded_assembly_for_identical_scripts_and_evicts_lru()
+        {
+            var previousHostOverride = SendCodeAssemblyLoader.HostPinsLoadedAssembliesOverride;
+            var previousCapOverride = SendCodeAssemblyLoader.MaxCachedLoadedAssembliesOverride;
+            try
+            {
+                SendCodeAssemblyLoader.ClearCaches();
+                SendCodeAssemblyLoader.HostPinsLoadedAssembliesOverride = () => true;
+                SendCodeAssemblyLoader.MaxCachedLoadedAssembliesOverride = 2;
+
+                var doc = new Document();
+                var handler = new SendCodeHandler();
+                var warm = handler.Execute(doc, new JObject { ["code"] = "return 100;" });
+                Assert.True(warm.Ok);
+                SendCodeAssemblyLoader.ClearCaches();
+                ForceFullGc();
+
+                int before = AppDomain.CurrentDomain.GetAssemblies().Length;
+
+                // 10 identical calls must load the assembly only ONCE and reuse it.
+                for (int i = 0; i < 10; i++)
+                {
+                    var r = handler.Execute(doc, new JObject { ["code"] = "return new { val = 77 };" });
+                    Assert.True(r.Ok);
+                    var payload = JObject.FromObject(r.Result);
+                    Assert.True(payload.Value<bool>("ok"), payload.Value<string>("error"));
+                    Assert.Equal(77, payload["result"].Value<int>("val"));
+                }
+
+                Assert.Equal(1, SendCodeAssemblyLoader.LoadedContextCacheCount);
+                int afterRepeated = AppDomain.CurrentDomain.GetAssemblies().Length;
+                Assert.True(afterRepeated <= before + 1,
+                    $"Expected identical scripts in host-pinned mode to reuse 1 loaded assembly; before={before}, after={afterRepeated}.");
+
+                // Add 2 more distinct scripts to exceed capacity=2 -> LRU entry must be evicted and unloaded.
+                Assert.True(handler.Execute(doc, new JObject { ["code"] = "return 201;" }).Ok);
+                Assert.True(handler.Execute(doc, new JObject { ["code"] = "return 202;" }).Ok);
+                Assert.Equal(2, SendCodeAssemblyLoader.LoadedContextCacheCount);
+
+                // ClearCaches must unload all cached collectible ALCs.
+                SendCodeAssemblyLoader.ClearCaches();
+                Assert.Equal(0, SendCodeAssemblyLoader.LoadedContextCacheCount);
+                ForceFullGc();
+                int afterClear = AppDomain.CurrentDomain.GetAssemblies().Length;
+                Assert.True(afterClear <= before + 1,
+                    $"Expected ClearCaches to unload cached collectible ALCs; before={before}, after={afterClear}.");
+            }
+            finally
+            {
+                SendCodeAssemblyLoader.HostPinsLoadedAssembliesOverride = previousHostOverride;
+                SendCodeAssemblyLoader.MaxCachedLoadedAssembliesOverride = previousCapOverride;
+                SendCodeAssemblyLoader.ClearCaches();
+            }
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static (ScriptExecutionOutcome Outcome, WeakReference ContextRef) CompileAndRunCollectible(string code)
         {

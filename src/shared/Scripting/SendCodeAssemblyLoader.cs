@@ -38,10 +38,14 @@ namespace Bimwright.Dwg.Plugin
 
     /// <summary>
     /// Executes compiled send_code script assemblies without leaking assemblies across calls:
-    /// - On .NET 8/10 (AutoCAD 2025-2027), loads each run in a collectible AssemblyLoadContext,
-    ///   detaches any return object referencing the dynamic assembly into a bounded JToken while
-    ///   preserving host/COM rejection with zero property reads, captures runtime exception details
-    ///   inside the collectible frame, and unloads the context in finally.
+    /// - On .NET 8/10 (AutoCAD 2025-2027), loads script assemblies in a collectible
+    ///   AssemblyLoadContext, detaches any return object referencing the dynamic assembly into a
+    ///   bounded JToken while preserving host/COM rejection with zero property reads, and captures
+    ///   runtime exception details inside the collectible frame. Outside AutoCAD, each context
+    ///   unloads immediately in finally. Inside AutoCAD (where Acdbmgd's ExtensionLoader pins
+    ///   every loaded assembly via AppDomain.AssemblyLoad), reuses loaded collectible assemblies
+    ///   in a bounded 128-entry LRU cache (calling Unload() on eviction) so repeated identical
+    ///   scripts do not multiply pinned assemblies.
     /// - On .NET Framework 4.8 (AutoCAD 2022-2024), caches loaded assemblies (bounded 128 entries)
     ///   by script+references hash so identical scripts reuse the loaded assembly.
     /// - Caches compiled PE/PDB bytes (bounded 64 entries) to skip recompilation of identical scripts.
@@ -49,7 +53,7 @@ namespace Bimwright.Dwg.Plugin
     internal static class SendCodeAssemblyLoader
     {
         private const int MaxCachedByteEntries = 64;
-        private const int MaxCachedNet48Assemblies = 128;
+        private const int MaxCachedLoadedAssemblies = 128;
         private const int MaxGraphDepth = 16;
         private const int MaxGraphNodes = 10_000;
         private const int MaxScanNodes = 4_000;
@@ -59,7 +63,34 @@ namespace Bimwright.Dwg.Plugin
             new Dictionary<string, CompiledScriptArtifact>(StringComparer.Ordinal);
         private static readonly LinkedList<string> ArtifactCacheOrder = new LinkedList<string>();
 
-#if !NET
+#if NET
+        private sealed class CachedCollectibleAssembly
+        {
+            public CollectibleScriptLoadContext Context;
+            public Assembly Assembly;
+            public LinkedListNode<string> OrderNode;
+        }
+
+        private static readonly object LoadedContextGate = new object();
+        private static readonly Dictionary<string, CachedCollectibleAssembly> LoadedContextCache =
+            new Dictionary<string, CachedCollectibleAssembly>(StringComparer.Ordinal);
+        private static readonly LinkedList<string> LoadedContextOrder = new LinkedList<string>();
+        private static readonly bool DetectedAutoCadExtensionLoader =
+            Type.GetType("Autodesk.AutoCAD.Runtime.ExtensionLoader, Acdbmgd", throwOnError: false) != null;
+
+        internal static Func<bool> HostPinsLoadedAssembliesOverride { get; set; }
+        internal static int? MaxCachedLoadedAssembliesOverride { get; set; }
+
+        internal static bool HostPinsLoadedAssemblies()
+            => HostPinsLoadedAssembliesOverride != null
+                ? HostPinsLoadedAssembliesOverride()
+                : DetectedAutoCadExtensionLoader;
+
+        internal static int LoadedContextCacheCount
+        {
+            get { lock (LoadedContextGate) return LoadedContextCache.Count; }
+        }
+#else
         private static readonly ConcurrentDictionary<string, Assembly> Net48AssemblyCache =
             new ConcurrentDictionary<string, Assembly>(StringComparer.Ordinal);
 #endif
@@ -71,7 +102,27 @@ namespace Bimwright.Dwg.Plugin
                 ArtifactCache.Clear();
                 ArtifactCacheOrder.Clear();
             }
-#if !NET
+#if NET
+            List<CollectibleScriptLoadContext> toUnload = null;
+            lock (LoadedContextGate)
+            {
+                if (LoadedContextCache.Count > 0)
+                {
+                    toUnload = new List<CollectibleScriptLoadContext>(LoadedContextCache.Count);
+                    foreach (var entry in LoadedContextCache.Values)
+                        toUnload.Add(entry.Context);
+                    LoadedContextCache.Clear();
+                    LoadedContextOrder.Clear();
+                }
+            }
+            if (toUnload != null)
+            {
+                foreach (var ctx in toUnload)
+                {
+                    try { ctx.Unload(); } catch { }
+                }
+            }
+#else
             Net48AssemblyCache.Clear();
 #endif
         }
@@ -142,6 +193,8 @@ namespace Bimwright.Dwg.Plugin
         internal static ScriptExecutionOutcome ExecuteScript(CompiledScriptArtifact artifact, string cacheKey, object globals)
         {
 #if NET
+            if (HostPinsLoadedAssemblies() && !string.IsNullOrEmpty(cacheKey))
+                return ExecuteCachedCollectible(artifact, cacheKey, globals);
             return ExecuteCollectible(artifact, globals, out _);
 #else
             Assembly assembly;
@@ -152,7 +205,7 @@ namespace Bimwright.Dwg.Plugin
             else
             {
                 assembly = LoadNet48Assembly(artifact);
-                if (!string.IsNullOrEmpty(cacheKey) && Net48AssemblyCache.Count < MaxCachedNet48Assemblies)
+                if (!string.IsNullOrEmpty(cacheKey) && Net48AssemblyCache.Count < MaxCachedLoadedAssemblies)
                     Net48AssemblyCache.TryAdd(cacheKey, assembly);
             }
 
@@ -173,6 +226,90 @@ namespace Bimwright.Dwg.Plugin
 #endif
 
 #if NET
+        private static Assembly LoadFromArtifact(CollectibleScriptLoadContext alc, CompiledScriptArtifact artifact)
+        {
+            using (var pe = new MemoryStream(artifact.PeBytes, writable: false))
+            using (var pdb = artifact.PdbBytes != null && artifact.PdbBytes.Length > 0
+                ? new MemoryStream(artifact.PdbBytes, writable: false)
+                : null)
+            {
+                return pdb != null ? alc.LoadFromStream(pe, pdb) : alc.LoadFromStream(pe);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ScriptExecutionOutcome ExecuteCachedCollectible(
+            CompiledScriptArtifact artifact, string cacheKey, object globals)
+        {
+            Assembly assembly = null;
+            lock (LoadedContextGate)
+            {
+                if (LoadedContextCache.TryGetValue(cacheKey, out var cached))
+                {
+                    LoadedContextOrder.Remove(cached.OrderNode);
+                    LoadedContextOrder.AddLast(cached.OrderNode);
+                    assembly = cached.Assembly;
+                }
+            }
+
+            if (assembly == null)
+            {
+                var hostContext = AssemblyLoadContext.GetLoadContext(typeof(SendCodeAssemblyLoader).Assembly)
+                    ?? AssemblyLoadContext.Default;
+                var alc = new CollectibleScriptLoadContext(hostContext);
+                try
+                {
+                    assembly = LoadFromArtifact(alc, artifact);
+                }
+                catch
+                {
+                    try { alc.Unload(); } catch { }
+                    throw;
+                }
+
+                CollectibleScriptLoadContext evicted = null;
+                CollectibleScriptLoadContext redundant = null;
+                var capacity = Math.Max(1, MaxCachedLoadedAssembliesOverride ?? MaxCachedLoadedAssemblies);
+                lock (LoadedContextGate)
+                {
+                    if (LoadedContextCache.TryGetValue(cacheKey, out var existing))
+                    {
+                        LoadedContextOrder.Remove(existing.OrderNode);
+                        LoadedContextOrder.AddLast(existing.OrderNode);
+                        assembly = existing.Assembly;
+                        redundant = alc;
+                    }
+                    else
+                    {
+                        while (LoadedContextCache.Count >= capacity && LoadedContextOrder.First != null)
+                        {
+                            var oldestKey = LoadedContextOrder.First.Value;
+                            LoadedContextOrder.RemoveFirst();
+                            if (LoadedContextCache.TryGetValue(oldestKey, out var oldestEntry))
+                            {
+                                LoadedContextCache.Remove(oldestKey);
+                                evicted = oldestEntry.Context;
+                                break;
+                            }
+                        }
+
+                        var node = LoadedContextOrder.AddLast(cacheKey);
+                        LoadedContextCache[cacheKey] = new CachedCollectibleAssembly
+                        {
+                            Context = alc,
+                            Assembly = assembly,
+                            OrderNode = node
+                        };
+                    }
+                }
+
+                if (redundant != null) { try { redundant.Unload(); } catch { } }
+                if (evicted != null) { try { evicted.Unload(); } catch { } }
+            }
+
+            return InvokeEntryPoint(assembly, artifact, globals, detachDynamicTypes: true);
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static ScriptExecutionOutcome ExecuteCollectible(
             CompiledScriptArtifact artifact, object globals, out WeakReference contextRef)
@@ -183,15 +320,7 @@ namespace Bimwright.Dwg.Plugin
             contextRef = new WeakReference(alc, trackResurrection: true);
             try
             {
-                Assembly assembly;
-                using (var pe = new MemoryStream(artifact.PeBytes, writable: false))
-                using (var pdb = artifact.PdbBytes != null && artifact.PdbBytes.Length > 0
-                    ? new MemoryStream(artifact.PdbBytes, writable: false)
-                    : null)
-                {
-                    assembly = pdb != null ? alc.LoadFromStream(pe, pdb) : alc.LoadFromStream(pe);
-                }
-
+                var assembly = LoadFromArtifact(alc, artifact);
                 return InvokeEntryPoint(assembly, artifact, globals, detachDynamicTypes: true);
             }
             finally
