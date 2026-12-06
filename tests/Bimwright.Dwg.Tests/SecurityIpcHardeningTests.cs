@@ -263,6 +263,77 @@ namespace Bimwright.Dwg.Tests
             Assert.False(queuedRan);
         }
 
+        [Fact]
+        public async Task Pipe_server_keeps_accepting_after_dropping_client_that_keeps_handle_open()
+        {
+            using var root = new TempDiscoveryRoot();
+            var pipeName = "dwg-reuse-" + Guid.NewGuid().ToString("N");
+            var server = new PipeTransportServer("2027", pipeName);
+            try
+            {
+                server.Start();
+
+                // Client 1 sends non-JSON and keeps its handle open while client 2 connects.
+                using var heldBadClient = await ConnectAsync(server);
+                var badBytes = Encoding.UTF8.GetBytes("POST / HTTP/1.1\n");
+                await heldBadClient.WriteAsync(badBytes, 0, badBytes.Length);
+                await heldBadClient.FlushAsync();
+                using (var badReader = new StreamReader(heldBadClient, Encoding.UTF8, true, 1024, leaveOpen: true))
+                {
+                    Assert.Null(await badReader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)));
+                }
+
+                // Server must stay alive and immediately serve client 2 while client 1 still holds its handle.
+                Assert.True(server.IsRunning);
+                using var goodClient = await ConnectAsync(server);
+                using var goodReader = new StreamReader(goodClient, Encoding.UTF8, true, 1024, leaveOpen: true);
+                var goodBytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { id = "ok-2", auth = server.AuthToken, cmd = "ping" }) + "\n");
+                await goodClient.WriteAsync(goodBytes, 0, goodBytes.Length);
+                await goodClient.FlushAsync();
+                var line = await goodReader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                Assert.NotNull(line);
+                var reply = JObject.Parse(line);
+                Assert.True(reply.Value<bool>("ok"));
+                Assert.Equal("pong", reply.Value<string>("result"));
+            }
+            finally
+            {
+                server.Stop();
+            }
+        }
+
+        [Fact]
+        public async Task DwgApiExecutor_synchronous_blocking_work_does_not_block_queued_cancellation()
+        {
+            using var entered = new ManualResetEventSlim(false);
+            using var release = new ManualResetEventSlim(false);
+            var queuedRan = false;
+
+            var first = Task.Run(() => DwgApiExecutor.Invoke(() =>
+            {
+                entered.Set();
+                release.Wait(5000);
+                return 7;
+            }));
+            Assert.True(entered.Wait(3000));
+
+            using var cts = new CancellationTokenSource();
+            var queued = DwgApiExecutor.InvokeAsync(() =>
+            {
+                queuedRan = true;
+                return 99;
+            }, cts.Token);
+
+            // Cancel while first is still synchronously blocked; queued must cancel promptly without waiting for release.
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued.WaitAsync(TimeSpan.FromSeconds(2)));
+            Assert.False(first.IsCompleted);
+
+            release.Set();
+            Assert.Equal(7, await first.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.False(queuedRan);
+        }
+
 #pragma warning disable xUnit1031
         [Fact]
         public void MainThreadExecutor_cancels_queued_work_before_idle_without_running_it()

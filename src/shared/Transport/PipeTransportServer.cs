@@ -23,6 +23,7 @@ namespace Bimwright.Dwg.Plugin
 
         private readonly string _target, _pipeName;
         private readonly object _gate = new object();
+        private readonly CancellationTokenSource _stopCts = new CancellationTokenSource();
         private volatile bool _running;
         private bool _started, _stopped;
         private Thread _acceptThread;
@@ -84,6 +85,7 @@ namespace Bimwright.Dwg.Plugin
             lock (_gate)
             {
                 _running = false; _stopped = true;
+                try { _stopCts.Cancel(); } catch { }
                 try { _activeServer?.Dispose(); } catch { }
                 _activeServer = null;
                 thread = _acceptThread;
@@ -91,6 +93,7 @@ namespace Bimwright.Dwg.Plugin
             try { _discovery?.Close(); } catch { }
             // Dispatch may be waiting for this UI thread; never join a running CAD operation.
             if (thread != null && thread != Thread.CurrentThread) thread.Join(250);
+            try { _stopCts.Dispose(); } catch { }
         }
 
         // CurrentUserOnly restricts the pipe DACL to the current Windows user and FirstPipeInstance
@@ -133,29 +136,68 @@ namespace Bimwright.Dwg.Plugin
 
         private void AcceptLoop()
         {
+            NamedPipeServerStream pipe;
+            lock (_gate) { pipe = _activeServer; }
+            var backoffMs = 50;
             try
             {
                 while (_running)
                 {
-                    NamedPipeServerStream pipe;
-                    lock (_gate)
+                    if (pipe == null)
                     {
-                        if (!_running) return;
-                        pipe = _activeServer ?? (_activeServer = CreatePipe(_pipeName));
+                        try
+                        {
+                            var replacement = CreatePipe(_pipeName);
+                            lock (_gate)
+                            {
+                                if (!_running) { replacement.Dispose(); return; }
+                                pipe = _activeServer = replacement;
+                            }
+                            backoffMs = 50;
+                        }
+                        catch (Exception ex) when (_running && (ex is IOException || ex is UnauthorizedAccessException))
+                        {
+                            // Previous client handle may still be closing; retry without terminating listener.
+                            if (_stopCts.Token.WaitHandle.WaitOne(backoffMs)) return;
+                            backoffMs = Math.Min(backoffMs * 2, 1000);
+                            continue;
+                        }
                     }
+
+                    var faulted = false;
                     try
                     {
-                        // Asynchronous wait/read are aborted by closing the actual stream in Stop.
-                        pipe.WaitForConnectionAsync().GetAwaiter().GetResult();
+                        // Keep the single pipe instance reserved across clients (no squatting gap or
+                        // FirstPipeInstance collision when dropping a client before it closes its handle).
+                        pipe.WaitForConnectionAsync(_stopCts.Token).GetAwaiter().GetResult();
+                        if (!_running) return;
                         HandleClient(pipe);
+                        backoffMs = 50;
                     }
-                    catch (IOException) { }
-                    catch (ObjectDisposedException) { }
-                    catch (OperationCanceledException) { }
+                    catch (IOException) { faulted = true; }
+                    catch (ObjectDisposedException) { faulted = true; }
+                    catch (OperationCanceledException) { if (!_running) return; faulted = true; }
                     finally
                     {
-                        pipe.Dispose();
-                        lock (_gate) { if (ReferenceEquals(_activeServer, pipe)) _activeServer = null; }
+                        if (faulted || !_running)
+                        {
+                            try { pipe.Dispose(); } catch { }
+                            lock (_gate) { if (ReferenceEquals(_activeServer, pipe)) _activeServer = null; }
+                            pipe = null;
+                        }
+                        else
+                        {
+                            try
+                            {
+                                if (pipe.IsConnected) pipe.Disconnect();
+                            }
+                            catch
+                            {
+                                try { pipe.Dispose(); } catch { }
+                                lock (_gate) { if (ReferenceEquals(_activeServer, pipe)) _activeServer = null; }
+                                pipe = null;
+                            }
+                        }
                     }
                 }
             }
@@ -166,6 +208,11 @@ namespace Bimwright.Dwg.Plugin
             finally
             {
                 _running = false;
+                if (pipe != null)
+                {
+                    try { pipe.Dispose(); } catch { }
+                    lock (_gate) { if (ReferenceEquals(_activeServer, pipe)) _activeServer = null; }
+                }
                 try { _discovery.Close(); } catch { }
             }
         }

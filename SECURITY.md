@@ -62,7 +62,7 @@ image-file creation; permitted view navigation can still change transient UI sta
   `dwg_attach_image` refuses ADS/reparse points and mapped network drives.
 - **Inline capture reads:** the gateway validates capture file paths with
   `ExportPathPolicy` (confined to the requested `output_path` or the default captures
-  directory), rejects symlinks and streams reads within a bounded 80 MiB cap.
+  directory), rejects symlinks and streams reads within a bounded 8 MiB cap.
 
 ### Configuration file fail-closed
 

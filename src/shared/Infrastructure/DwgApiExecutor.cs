@@ -61,12 +61,15 @@ namespace Bimwright.Dwg.Plugin
                 return Task.FromException<T>(new InvalidOperationException(QueueFullMessage));
             }
             var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var nextTail = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task predecessor;
             lock (Gate)
             {
-                var predecessor = _tail;
-                _tail = RunAfter(predecessor, work, completion, cancellationToken);
+                predecessor = _tail;
+                _tail = nextTail.Task;
             }
 
+            _ = RunAfter(predecessor, work, completion, nextTail, cancellationToken);
             return completion.Task;
         }
 
@@ -74,6 +77,7 @@ namespace Bimwright.Dwg.Plugin
             Task predecessor,
             Func<Task<T>> work,
             TaskCompletionSource<T> completion,
+            TaskCompletionSource<bool> nextTail,
             CancellationToken cancellationToken)
         {
             int state = 0; // 0 = queued, 1 = started, 2 = canceled before start
@@ -135,6 +139,7 @@ namespace Bimwright.Dwg.Plugin
             {
                 registration.Dispose();
                 releaseSlot();
+                nextTail.TrySetResult(true);
             }
         }
     }

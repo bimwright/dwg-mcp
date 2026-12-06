@@ -211,4 +211,51 @@ namespace Bimwright.Dwg.Tests
             public override long Length => throw new NotSupportedException();
         }
     }
+
+    [Collection("Script handlers")]
+    public class ViewToolsCaptureShellTests : IDisposable
+    {
+        private readonly DwgMcpConfig _originalConfig = ServerState.Config;
+        private readonly Func<string, object, Task<McpResponse>> _originalSendOverride = ToolGateway.SendOverride;
+
+        public void Dispose()
+        {
+            ServerState.Config = _originalConfig;
+            ToolGateway.SendOverride = _originalSendOverride;
+        }
+
+        [Fact]
+        public async Task CaptureViewImage_include_image_false_omits_flag_from_wire_params_and_returns_text_only()
+        {
+            ServerState.Config = new DwgMcpConfig();
+            JObject sentParams = null;
+            var missingPath = Path.Combine(Path.GetTempPath(), "dwg-capture-not-read-" + Guid.NewGuid().ToString("N") + ".png");
+            ToolGateway.SendOverride = (cmd, p) =>
+            {
+                Assert.Equal("capture_view_image", cmd);
+                sentParams = p as JObject ?? JObject.FromObject(p);
+                return Task.FromResult(new McpResponse
+                {
+                    Ok = true,
+                    Result = new JObject
+                    {
+                        ["capture_id"] = "cap-shell-1",
+                        ["output_path"] = missingPath
+                    }
+                });
+            };
+
+            var result = await ViewTools.CaptureViewImage(output_path: missingPath, include_image: false);
+
+            Assert.NotNull(sentParams);
+            Assert.Null(sentParams["include_image"]);
+            Assert.Equal(missingPath, sentParams.Value<string>("output_path"));
+            Assert.NotEqual(true, result.IsError);
+            Assert.Empty(result.Content.OfType<ImageContentBlock>());
+            var text = Assert.Single(result.Content.OfType<TextContentBlock>()).Text;
+            var body = JObject.Parse(text);
+            Assert.True(body.Value<bool>("ok"));
+            Assert.Equal("cap-shell-1", body["result"].Value<string>("capture_id"));
+        }
+    }
 }

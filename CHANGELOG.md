@@ -13,7 +13,7 @@
 ### Performance and views
 
 - **Scripting metadata cache & collectible assembly unload (`dwg_send_code`):** cache Roslyn `MetadataReference` entries in `ScriptReferences` (keyed by path, last write timestamp and length, loaded without holding OS file locks) and unload dynamic script assemblies via a collectible `AssemblyLoadContext` on .NET 8/10 (AutoCAD 2025-2027) with bounded artifact caching (64 entries; 128-entry cache on `net48` AutoCAD 2022-2024) and host-safe result detachment.
-- **View capture `include_image` toggle & delivery hardening:** add optional `include_image` (default `true`) to `dwg_capture_view_image` so callers can request metadata/file receipts without inline base64 image payloads; validate read paths against `ExportPathPolicy`, confine default captures to the captures directory, and stream inline reads within the 80 MiB cap.
+- **View capture `include_image` toggle & delivery hardening:** add optional `include_image` (default `true`) to `dwg_capture_view_image` so callers can request metadata/file receipts without inline base64 image payloads; validate read paths against `ExportPathPolicy`, confine default captures to the captures directory, and stream inline reads within the 8 MiB cap.
 
 ### Installer, host UI, docs and CI
 

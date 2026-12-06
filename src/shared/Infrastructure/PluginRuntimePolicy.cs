@@ -20,8 +20,17 @@ namespace Bimwright.Dwg.Plugin
             var readOnly = runtime.Value<bool?>("read_only") == true;
 
             if (string.Equals(normalizedCmd, "apply_bake", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(normalizedCmd, "run_baked_tool", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(normalizedCmd, "list_baked_tools", StringComparison.OrdinalIgnoreCase))
+                || string.Equals(normalizedCmd, "run_baked_tool", StringComparison.OrdinalIgnoreCase))
+            {
+                if (configCorrupt)
+                    return CommandResult.Fail($"CONFIG_CORRUPT: '{normalizedCmd}' is disabled because configuration is corrupt.");
+                if (toolbakerDisabled)
+                    return CommandResult.Fail($"TOOLBAKER_DISABLED: '{normalizedCmd}' is disabled by gateway runtime policy.");
+                if (readOnly)
+                    return CommandResult.Fail($"'{normalizedCmd}' is disabled by read-only mode.");
+            }
+
+            if (string.Equals(normalizedCmd, "list_baked_tools", StringComparison.OrdinalIgnoreCase))
             {
                 if (configCorrupt)
                     return CommandResult.Fail($"CONFIG_CORRUPT: '{normalizedCmd}' is disabled because configuration is corrupt.");

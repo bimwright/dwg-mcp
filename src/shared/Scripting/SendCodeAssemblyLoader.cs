@@ -273,7 +273,8 @@ namespace Bimwright.Dwg.Plugin
 
                 Dictionary<string, object> location = null;
                 var frame = new StackTrace(inner, true).GetFrames()?
-                    .FirstOrDefault(f => f.GetFileLineNumber() > 0 && !string.IsNullOrEmpty(f.GetFileName()));
+                    .FirstOrDefault(f => f.GetFileLineNumber() > 0
+                        && string.Equals(f.GetFileName(), "script", StringComparison.OrdinalIgnoreCase));
                 if (frame != null)
                 {
                     location = new Dictionary<string, object>

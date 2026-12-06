@@ -70,6 +70,11 @@ namespace Bimwright.Dwg.Server.Tools
                     var token = JToken.ReadFrom(jr, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
                     if (token is not JArray arr)
                         return Fail("commands must be a JSON array of {cmd, params} objects.");
+                    while (jr.Read())
+                    {
+                        if (jr.TokenType != JsonToken.Comment)
+                            return Fail("commands contains unexpected trailing content after the JSON array.");
+                    }
                     parsed = arr;
                 }
                 catch (JsonException ex)

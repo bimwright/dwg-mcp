@@ -312,6 +312,37 @@ namespace Bimwright.Dwg.Tests
             var corruptBlocked = PluginRuntimePolicy.Validate("list_baked_tools", JObject.FromObject(new { config_corrupt = true }));
             Assert.False(corruptBlocked.Ok);
             Assert.Contains("CONFIG_CORRUPT", corruptBlocked.Error);
+
+            var roApplyBlocked = PluginRuntimePolicy.Validate("apply_bake", JObject.FromObject(new { read_only = true }));
+            Assert.False(roApplyBlocked.Ok);
+            Assert.Contains("read-only", roApplyBlocked.Error, StringComparison.OrdinalIgnoreCase);
+
+            var roRunBlocked = PluginRuntimePolicy.Validate("run_baked_tool", JObject.FromObject(new { read_only = true }));
+            Assert.False(roRunBlocked.Ok);
+            Assert.Contains("read-only", roRunBlocked.Error, StringComparison.OrdinalIgnoreCase);
+
+            var roListAllowed = PluginRuntimePolicy.Validate("list_baked_tools", JObject.FromObject(new { read_only = true }));
+            Assert.True(roListAllowed.Ok);
+        }
+
+        [Theory]
+        [InlineData("[{\"cmd\":\"list_layers\",\"params\":{}}] trailing")]
+        [InlineData("[{\"cmd\":\"list_layers\",\"params\":{}}] [{\"cmd\":\"create_line\",\"params\":{}}]")]
+        public async Task BatchExecute_RejectsTrailingContentAfterJsonArray(string commandsJson)
+        {
+            ServerState.Config = new DwgMcpConfig { Toolsets = new List<string> { "all" } };
+            var dispatched = false;
+            ToolGateway.SendOverride = (_, _) =>
+            {
+                dispatched = true;
+                return Task.FromResult(new McpResponse { Ok = true, Result = new JObject() });
+            };
+
+            var response = JObject.Parse(await BatchTools.BatchExecute(commandsJson));
+
+            Assert.False(dispatched);
+            Assert.False(response.Value<bool>("ok"));
+            Assert.Contains("JSON", response.Value<string>("error"), StringComparison.OrdinalIgnoreCase);
         }
     }
 }
