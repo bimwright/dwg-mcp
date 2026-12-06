@@ -79,6 +79,47 @@ namespace Bimwright.Dwg.Tests
         }
 
         [Fact]
+        public void Discovery_publish_2024_tcp_restricts_legacy_portAcad24_acl_on_create_and_replace()
+        {
+            if (Path.DirectorySeparatorChar != '\\')
+                return;
+
+            using var root = new TempDiscoveryRoot();
+            var token = TransportAuth.GenerateToken();
+            var publisher = new TransportDiscovery("2024", token);
+            try
+            {
+                publisher.Publish("tcp", 54321, null);
+                Assert.True(TransportDiscovery.TryGetCurrentUserSidString(out var currentSid, out var sidErr), "sidErr=" + sidErr);
+
+                var bimwrightDir = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "Bimwright");
+                var legacyPath = Path.Combine(bimwrightDir, "portAcad24.txt");
+                var aliasPath = Path.Combine(bimwrightDir, "dwg-mcp", "acad-2024.json");
+                var pidPath = Path.Combine(bimwrightDir, "dwg-mcp", "acad-2024-" + Environment.ProcessId + ".json");
+
+                foreach (var file in new[] { legacyPath, aliasPath, pidPath })
+                {
+                    Assert.True(File.Exists(file), "Missing discovery file: " + file);
+                    Assert.True(TransportDiscovery.TryReadFileDaclSddl(file, out var sddl));
+                    Assert.StartsWith("D:P", sddl, StringComparison.Ordinal);
+                    Assert.Contains("(A;;FA;;;" + currentSid + ")", sddl, StringComparison.OrdinalIgnoreCase);
+                    Assert.Equal(1, sddl.Split('(').Length - 1);
+                }
+
+                // Republishing over existing portAcad24.txt via File.Replace must keep single-user protected DACL.
+                publisher.Publish("tcp", 54322, null);
+                Assert.True(TransportDiscovery.TryReadFileDaclSddl(legacyPath, out var replacedSddl));
+                Assert.StartsWith("D:P", replacedSddl, StringComparison.Ordinal);
+                Assert.Contains("(A;;FA;;;" + currentSid + ")", replacedSddl, StringComparison.OrdinalIgnoreCase);
+                Assert.Equal(1, replacedSddl.Split('(').Length - 1);
+            }
+            finally
+            {
+                publisher.Close();
+            }
+        }
+
+        [Fact]
         public void Ipc_mutex_names_use_local_session_namespace_and_enforce_mutual_exclusion()
         {
             var tempDir = Path.Combine(Path.GetTempPath(), "dwg-mutex-" + Guid.NewGuid().ToString("N"));
@@ -362,6 +403,95 @@ namespace Bimwright.Dwg.Tests
             {
                 server.Stop();
             }
+        }
+
+        [Fact]
+        public async Task Pipe_server_keeps_serving_after_preauth_idle_timeout_while_stalled_client_holds_handle()
+        {
+            using var root = new TempDiscoveryRoot();
+            var pipeName = "dwg-preauth-timeout-" + Guid.NewGuid().ToString("N");
+            var server = new PipeTransportServer("2027", pipeName, TimeSpan.FromMilliseconds(150));
+            try
+            {
+                server.Start();
+
+                // Client 1 connects, sends nothing (triggers pre-auth idle timeout), and keeps its handle open.
+                using var stalledClient = await ConnectAsync(server);
+                await Task.Delay(350);
+
+                // Server must have cancelled overlapped I/O without disposing the FirstPipeInstance handle,
+                // disconnected client 1, and remained ready for client 2.
+                Assert.True(server.IsRunning);
+                using var goodClient = await ConnectAsync(server);
+                using var goodReader = new StreamReader(goodClient, Encoding.UTF8, true, 1024, leaveOpen: true);
+                var goodBytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { id = "ok-after-timeout", auth = server.AuthToken, cmd = "ping" }) + "\n");
+                await goodClient.WriteAsync(goodBytes, 0, goodBytes.Length);
+                await goodClient.FlushAsync();
+                var line = await goodReader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                Assert.NotNull(line);
+                var reply = JObject.Parse(line);
+                Assert.True(reply.Value<bool>("ok"));
+                Assert.Equal("pong", reply.Value<string>("result"));
+            }
+            finally
+            {
+                server.Stop();
+            }
+        }
+
+        [Fact]
+        public async Task Pipe_server_unauthorized_bounded_drain_does_not_hang_on_silent_client()
+        {
+            using var root = new TempDiscoveryRoot();
+            var pipeName = "dwg-unauth-drain-" + Guid.NewGuid().ToString("N");
+            var server = new PipeTransportServer("2027", pipeName);
+            try
+            {
+                server.Start();
+
+                // Client 1 sends a wrong token and deliberately never reads the unauthorized reply.
+                using var silentClient = await ConnectAsync(server);
+                var badBytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { id = "bad-silent", auth = "wrong-token", cmd = "ping" }) + "\n");
+                await silentClient.WriteAsync(badBytes, 0, badBytes.Length);
+                await silentClient.FlushAsync();
+
+                // Bounded drain (~150 ms) must abort and allow client 2 to connect promptly.
+                using var goodClient = await ConnectAsync(server);
+                using var goodReader = new StreamReader(goodClient, Encoding.UTF8, true, 1024, leaveOpen: true);
+                var goodBytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { id = "ok-after-drain", auth = server.AuthToken, cmd = "ping" }) + "\n");
+                await goodClient.WriteAsync(goodBytes, 0, goodBytes.Length);
+                await goodClient.FlushAsync();
+                var line = await goodReader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                Assert.NotNull(line);
+                var reply = JObject.Parse(line);
+                Assert.True(reply.Value<bool>("ok"));
+                Assert.Equal("pong", reply.Value<string>("result"));
+            }
+            finally
+            {
+                server.Stop();
+            }
+        }
+
+        [Fact]
+        public async Task DwgApiExecutor_disposed_cancellation_token_does_not_deadlock_queue()
+        {
+            var cts = new CancellationTokenSource();
+            var token = cts.Token;
+            cts.Dispose();
+
+            // Calling with a token from a disposed CTS must never deadlock _tail or leak _pendingRequests.
+            try
+            {
+                await DwgApiExecutor.InvokeAsync(() => 1, token).WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch (ObjectDisposedException)
+            {
+                // Expected on .NET Framework 4.8 where CancellationToken.Register throws on disposed CTS.
+            }
+
+            var next = await DwgApiExecutor.InvokeAsync(() => 42).WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(42, next);
         }
 
         [Fact]

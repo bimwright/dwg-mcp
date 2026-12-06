@@ -48,6 +48,11 @@ namespace Bimwright.Dwg.Plugin
                     ? "CONFIG_CORRUPT: batch_execute is disabled because configuration is corrupt."
                     : "batch_execute is disabled by read-only mode.");
 
+            if ((readOnly || configCorrupt) && TargetContract.IsWrite(normalizedCmd.ToLowerInvariant()))
+                return CommandResult.Fail(configCorrupt
+                    ? $"CONFIG_CORRUPT: '{normalizedCmd}' is disabled because configuration is corrupt."
+                    : $"'{normalizedCmd}' is disabled by read-only mode.");
+
             return CommandResult.Success(null);
         }
     }

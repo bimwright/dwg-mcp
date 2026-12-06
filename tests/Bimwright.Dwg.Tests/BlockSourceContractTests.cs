@@ -20,13 +20,15 @@ namespace Bimwright.Dwg.Tests
             Assert.Contains("ReadDwgFile", source, StringComparison.Ordinal);
 
             var absolutePathGuardIndex = source.IndexOf("IsFullyQualifiedPath(blockPath)", StringComparison.Ordinal);
+            var policyGuardIndex = source.IndexOf("ExportPathPolicy.ValidateReadFilePath", StringComparison.Ordinal);
             var existsGuardIndex = source.IndexOf("File.Exists(blockPath)", StringComparison.Ordinal);
-            var importIndex = source.IndexOf("ReadDwgFile", StringComparison.Ordinal);
+            var importIndex = source.IndexOf("ReadDwgFile(canonicalBlockPath", StringComparison.Ordinal);
 
             Assert.True(absolutePathGuardIndex >= 0, "BlockDefinitionResolver must reject relative block_path values before DWG import.");
-            Assert.True(existsGuardIndex >= 0, "BlockDefinitionResolver must reject missing block_path values before DWG import.");
+            Assert.True(policyGuardIndex > absolutePathGuardIndex, "BlockDefinitionResolver must validate block_path with ExportPathPolicy before probing the filesystem.");
+            Assert.True(existsGuardIndex > policyGuardIndex, "BlockDefinitionResolver must reject UNC/ADS/reparse block_path before File.Exists.");
             Assert.True(importIndex > absolutePathGuardIndex, "BlockDefinitionResolver must check absolute paths before ReadDwgFile.");
-            Assert.True(importIndex > existsGuardIndex, "BlockDefinitionResolver must check file existence before ReadDwgFile.");
+            Assert.True(importIndex > existsGuardIndex, "BlockDefinitionResolver must pass canonicalBlockPath to ReadDwgFile after checks.");
         }
 
         [Fact]

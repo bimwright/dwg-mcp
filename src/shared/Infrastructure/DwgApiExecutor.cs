@@ -89,20 +89,20 @@ namespace Bimwright.Dwg.Plugin
             };
 
             CancellationTokenRegistration registration = default;
-            if (cancellationToken.CanBeCanceled)
-            {
-                registration = cancellationToken.Register(() =>
-                {
-                    if (Interlocked.CompareExchange(ref state, 2, 0) == 0)
-                    {
-                        releaseSlot();
-                        completion.TrySetCanceled(cancellationToken);
-                    }
-                });
-            }
-
             try
             {
+                if (cancellationToken.CanBeCanceled)
+                {
+                    registration = cancellationToken.Register(() =>
+                    {
+                        if (Interlocked.CompareExchange(ref state, 2, 0) == 0)
+                        {
+                            releaseSlot();
+                            completion.TrySetCanceled(cancellationToken);
+                        }
+                    });
+                }
+
                 try
                 {
                     await predecessor.ConfigureAwait(false);

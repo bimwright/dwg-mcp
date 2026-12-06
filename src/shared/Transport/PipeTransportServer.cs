@@ -12,7 +12,10 @@ namespace Bimwright.Dwg.Plugin
 {
     public class PipeTransportServer : ITransportServer
     {
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CancelIoEx(SafeHandle handle, IntPtr overlapped);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
         private static extern bool GetNamedPipeClientComputerNameW(SafePipeHandle pipe, StringBuilder clientComputerName, uint clientComputerNameLength);
 
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -20,10 +23,13 @@ namespace Bimwright.Dwg.Plugin
 
         private const int ErrorPipeLocal = 229;
         internal static readonly TimeSpan PreAuthIdleLimit = TimeSpan.FromSeconds(15);
+        internal static readonly TimeSpan UnauthorizedWriteLimit = TimeSpan.FromMilliseconds(250);
 
         private readonly string _target, _pipeName;
+        private readonly TimeSpan _preAuthIdleLimit;
         private readonly object _gate = new object();
         private readonly CancellationTokenSource _stopCts = new CancellationTokenSource();
+        private int _stopCtsDisposed;
         private volatile bool _running;
         private bool _started, _stopped;
         private Thread _acceptThread;
@@ -32,10 +38,16 @@ namespace Bimwright.Dwg.Plugin
         private TransportDiscovery _discovery;
 
         public PipeTransportServer(string target, string pipeName = null)
+            : this(target, pipeName, null)
+        {
+        }
+
+        internal PipeTransportServer(string target, string pipeName, TimeSpan? preAuthIdleLimit)
         {
             _target = string.IsNullOrWhiteSpace(target) ? "2025" : target;
             _pipeName = string.IsNullOrWhiteSpace(pipeName)
                 ? "BimwrightDwg-" + _target + "-" + Process.GetCurrentProcess().Id : pipeName;
+            _preAuthIdleLimit = preAuthIdleLimit ?? PreAuthIdleLimit;
         }
 
         public int? Port => null;
@@ -86,14 +98,23 @@ namespace Bimwright.Dwg.Plugin
             {
                 _running = false; _stopped = true;
                 try { _stopCts.Cancel(); } catch { }
+                try { if (_activeServer != null && RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) CancelIoEx(_activeServer.SafePipeHandle, IntPtr.Zero); } catch { }
                 try { _activeServer?.Dispose(); } catch { }
                 _activeServer = null;
                 thread = _acceptThread;
             }
             try { _discovery?.Close(); } catch { }
             // Dispatch may be waiting for this UI thread; never join a running CAD operation.
-            if (thread != null && thread != Thread.CurrentThread) thread.Join(250);
-            try { _stopCts.Dispose(); } catch { }
+            var joined = thread == null || (thread != Thread.CurrentThread && thread.Join(250));
+            if (joined) DisposeStopCts();
+        }
+
+        private void DisposeStopCts()
+        {
+            if (Interlocked.Exchange(ref _stopCtsDisposed, 1) == 0)
+            {
+                try { _stopCts.Dispose(); } catch { }
+            }
         }
 
         // CurrentUserOnly restricts the pipe DACL to the current Windows user and FirstPipeInstance
@@ -189,7 +210,9 @@ namespace Bimwright.Dwg.Plugin
                         {
                             try
                             {
-                                if (pipe.IsConnected) pipe.Disconnect();
+                                // Unconditionally reset the single FirstPipeInstance handle for the next client,
+                                // including when PipeStream.State transitioned to Broken (where IsConnected is false).
+                                pipe.Disconnect();
                             }
                             catch
                             {
@@ -214,6 +237,7 @@ namespace Bimwright.Dwg.Plugin
                     lock (_gate) { if (ReferenceEquals(_activeServer, pipe)) _activeServer = null; }
                 }
                 try { _discovery.Close(); } catch { }
+                DisposeStopCts();
             }
         }
 
@@ -225,13 +249,25 @@ namespace Bimwright.Dwg.Plugin
                 return;
             }
 
+            // Cancel pending overlapped pipe I/O on read/write timeouts WITHOUT disposing the single
+            // FirstPipeInstance server handle so AcceptLoop can cleanly Disconnect() and keep serving.
+            Action cancelPipeIo = () =>
+            {
+                try
+                {
+                    if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                        CancelIoEx(pipe.SafePipeHandle, IntPtr.Zero);
+                }
+                catch { }
+            };
+
             var reader = new TransportFraming.BoundedLineReader(pipe);
             var authenticated = false;
             while (_running)
             {
                 string line;
-                var readTimeout = authenticated ? TransportFraming.InputTimeout : PreAuthIdleLimit;
-                try { line = TransportFraming.ReadAsync(reader, TransportFraming.RequestBytes, readTimeout).GetAwaiter().GetResult(); }
+                var readTimeout = authenticated ? TransportFraming.InputTimeout : _preAuthIdleLimit;
+                try { line = TransportFraming.ReadAsync(reader, TransportFraming.RequestBytes, readTimeout, cancelPipeIo).GetAwaiter().GetResult(); }
                 catch (TimeoutException) { return; }
                 catch (InvalidDataException) { return; }
                 if (line == null) return;
@@ -253,12 +289,17 @@ namespace Bimwright.Dwg.Plugin
                     catch (Exception ex) { response = CommandDispatcher.ErrorJson(null, "dispatch error: " + ex.Message); }
                 }
                 if (!_running) return;
-                try { TransportFraming.WriteAsync(pipe, response, TransportFraming.ResponseBytes, TransportFraming.WriteTimeout).GetAwaiter().GetResult(); }
+                var isUnauthorized = IsUnauthorizedResponse(response);
+                // CreatePipe uses a zero-byte kernel buffer so WriteAsync rendezvouses with the
+                // client's ReadFile (preventing DisconnectNamedPipe from discarding an unread
+                // unauthorized frame). Bound unauthorized writes tightly so a silent peer cannot
+                // stall the single-instance pipe for the full 30 s WriteTimeout.
+                var writeTimeout = isUnauthorized ? UnauthorizedWriteLimit : TransportFraming.WriteTimeout;
+                try { TransportFraming.WriteAsync(pipe, response, TransportFraming.ResponseBytes, writeTimeout, cancelPipeIo).GetAwaiter().GetResult(); }
                 catch (TimeoutException) { return; }
                 catch (InvalidDataException) { return; }
 
-                if (IsUnauthorizedResponse(response))
-                    return;
+                if (isUnauthorized) return;
                 authenticated = true;
             }
         }

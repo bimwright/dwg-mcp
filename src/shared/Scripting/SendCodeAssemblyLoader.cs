@@ -221,7 +221,7 @@ namespace Bimwright.Dwg.Plugin
                     foreach (var loaded in AppDomain.CurrentDomain.GetAssemblies())
                     {
                         if (!loaded.IsDynamic && GetLoadContext(loaded) != this
-                            && AssemblyName.ReferenceMatchesDefinition(loaded.GetName(), assemblyName))
+                            && AssemblyName.ReferenceMatchesDefinition(assemblyName, loaded.GetName()))
                         {
                             return loaded;
                         }

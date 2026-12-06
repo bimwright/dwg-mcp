@@ -204,7 +204,7 @@ namespace Bimwright.Dwg.Server
         public static Report ScanFile(string path, out string error)
         {
             error = null;
-            var pathError = ExportPathPolicy.ValidateReadFilePath(path, "file", AllowedFileExtensions, requireExists: false);
+            var pathError = ExportPathPolicy.ValidateReadFilePath(path, "file", AllowedFileExtensions, requireExists: false, out var canonical);
             if (pathError != null)
             {
                 error = ErrorSanitizer.Sanitize(pathError);
@@ -212,7 +212,7 @@ namespace Bimwright.Dwg.Server
             }
 
             var report = new Report();
-            var ext = Path.GetExtension(path ?? "") ?? "";
+            var ext = Path.GetExtension(canonical ?? "") ?? "";
             if (ext.Equals(".fas", StringComparison.OrdinalIgnoreCase)
                 || ext.Equals(".vlx", StringComparison.OrdinalIgnoreCase))
             {
@@ -235,7 +235,7 @@ namespace Bimwright.Dwg.Server
             {
                 // One extra character distinguishes a complete source from an
                 // oversized file without allocating the entire untrusted file.
-                using (var reader = new StreamReader(path))
+                using (var reader = new StreamReader(canonical))
                 {
                     var buffer = new char[MaxScanChars + 1];
                     var count = reader.ReadBlock(buffer, 0, buffer.Length);

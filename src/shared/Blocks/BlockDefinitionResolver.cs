@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Autodesk.AutoCAD.DatabaseServices;
+using Bimwright.Dwg.Plugin.Export;
 
 namespace Bimwright.Dwg.Plugin.Blocks
 {
@@ -61,7 +62,19 @@ namespace Bimwright.Dwg.Plugin.Blocks
                 return false;
             }
 
-            if (!File.Exists(blockPath))
+            var pathError = ExportPathPolicy.ValidateReadFilePath(
+                blockPath,
+                "block_path",
+                new[] { ".dwg" },
+                requireExists: false,
+                out var canonicalBlockPath);
+            if (pathError != null)
+            {
+                error = pathError;
+                return false;
+            }
+
+            if (!File.Exists(blockPath) || !File.Exists(canonicalBlockPath))
             {
                 error = "block_path does not exist";
                 return false;
@@ -71,7 +84,7 @@ namespace Bimwright.Dwg.Plugin.Blocks
             {
                 using (var sourceDatabase = new Database(false, true))
                 {
-                    sourceDatabase.ReadDwgFile(blockPath, FileShare.Read, true, null);
+                    sourceDatabase.ReadDwgFile(canonicalBlockPath, FileShare.Read, true, null);
                     blockDefinitionId = db.Insert(blockName, sourceDatabase, false);
                 }
 

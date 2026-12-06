@@ -59,8 +59,8 @@ image-file creation; permitted view navigation can still change transient UI sta
 
 - **Caller-supplied export, read and image paths:** `ExportPathPolicy` rejects UNC
   (`\\server\share`), device/extended (`\\?\`, `\\.\`), wildcard, and NTFS Alternate
-  Data Stream paths, resolves symlinks/junctions/8.3 short names/subst drives, and
-  blocks writes into protected locations (`%LOCALAPPDATA%\Bimwright`, Autodesk
+  Data Stream paths, rejects symlinks and directory junctions, resolves 8.3 short
+  names and subst drives, and blocks writes into protected locations (`%LOCALAPPDATA%\Bimwright`, Autodesk
   ApplicationPlugins/Startup folders, Windows/Program Files, `.ssh`, and MCP client
   config directories such as `.claude`, `.cursor`, `.codex`, `.gemini`, Claude app
   data). `dwg_inspect_lisp` validates read paths (`.lsp`/`.fas`/`.vlx`/`.mnl`), and

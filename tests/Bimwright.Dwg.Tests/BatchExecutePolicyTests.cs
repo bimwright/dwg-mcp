@@ -323,6 +323,21 @@ namespace Bimwright.Dwg.Tests
 
             var roListAllowed = PluginRuntimePolicy.Validate("list_baked_tools", JObject.FromObject(new { read_only = true }));
             Assert.True(roListAllowed.Ok);
+
+            var roWriteBlocked = PluginRuntimePolicy.Validate("create_line", JObject.FromObject(new { read_only = true }));
+            Assert.False(roWriteBlocked.Ok);
+            Assert.Contains("read-only", roWriteBlocked.Error, StringComparison.OrdinalIgnoreCase);
+
+            var roUpperWriteBlocked = PluginRuntimePolicy.Validate("CREATE_LINE", JObject.FromObject(new { read_only = true }));
+            Assert.False(roUpperWriteBlocked.Ok);
+            Assert.Contains("read-only", roUpperWriteBlocked.Error, StringComparison.OrdinalIgnoreCase);
+
+            var corruptWriteBlocked = PluginRuntimePolicy.Validate("export_dxf", JObject.FromObject(new { config_corrupt = true }));
+            Assert.False(corruptWriteBlocked.Ok);
+            Assert.Contains("CONFIG_CORRUPT", corruptWriteBlocked.Error);
+
+            var roReadAllowed = PluginRuntimePolicy.Validate("list_layers", JObject.FromObject(new { read_only = true }));
+            Assert.True(roReadAllowed.Ok);
         }
 
         [Theory]
