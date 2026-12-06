@@ -29,6 +29,13 @@ namespace Bimwright.Dwg.Server
             if (SendCodePolicy.IsBlocked(toolName, pluginParams, ServerState.Config))
                 return JsonConvert.SerializeObject(new McpResponse { Ok = false, Error = SendCodePolicy.Refusal });
 
+            if (IsToolBakerCommand(toolName))
+            {
+                var bakerRefusal = ToolBakerRefusal(toolName, ServerState.Config);
+                if (bakerRefusal != null)
+                    return JsonConvert.SerializeObject(new McpResponse { Ok = false, Error = bakerRefusal });
+            }
+
             var sendOverride = SendOverride;
             if (sendOverride != null)
                 return AgentReportReminder.Default.Serialize(reportCommand ?? toolName, await sendOverride(toolName, pluginParams));
@@ -61,6 +68,13 @@ namespace Bimwright.Dwg.Server
             if (SendCodePolicy.IsBlocked(toolName, pluginParams, ServerState.Config))
                 return new McpResponse { Ok = false, Error = SendCodePolicy.Refusal };
 
+            if (IsToolBakerCommand(toolName))
+            {
+                var bakerRefusal = ToolBakerRefusal(toolName, ServerState.Config);
+                if (bakerRefusal != null)
+                    return new McpResponse { Ok = false, Error = bakerRefusal };
+            }
+
             var sendOverride = SendOverride;
             if (sendOverride != null)
                 return await sendOverride(toolName, pluginParams);
@@ -68,6 +82,29 @@ namespace Bimwright.Dwg.Server
             var call = Capture(toolName);
             await EnsureCatalogAsync(call);
             return await Client.SendBoundAsync(toolName, pluginParams, requestId, call);
+        }
+
+        internal static bool IsToolBakerCommand(string command)
+        {
+            var normalized = command?.Trim();
+            if (normalized != null && normalized.StartsWith("dwg_", StringComparison.OrdinalIgnoreCase))
+                normalized = normalized.Substring(4);
+            return string.Equals(normalized, "apply_bake", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalized, "run_baked_tool", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalized, "list_baked_tools", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalized, "list_bake_suggestions", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalized, "accept_bake_suggestion", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalized, "dismiss_bake_suggestion", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalized, "create_bake_issue_draft", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static string ToolBakerRefusal(string toolName, DwgMcpConfig config)
+        {
+            if (config?.IsConfigCorrupt == true)
+                return ServerState.ReadOnlyMessage(toolName);
+            if (!(config?.EnableToolbakerOrDefault ?? true))
+                return $"TOOLBAKER_DISABLED: Tool '{toolName}' is disabled by --disable-toolbaker or BIMWRIGHT_DWG_ENABLE_TOOLBAKER.";
+            return null;
         }
 
         private static TargetCall Capture(string command)

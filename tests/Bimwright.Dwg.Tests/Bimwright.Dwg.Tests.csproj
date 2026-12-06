@@ -41,6 +41,7 @@
     <Compile Include="..\..\src\shared\Infrastructure\SchemaValidator.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Infrastructure\ResponseSizeGuard.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Infrastructure\BatchExecutor.cs" LinkBase="Shared\Infrastructure" />
+    <Compile Include="..\..\src\shared\Infrastructure\PluginRuntimePolicy.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Handlers\BatchExecuteHandler.cs" LinkBase="Shared\Handlers" />
     <Compile Include="..\..\src\shared\Infrastructure\DocumentChangeCapture.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Cad\ImageAttachInput.cs" LinkBase="Shared\Cad" />

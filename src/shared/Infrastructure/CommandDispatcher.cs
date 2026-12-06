@@ -13,6 +13,7 @@ namespace Bimwright.Dwg.Plugin
         private readonly string _authToken;
         private readonly Func<bool> _isAccepting;
         private readonly JObject _healthIdentity;
+        [ThreadStatic] private static JObject _currentRuntime;
 
         public static bool SendCodeEnabled { get; private set; }
 
@@ -95,7 +96,7 @@ namespace Bimwright.Dwg.Plugin
                 { "save_drawing",            new SaveDrawingHandler() },
                 { "purge_drawing",           new PurgeDrawingHandler() },
             };
-            _commands.Add("apply_bake", new ApplyBakeSuggestionHandler((cmd, parameters) => ValidateCommand(cmd, parameters, out _)));
+            _commands.Add("apply_bake", new ApplyBakeSuggestionHandler((cmd, parameters) => ValidateCommand(cmd, parameters, out _, _currentRuntime)));
             _commands.Add("batch_execute", new BatchExecuteHandler(ExecuteCommand));
             _commands.Add("run_baked_tool", new RunBakedToolHandler(ExecuteCommand));
         }
@@ -122,6 +123,7 @@ namespace Bimwright.Dwg.Plugin
                 cmd = (string)request["cmd"];
                 parameters = request["params"];
                 var expectedTarget = request["target"] as JObject;
+                var runtime = request["runtime"] as JObject;
                 DocumentTargetGuard.CheckInstance(expectedTarget, cmd);
 
                 if (string.Equals(cmd, "set_tool_catalog", StringComparison.Ordinal))
@@ -142,7 +144,7 @@ namespace Bimwright.Dwg.Plugin
                     return SerializeResponse(id, cmd, health, (health.Result as JObject)?["target"] as JObject);
                 }
 
-                var preflight = ValidateCommand(cmd, parameters, out var preflightHandler);
+                var preflight = ValidateCommand(cmd, parameters, out var preflightHandler, runtime);
                 if (!preflight.Ok)
                 {
                     NotifyCompleted(cmd, null, false, preflight.Error, preflightHandler?.Description, elapsed.ElapsedMilliseconds, parameters);
@@ -154,8 +156,8 @@ namespace Bimwright.Dwg.Plugin
                 var result = preflightHandler is IAcadSessionCommand sessionCommand
                     ? DocumentInvoker.InvokeSession(() => sessionCommand.ExecuteSession(parameters), _isAccepting, target => actualTarget = target,
                         expectedTarget, cmd == "activate_document" ? cmd : null)
-                    : DocumentInvoker.Invoke(doc => capture == null ? ExecuteCommand(doc, cmd, parameters)
-                        : capture.Run(doc, cmd, () => ExecuteCommand(doc, cmd, parameters)),
+                    : DocumentInvoker.Invoke(doc => capture == null ? ExecuteCommand(doc, cmd, parameters, runtime)
+                        : capture.Run(doc, cmd, () => ExecuteCommand(doc, cmd, parameters, runtime)),
                         _isAccepting, expectedTarget, cmd, target => actualTarget = target);
 
                 string resultJson = null;
@@ -209,28 +211,45 @@ namespace Bimwright.Dwg.Plugin
         }
 
         private CommandResult ExecuteCommand(Autodesk.AutoCAD.ApplicationServices.Document doc, string cmd, JToken parameters)
+            => ExecuteCommand(doc, cmd, parameters, _currentRuntime);
+
+        private CommandResult ExecuteCommand(Autodesk.AutoCAD.ApplicationServices.Document doc, string cmd, JToken parameters, JObject runtime)
         {
-            var preflight = ValidateCommand(cmd, parameters, out var handler);
-            if (!preflight.Ok)
-                return preflight;
-            return DocumentChangeCapture.ExecuteHandler(cmd, () => handler.Execute(doc, parameters));
+            var previousRuntime = _currentRuntime;
+            _currentRuntime = runtime;
+            try
+            {
+                var preflight = ValidateCommand(cmd, parameters, out var handler, runtime);
+                if (!preflight.Ok)
+                    return preflight;
+                return DocumentChangeCapture.ExecuteHandler(cmd, () => handler.Execute(doc, parameters));
+            }
+            finally
+            {
+                _currentRuntime = previousRuntime;
+            }
         }
 
-        private CommandResult ValidateCommand(string cmd, JToken parameters, out IAcadCommand handler)
+        private CommandResult ValidateCommand(string cmd, JToken parameters, out IAcadCommand handler, JObject runtime = null)
         {
             handler = null;
+            var normalized = cmd?.Trim();
             // Reject before DocumentInvoker/LockDocument, including direct wire
             // callers and older servers. MCPENABLECODE cannot authorize LISP.
-            if (string.Equals(cmd, "run_lisp", StringComparison.Ordinal))
+            if (string.Equals(normalized, "run_lisp", StringComparison.OrdinalIgnoreCase))
                 return CommandResult.Fail(LispExecutionPolicy.Refusal);
 
-            if (string.Equals(cmd, "send_code", StringComparison.Ordinal) && !SendCodeEnabled)
+            var runtimeCheck = PluginRuntimePolicy.Validate(normalized, runtime);
+            if (!runtimeCheck.Ok)
+                return runtimeCheck;
+
+            if (string.Equals(normalized, "send_code", StringComparison.OrdinalIgnoreCase) && !SendCodeEnabled)
                 return CommandResult.Fail("code execution is disabled for this AutoCAD session. Run MCPENABLECODE in AutoCAD to re-enable.");
 
-            if (!_commands.TryGetValue(cmd, out handler))
+            if (string.IsNullOrEmpty(normalized) || !_commands.TryGetValue(normalized, out handler))
                 return CommandResult.Fail($"unknown command: {cmd}");
 
-            var validation = SchemaValidator.Validate(cmd, parameters, handler.Schema);
+            var validation = SchemaValidator.Validate(normalized, parameters, handler.Schema);
             if (!validation.Ok)
                 return CommandResult.Fail(validation.Error);
 

@@ -22,6 +22,8 @@ namespace Bimwright.Dwg.Server.Tools
             [Description("Optional JSON object with runtime parameters.")] string @params = "{}")
         {
             if (ServerState.IsReadOnly) return Task.FromResult(ServerState.ReadOnlyError("dwg_run_baked_tool"));
+            var bakerRefusal = ToolGateway.ToolBakerRefusal("dwg_run_baked_tool", ServerState.Config);
+            if (bakerRefusal != null) return Task.FromResult(JsonConvert.SerializeObject(new McpResponse { Ok = false, Error = bakerRefusal }));
 
             JObject parsed;
             try
@@ -63,6 +65,8 @@ namespace Bimwright.Dwg.Server.Tools
             [Description("Optional JSON object schema override.")] string params_schema = null)
         {
             if (ServerState.IsReadOnly) return ServerState.ReadOnlyError("dwg_accept_bake_suggestion");
+            var bakerRefusal = ToolGateway.ToolBakerRefusal("dwg_accept_bake_suggestion", ServerState.Config);
+            if (bakerRefusal != null) return JsonConvert.SerializeObject(new { ok = false, error = bakerRefusal });
 
             var paths = ToolBakerTools.PathsOverride ?? new BakePaths();
             using var db = new BakeDb(paths);
@@ -101,6 +105,8 @@ namespace Bimwright.Dwg.Server.Tools
         public static Task<string> DismissBakeSuggestion(string id, string action)
         {
             if (ServerState.IsReadOnly) return Task.FromResult(ServerState.ReadOnlyError("dwg_dismiss_bake_suggestion"));
+            var bakerRefusal = ToolGateway.ToolBakerRefusal("dwg_dismiss_bake_suggestion", ServerState.Config);
+            if (bakerRefusal != null) return Task.FromResult(JsonConvert.SerializeObject(new { ok = false, error = bakerRefusal }));
 
             var paths = ToolBakerTools.PathsOverride ?? new BakePaths();
             using var db = new BakeDb(paths);

@@ -19,6 +19,8 @@ namespace Bimwright.Dwg.Server.Tools
             " Reads the existing database without creating or migrating files; returns an empty list if no bake database exists.")]
         public static Task<string> ListBakedTools()
         {
+            var refusal = ToolGateway.ToolBakerRefusal("dwg_list_baked_tools", ServerState.Config);
+            if (refusal != null) return Task.FromResult(JsonConvert.SerializeObject(new { ok = false, error = refusal }));
             var paths = PathsOverride ?? new BakePaths();
             using var db = new BakeDb(paths);
             var tools = db.ReadRegistryRecords()
@@ -40,6 +42,8 @@ namespace Bimwright.Dwg.Server.Tools
             " Reads the existing database without creating or migrating files; returns an empty list if no bake database exists.")]
         public static Task<string> ListBakeSuggestions()
         {
+            var refusal = ToolGateway.ToolBakerRefusal("dwg_list_bake_suggestions", ServerState.Config);
+            if (refusal != null) return Task.FromResult(JsonConvert.SerializeObject(new { ok = false, error = refusal }));
             var paths = PathsOverride ?? new BakePaths();
             using var db = new BakeDb(paths);
             return Task.FromResult(ListBakeSuggestionsHandler.Handle(db));
@@ -51,6 +55,8 @@ namespace Bimwright.Dwg.Server.Tools
         public static Task<string> CreateBakeIssueDraft(
             [Description("Suggestion id from dwg_list_bake_suggestions.")] string id)
         {
+            var refusal = ToolGateway.ToolBakerRefusal("dwg_create_bake_issue_draft", ServerState.Config);
+            if (refusal != null) return Task.FromResult(JsonConvert.SerializeObject(new { ok = false, error = refusal }));
             var paths = PathsOverride ?? new BakePaths();
             using var db = new BakeDb(paths);
             var suggestion = db.GetSuggestion(id);

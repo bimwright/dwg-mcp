@@ -151,11 +151,24 @@ namespace Bimwright.Dwg.Server
         {
             var discovery = call.Discovery;
             var clientName = ClientName;
+            var config = ServerState.Config;
+            JObject runtime = null;
+            if (config != null && (config.ReadOnlyOrDefault || !config.EnableSendCodeOrDefault || !config.EnableToolbakerOrDefault || config.IsConfigCorrupt))
+            {
+                runtime = new JObject
+                {
+                    ["read_only"] = config.ReadOnlyOrDefault,
+                    ["enable_send_code"] = config.EnableSendCodeOrDefault && !config.ReadOnlyOrDefault,
+                    ["enable_toolbaker"] = config.EnableToolbakerOrDefault && !config.IsConfigCorrupt,
+                    ["config_corrupt"] = config.IsConfigCorrupt
+                };
+            }
             var json = JsonConvert.SerializeObject(new McpRequest
             {
                 Id = id, Cmd = cmd, Params = parameters, Auth = discovery.Token, Target = call.Context,
                 ChangeCaptureVersion = capture && ChangeCaptureContract.Tracks(cmd) ? ChangeCaptureContract.Version : null,
-                ClientName = string.IsNullOrWhiteSpace(clientName) ? null : clientName
+                ClientName = string.IsNullOrWhiteSpace(clientName) ? null : clientName,
+                Runtime = runtime
             });
             Func<Func<Task>, Task> write = async action =>
             {
