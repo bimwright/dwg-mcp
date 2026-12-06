@@ -79,6 +79,8 @@
     <Compile Include="..\shared\Security\ErrorSanitizer.cs" LinkBase="Shared\Security" />
     <Compile Include="..\shared\Security\BakeRedactor.cs" LinkBase="Shared\Security" />
     <Compile Include="..\shared\Security\LispExecutionPolicy.cs" LinkBase="Shared\Security" />
+    <Compile Include="..\shared\Security\PathAllowlist.cs" LinkBase="Shared\Security" />
+    <Compile Include="..\shared\Export\ExportPathPolicy.cs" LinkBase="Shared\Export" />
   </ItemGroup>
 
 </Project>

@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.IO;
+using Bimwright.Dwg.Plugin;
 using Bimwright.Dwg.Plugin.Export;
 using Xunit;
 
@@ -122,7 +124,9 @@ namespace Bimwright.Dwg.Tests
             while (!string.IsNullOrEmpty(repoDir))
             {
                 if (Directory.Exists(Path.Combine(repoDir, ".git")) ||
-                    File.Exists(Path.Combine(repoDir, "Bimwright.Dwg.sln")))
+                    File.Exists(Path.Combine(repoDir, ".git")) ||
+                    File.Exists(Path.Combine(repoDir, "Bimwright.Dwg.sln")) ||
+                    File.Exists(Path.Combine(repoDir, "src", "Bimwright.Dwg.sln")))
                 {
                     break;
                 }
@@ -154,7 +158,9 @@ namespace Bimwright.Dwg.Tests
             while (!string.IsNullOrEmpty(repoDir))
             {
                 if (Directory.Exists(Path.Combine(repoDir, ".git")) ||
-                    File.Exists(Path.Combine(repoDir, "Bimwright.Dwg.sln")))
+                    File.Exists(Path.Combine(repoDir, ".git")) ||
+                    File.Exists(Path.Combine(repoDir, "Bimwright.Dwg.sln")) ||
+                    File.Exists(Path.Combine(repoDir, "src", "Bimwright.Dwg.sln")))
                 {
                     break;
                 }
@@ -190,6 +196,143 @@ namespace Bimwright.Dwg.Tests
 
             Assert.Null(result);
             Assert.Contains("fully qualified", error);
+        }
+
+        [Theory]
+        [InlineData(@"\\server\share\plan.dxf")]
+        [InlineData("//server/share/plan.dxf")]
+        [InlineData(@"\\?\C:\temp\plan.dxf")]
+        [InlineData(@"\\?\UNC\server\share\plan.dxf")]
+        [InlineData(@"\\.\C:\temp\plan.dxf")]
+        public void Validate_RejectsUncAndDevicePaths(string path)
+        {
+            var result = ExportPathPolicy.ValidateAndNormalize(
+                path, ".dxf", overwriteExisting: true, allowRepoOutput: true, out var error);
+
+            Assert.Null(result);
+            Assert.Contains("UNC", error, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Theory]
+        [InlineData(@"C:\temp\plan.dxf:hidden")]
+        [InlineData(@"C:\temp\plan*.dxf")]
+        [InlineData(@"C:\temp\plan?.dxf")]
+        [InlineData(@"C:\temp\plan.dxf.")]
+        [InlineData(@" C:\temp\plan.dxf")]
+        [InlineData(@"C:\temp\plan.dxf ")]
+        public void Validate_RejectsAdsWildcardsAndTrailingDecorations(string path)
+        {
+            var result = ExportPathPolicy.ValidateAndNormalize(
+                path, ".dxf", overwriteExisting: true, allowRepoOutput: true, out var error);
+
+            Assert.Null(result);
+            Assert.NotNull(error);
+        }
+
+        [Fact]
+        public void Validate_RejectsProtectedDirectoriesAndAllowsGeneratedDefaultCaptureExactPath()
+        {
+            var bimwrightDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Bimwright", "dwg-mcp");
+            var configTarget = Path.Combine(bimwrightDir, "dwgmcp.config.json");
+            var errConfig = ExportPathPolicy.ValidateWriteFilePath(configTarget, "output_path", new[] { ".json" }, requireParentExists: false);
+            Assert.NotNull(errConfig);
+            Assert.Contains("protected", errConfig, StringComparison.OrdinalIgnoreCase);
+
+            var startupDir = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+            if (!string.IsNullOrEmpty(startupDir))
+            {
+                var startupDxf = Path.Combine(startupDir, "payload.dxf");
+                var resStartup = ExportPathPolicy.ValidateAndNormalize(
+                    startupDxf, ".dxf", overwriteExisting: true, allowRepoOutput: true, out var startupErr);
+                Assert.Null(resStartup);
+                Assert.Contains("protected", startupErr, StringComparison.OrdinalIgnoreCase);
+            }
+
+            var capturesDir = PathAllowlist.CapturesDirectory;
+            Directory.CreateDirectory(capturesDir);
+            var generatedCapture = Path.Combine(capturesDir, "dwg-capture-test-" + Guid.NewGuid().ToString("N") + ".png");
+
+            // Caller-supplied path under Bimwright/captures without explicit allowedExactPaths is blocked.
+            var blocked = ExportPathPolicy.ValidateAndNormalize(
+                generatedCapture, ".image", overwriteExisting: true, allowRepoOutput: true, out var blockedErr);
+            Assert.Null(blocked);
+            Assert.Contains("protected", blockedErr, StringComparison.OrdinalIgnoreCase);
+
+            // Generated default capture path explicitly authorized via allowedExactPaths succeeds.
+            var allowed = ExportPathPolicy.ValidateAndNormalize(
+                generatedCapture, ".image", overwriteExisting: true, allowRepoOutput: true, out var allowedErr,
+                allowedExactPaths: new[] { generatedCapture });
+            Assert.NotNull(allowed);
+            Assert.Null(allowedErr);
+        }
+
+        [Fact]
+        public void Validate_RejectsDirectoryJunctionForWriteReadAndAttachImage()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            var root = Path.Combine(Path.GetTempPath(), "dwg-junction-test-" + Guid.NewGuid().ToString("N"));
+            var target = Path.Combine(root, "real");
+            var link = Path.Combine(root, "link");
+            Directory.CreateDirectory(target);
+            try
+            {
+                using (var proc = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }))
+                {
+                    Assert.NotNull(proc);
+                    Assert.True(proc.WaitForExit(5000));
+                    Assert.Equal(0, proc.ExitCode);
+                }
+
+                var throughLink = Path.Combine(link, "out.dxf");
+                var resWrite = ExportPathPolicy.ValidateAndNormalize(
+                    throughLink, ".dxf", overwriteExisting: true, allowRepoOutput: true, out var writeErr);
+                Assert.Null(resWrite);
+                Assert.Contains("junction", writeErr, StringComparison.OrdinalIgnoreCase);
+
+                var readErr = ExportPathPolicy.ValidateReadFilePath(
+                    Path.Combine(link, "script.lsp"), "file", new[] { ".lsp" }, requireExists: false);
+                Assert.NotNull(readErr);
+                Assert.Contains("junction", readErr, StringComparison.OrdinalIgnoreCase);
+
+                var attachErr = ExportPathPolicy.ValidateNoAdsOrReparsePoint(
+                    Path.Combine(link, "plan.png"), "path");
+                Assert.NotNull(attachErr);
+                Assert.Contains("junction", attachErr, StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                try { if (Directory.Exists(link)) Directory.Delete(link); } catch { }
+                try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+            }
+        }
+
+        [Theory]
+        [InlineData(@"\\?\UNC\localhost\C$\Users\test\file.dxf", @"C:\Users\test\file.dxf")]
+        [InlineData(@"\\?\UNC\127.0.0.1\D$\proj\file.dxf", @"D:\proj\file.dxf")]
+        [InlineData(@"\\?\C:\Temp\file.dxf", @"C:\Temp\file.dxf")]
+        public void NormalizeFinalPathPrefix_TranslatesLoopbackAdminSharesAndExtendedPrefixes(string input, string expected)
+        {
+            Assert.Equal(expected, ExportPathPolicy.NormalizeFinalPathPrefix(input));
+        }
+
+        [Theory]
+        [InlineData(0x9000001Au, true)]
+        [InlineData(0x9000101Au, true)]
+        [InlineData(0x9000F01Au, true)]
+        [InlineData(0xA0000003u, false)]
+        [InlineData(0xA000000Cu, false)]
+        [InlineData(0x90000018u, false)]
+        public void IsCloudPlaceholderReparseTag_MatchesOnlyCloudPlaceholderSubtypes(uint tag, bool expected)
+        {
+            Assert.Equal(expected, ExportPathPolicy.IsCloudPlaceholderReparseTag(tag));
         }
     }
 }

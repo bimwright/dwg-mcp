@@ -62,7 +62,6 @@
     <Compile Include="..\..\src\shared\Annotation\AnnotationRequestValidation.cs" LinkBase="Shared\Annotation" />
     <Compile Include="..\..\src\shared\Dimensions\DimensionRequestValidator.cs" LinkBase="Shared\Dimensions" />
     <Compile Include="..\..\src\shared\Security\McpResponsePrivacy.cs" LinkBase="Shared\Security" />
-    <Compile Include="..\..\src\shared\Export\ExportPathPolicy.cs" LinkBase="Shared\Export" />
     <Compile Include="..\..\src\shared\View\CaptureViewMath.cs" LinkBase="Shared\View" />
     <Compile Include="..\..\src\shared\View\CaptureViewContract.cs" LinkBase="Shared\View" />
     <Compile Include="..\..\src\shared\View\ViewReadingContract.cs" LinkBase="Shared\View" />
@@ -80,7 +79,6 @@
     <Compile Include="..\..\src\shared\Views\Toast\ToolActivityClassifier.cs" LinkBase="Shared\Views\Toast" />
     <Compile Include="..\..\src\shared\Views\Toast\ActivityHistory.cs" LinkBase="Shared\Views\Toast" />
     <Compile Include="..\..\src\shared\Views\Toast\ActivityHistoryDetails.cs" LinkBase="Shared\Views\Toast" />
-    <Compile Include="..\..\src\shared\Security\PathAllowlist.cs" LinkBase="Shared\Security" />
     <Compile Include="..\..\src\shared\Localization\*.cs" LinkBase="Shared\Localization" />
     <Compile Include="..\..\src\shared\Config\PluginSettings.cs" LinkBase="Shared\Config" />
     <Compile Include="..\..\src\shared\ToolCatalog\ToolCatalogStore.cs" LinkBase="Shared\ToolCatalog" />

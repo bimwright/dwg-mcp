@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 using Bimwright.Dwg.Plugin;
+using Bimwright.Dwg.Plugin.Export;
 using Newtonsoft.Json.Linq;
 
 namespace Bimwright.Dwg.Server
@@ -19,6 +20,7 @@ namespace Bimwright.Dwg.Server
     {
         public const int MaxScanChars = 2_000_000;
         private const int MaxFindings = 200;
+        private static readonly string[] AllowedFileExtensions = { ".lsp", ".fas", ".vlx", ".mnl" };
 
         public sealed class Report
         {
@@ -202,6 +204,13 @@ namespace Bimwright.Dwg.Server
         public static Report ScanFile(string path, out string error)
         {
             error = null;
+            var pathError = ExportPathPolicy.ValidateReadFilePath(path, "file", AllowedFileExtensions, requireExists: false);
+            if (pathError != null)
+            {
+                error = ErrorSanitizer.Sanitize(pathError);
+                return null;
+            }
+
             var report = new Report();
             var ext = Path.GetExtension(path ?? "") ?? "";
             if (ext.Equals(".fas", StringComparison.OrdinalIgnoreCase)
