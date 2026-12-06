@@ -34,6 +34,8 @@ updates:
           - "version-update:semver-major"
       # AutoCAD.NET packages are pinned per host year (2022..2027).
       - dependency-name: "AutoCAD.NET*"
+      # Isolated scripting payload targets .NET 8 (AutoCAD 2025/2026); Roslyn 4.14+ requires System.Collections.Immutable 9.0+.
+      - dependency-name: "Microsoft.CodeAnalysis.CSharp.Scripting"
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
