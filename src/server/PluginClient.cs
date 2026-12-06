@@ -55,7 +55,16 @@ namespace Bimwright.Dwg.Server
             if (verify)
             {
                 var id = Guid.NewGuid().ToString("N");
-                var response = await SendToAsync(candidate, "health", new JObject(), id, TimeSpan.FromSeconds(20), false);
+                McpResponse response;
+                try
+                {
+                    response = await SendToAsync(candidate, "health", new JObject(), id, TimeSpan.FromSeconds(20), false);
+                }
+                catch (Exception ex) when (ex is IOException || ex is SocketException || ex is JsonException || ex is TimeoutException)
+                {
+                    throw new InvalidOperationException(
+                        "TARGET_VERIFICATION_FAILED: could not reach target for health verification (" + ErrorSanitizer.Sanitize(ex.Message) + "). Previous binding was preserved.");
+                }
                 var health = response?.Result as JObject;
                 stamp = health?["target"] as JObject;
                 if (response?.Id == id && (response.Ok && health?.Value<bool?>("ok") == true && stamp?.Value<int?>("protocol") != 1
@@ -145,7 +154,7 @@ namespace Bimwright.Dwg.Server
                 }
                 catch (Exception ex)
                 {
-                    return Error(requestId, $"plugin communication error: {ex.Message}");
+                    return Error(requestId, $"plugin communication error: {ErrorSanitizer.Sanitize(ex.Message)}");
                 }
             }
             finally { Calls.Release(); }
@@ -264,10 +273,30 @@ namespace Bimwright.Dwg.Server
                     : "plugin read timeout; host work may still be running. Inspect its outcome before retrying writes.");
             }
             if (line == null) return Error(requestId, "plugin closed connection");
-            var envelope = JObject.Parse(line);
-            var response = envelope.ToObject<McpResponse>();
-            response.ChangeCapture = envelope["_change_capture"] as JObject;
-            return response;
+            try
+            {
+                using var sr = new StringReader(line);
+                using var jr = new JsonTextReader(sr) { MaxDepth = 72 };
+                var token = JToken.ReadFrom(jr);
+                while (jr.Read())
+                {
+                    if (jr.TokenType != JsonToken.Comment)
+                        return Error(requestId, "unparseable response: unexpected trailing content after JSON envelope");
+                }
+                if (token is not JObject envelope)
+                    return Error(requestId, "unparseable response: expected a JSON object");
+                using var tr = new JTokenReader(envelope) { MaxDepth = 72 };
+                var serializer = new JsonSerializer { MaxDepth = 72 };
+                var response = serializer.Deserialize<McpResponse>(tr);
+                if (response == null)
+                    return Error(requestId, "unparseable response: empty response envelope");
+                response.ChangeCapture = envelope["_change_capture"] as JObject;
+                return response;
+            }
+            catch (JsonException ex)
+            {
+                return Error(requestId, "unparseable response: " + ErrorSanitizer.Sanitize(ex.Message));
+            }
         }
 
         private static McpResponse Error(string id, string message) =>

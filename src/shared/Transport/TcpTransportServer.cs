@@ -117,6 +117,7 @@ namespace Bimwright.Dwg.Plugin
                 {
                     var reader = new TransportFraming.BoundedLineReader(stream);
                     var authenticated = false;
+                    var connectionPolicy = new ConnectionRuntimePolicy();
                     while (_running)
                     {
                         var readTimeout = authenticated ? TransportFraming.InputTimeout : PipeTransportServer.PreAuthIdleLimit;
@@ -133,13 +134,15 @@ namespace Bimwright.Dwg.Plugin
                         using (var dispatchCts = new CancellationTokenSource())
                         using (StartDisconnectWatcher(client, dispatchCts))
                         {
-                            try { response = _dispatcher.Dispatch(line, dispatchCts.Token); }
+                            try { response = _dispatcher.Dispatch(line, dispatchCts.Token, connectionPolicy); }
                             catch (OperationCanceledException) when (dispatchCts.IsCancellationRequested) { return; }
                             catch (Exception ex) { response = CommandDispatcher.ErrorJson(null, "dispatch error: " + ex.Message); }
                         }
                         if (!_running) return;
-                        TransportFraming.WriteAsync(stream, response, TransportFraming.ResponseBytes, TransportFraming.WriteTimeout).GetAwaiter().GetResult();
-                        if (PipeTransportServer.IsUnauthorizedResponse(response))
+                        var isUnauthorized = PipeTransportServer.IsUnauthorizedResponse(response);
+                        var writeTimeout = isUnauthorized ? PipeTransportServer.UnauthorizedWriteLimit : TransportFraming.WriteTimeout;
+                        TransportFraming.WriteAsync(stream, response, TransportFraming.ResponseBytes, writeTimeout).GetAwaiter().GetResult();
+                        if (isUnauthorized)
                             return;
                         authenticated = true;
                     }

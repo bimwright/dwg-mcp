@@ -21,32 +21,64 @@ namespace Bimwright.Dwg.Plugin
         private bool _closed;
 
         internal TransportDiscovery(string target, string token)
+            : this(target, token, Environment.ExpandEnvironmentVariables(@"%LOCALAPPDATA%\Bimwright"))
+        {
+        }
+
+        internal TransportDiscovery(string target, string token, string root)
         {
             _target = target; _token = token;
-            _root = Environment.ExpandEnvironmentVariables(@"%LOCALAPPDATA%\Bimwright");
+            _root = root;
             _alias = Path.Combine(_root, "dwg-mcp", "acad-" + target + ".json");
             _path = Path.Combine(_root, "dwg-mcp", "acad-" + target + "-" + _pid + ".json");
         }
 
+        internal const int LockTimeoutMilliseconds = 2000;
+
         internal void Publish(string transport, int? port, string pipeName)
         {
-            WithLock(() =>
+            lock (_gate)
             {
                 if (_closed) throw new ObjectDisposedException(nameof(TransportDiscovery));
-                var info = new
+            }
+
+            var info = new
+            {
+                schema_version = 3, acad_year = int.Parse(_target, CultureInfo.InvariantCulture),
+                target_id = "acad-" + _target + "-" + _pid, process_start_utc = _processStart,
+                transport, host = "127.0.0.1", port, pipe_name = pipeName,
+                auth_token = _token, pid = _pid, process_name = Process.GetCurrentProcess().ProcessName,
+                started_at_utc = DateTime.UtcNow
+            };
+            var json = JsonConvert.SerializeObject(info, Formatting.Indented);
+            var legacyPath = _target == "2024" && transport == "tcp" ? Path.Combine(_root, "portAcad24.txt") : null;
+            var legacyContent = legacyPath != null ? port + "\n" + _token + "\n" + _pid + "\n" : null;
+
+            string tmpPath = null, tmpAlias = null, tmpLegacy = null;
+            try
+            {
+                // Prepare temp files (create empty, restrict ACL, write bytes) BEFORE acquiring
+                // the discovery mutex so concurrent readers are never stalled on ACL/disk writes.
+                tmpPath = PrepareTempFile(_path, json);
+                tmpAlias = PrepareTempFile(_alias, json);
+                if (legacyPath != null)
+                    tmpLegacy = PrepareTempFile(legacyPath, legacyContent);
+
+                WithLock(() =>
                 {
-                    schema_version = 3, acad_year = int.Parse(_target, CultureInfo.InvariantCulture),
-                    target_id = "acad-" + _target + "-" + _pid, process_start_utc = _processStart,
-                    transport, host = "127.0.0.1", port, pipe_name = pipeName,
-                    auth_token = _token, pid = _pid, process_name = Process.GetCurrentProcess().ProcessName,
-                    started_at_utc = DateTime.UtcNow
-                };
-                var json = JsonConvert.SerializeObject(info, Formatting.Indented);
-                AtomicWrite(_path, json);
-                AtomicWrite(_alias, json);
-                if (_target == "2024" && transport == "tcp")
-                    AtomicWrite(Path.Combine(_root, "portAcad24.txt"), port + "\n" + _token + "\n" + _pid + "\n");
-            });
+                    if (_closed) throw new ObjectDisposedException(nameof(TransportDiscovery));
+                    CommitTempFile(_path, tmpPath);
+                    CommitTempFile(_alias, tmpAlias);
+                    if (legacyPath != null)
+                        CommitTempFile(legacyPath, tmpLegacy);
+                });
+            }
+            finally
+            {
+                TryDeleteTemp(tmpPath);
+                TryDeleteTemp(tmpAlias);
+                TryDeleteTemp(tmpLegacy);
+            }
         }
 
         internal void Close()
@@ -96,7 +128,7 @@ namespace Bimwright.Dwg.Plugin
                 var acquired = false;
                 try
                 {
-                    try { acquired = mutex.WaitOne(1000); } catch (AbandonedMutexException) { acquired = true; }
+                    try { acquired = mutex.WaitOne(LockTimeoutMilliseconds); } catch (AbandonedMutexException) { acquired = true; }
                     if (!acquired) throw new TimeoutException("Timed out waiting for DWG discovery publication.");
                     action();
                 }
@@ -104,7 +136,7 @@ namespace Bimwright.Dwg.Plugin
             }
         }
 
-        private static void AtomicWrite(string path, string value)
+        private static string PrepareTempFile(string path, string value)
         {
             BoundedLogFile.RefuseLink(path);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -116,14 +148,45 @@ namespace Bimwright.Dwg.Plugin
                 using (new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
                 TryRestrictAcl(temporary);
                 File.WriteAllText(temporary, value, new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(temporary, path, null);
-                else File.Move(temporary, path);
-                TryRestrictAcl(path);
+                return temporary;
             }
-            finally
+            catch
             {
-                try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
+                TryDeleteTemp(temporary);
+                throw;
             }
+        }
+
+        private const int ErrorSharingViolation = unchecked((int)0x80070020);
+        private const int ErrorLockViolation = unchecked((int)0x80070021);
+
+        private static void CommitTempFile(string path, string temporary)
+        {
+            BoundedLogFile.RefuseLink(path);
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(path)) File.Replace(temporary, path, null);
+                    else File.Move(temporary, path);
+                    break;
+                }
+                catch (IOException ex) when (attempt < 5 && (ex.HResult == ErrorSharingViolation || ex.HResult == ErrorLockViolation))
+                {
+                    Thread.Sleep(attempt * 10);
+                }
+                catch (UnauthorizedAccessException) when (attempt < 5)
+                {
+                    Thread.Sleep(attempt * 10);
+                }
+            }
+            TryRestrictAcl(path);
+        }
+
+        private static void TryDeleteTemp(string temporary)
+        {
+            if (string.IsNullOrEmpty(temporary)) return;
+            try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
         }
 
         private static void TryRestrictAcl(string path)

@@ -544,6 +544,386 @@ namespace Bimwright.Dwg.Tests
         }
 #pragma warning restore xUnit1031
 
+        [Theory]
+        [InlineData(false, "{\"auth\":[]}")]
+        [InlineData(true, "{\"auth\":[]}")]
+        [InlineData(false, "{\"id\":{}}")]
+        [InlineData(true, "{\"id\":{}}")]
+        [InlineData(false, "{\"id\":[],\"auth\":123}")]
+        [InlineData(true, "{\"id\":[],\"auth\":123}")]
+        public async Task Transport_rejects_non_string_auth_and_id_without_toast_or_auth_promotion(bool usePipe, string payload)
+        {
+            using var root = new TempDiscoveryRoot();
+            var notifyCalls = 0;
+            CommandDispatcher.TestNotifyCompleted = (_, _, _, _, _, _, _) => Interlocked.Increment(ref notifyCalls);
+            var pipeName = "dwg-nonstring-auth-" + Guid.NewGuid().ToString("N");
+            ITransportServer server = usePipe ? new PipeTransportServer("2027", pipeName) : new TcpTransportServer("2024");
+            try
+            {
+                server.Start();
+
+                using (var stream = await ConnectAsync(server))
+                using (var reader = new StreamReader(stream, Encoding.UTF8, true, 1024, leaveOpen: true))
+                {
+                    var bytes = Encoding.UTF8.GetBytes(payload + "\n");
+                    await stream.WriteAsync(bytes, 0, bytes.Length);
+                    await stream.FlushAsync();
+
+                    var first = await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                    Assert.NotNull(first);
+                    var reply = JObject.Parse(first);
+                    Assert.False(reply.Value<bool>("ok"));
+                    Assert.Equal("unauthorized", reply.Value<string>("error"));
+                    Assert.Equal("", reply.Value<string>("id"));
+
+                    // Connection must drop immediately (never promoted to authenticated=true).
+                    var eof = await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                    Assert.Null(eof);
+                }
+
+                Assert.Equal(0, Volatile.Read(ref notifyCalls));
+
+                // Listener stays healthy for a subsequent valid authenticated connection.
+                using var good = await ConnectAsync(server);
+                using var goodReader = new StreamReader(good, Encoding.UTF8, true, 1024, leaveOpen: true);
+                var goodBytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { id = "ok", auth = server.AuthToken, cmd = "ping" }) + "\n");
+                await good.WriteAsync(goodBytes, 0, goodBytes.Length);
+                await good.FlushAsync();
+                var goodLine = await goodReader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                Assert.True(JObject.Parse(goodLine).Value<bool>("ok"));
+            }
+            finally
+            {
+                CommandDispatcher.TestNotifyCompleted = null;
+                server.Stop();
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Transport_rejects_non_object_runtime_and_latches_monotonic_policy_across_frames(bool usePipe)
+        {
+            using var root = new TempDiscoveryRoot();
+            var writeExecutions = 0;
+            var sendCodeExecutions = 0;
+            var applyBakeExecutions = 0;
+            var readExecutions = 0;
+            CommandDispatcher.TestCheckInstance = (_, _) => { };
+            CommandDispatcher.TestExtraCommands = new System.Collections.Generic.Dictionary<string, IAcadCommand>(StringComparer.Ordinal)
+            {
+                ["create_line"] = new DelegateTestCommand("create_line", () => { Interlocked.Increment(ref writeExecutions); return CommandResult.Success("created"); }),
+                ["send_code"] = new DelegateTestCommand("send_code", () => { Interlocked.Increment(ref sendCodeExecutions); return CommandResult.Success("ran"); }),
+                ["apply_bake"] = new DelegateTestCommand("apply_bake", () => { Interlocked.Increment(ref applyBakeExecutions); return CommandResult.Success("baked"); }),
+                ["list_layers"] = new DelegateTestCommand("list_layers", () => { Interlocked.Increment(ref readExecutions); return CommandResult.Success("layers"); })
+            };
+            CommandDispatcher.SetSendCodeEnabled(true);
+
+            var pipeName = "dwg-runtime-latch-" + Guid.NewGuid().ToString("N");
+            ITransportServer server = usePipe ? new PipeTransportServer("2027", pipeName) : new TcpTransportServer("2024");
+            try
+            {
+                server.Start();
+
+                // 1. Non-object runtime ("runtime": true) must be rejected instead of silently treated as null.
+                using (var s1 = await ConnectAsync(server))
+                using (var reader = new StreamReader(s1, Encoding.UTF8, true, 1024, leaveOpen: true))
+                {
+                    var badRuntime = Encoding.UTF8.GetBytes(
+                        "{\"id\":\"r-bad\",\"auth\":" + JsonConvert.SerializeObject(server.AuthToken) + ",\"cmd\":\"create_line\",\"runtime\":true}\n");
+                    await s1.WriteAsync(badRuntime, 0, badRuntime.Length);
+                    await s1.FlushAsync();
+
+                    var reply = JObject.Parse(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)));
+                    Assert.False(reply.Value<bool>("ok"));
+                    Assert.Contains("INVALID_RUNTIME_POLICY", reply.Value<string>("error"));
+                    Assert.Equal(0, writeExecutions);
+                }
+
+                // 2. Monotonic read_only latching across frames on the SAME connection.
+                using (var s2 = await ConnectAsync(server))
+                using (var reader = new StreamReader(s2, Encoding.UTF8, true, 1024, leaveOpen: true))
+                {
+                    var f1 = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new
+                    {
+                        id = "f1", auth = server.AuthToken, cmd = "list_layers",
+                        runtime = new { read_only = true }
+                    }) + "\n");
+                    await s2.WriteAsync(f1, 0, f1.Length);
+                    await s2.FlushAsync();
+                    var r1 = JObject.Parse(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)));
+                    Assert.True(r1.Value<bool>("ok"), r1.ToString());
+                    Assert.Equal(1, readExecutions);
+
+                    // Frame 2 attempts to relax read_only back to false.
+                    var f2 = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new
+                    {
+                        id = "f2", auth = server.AuthToken, cmd = "create_line",
+                        runtime = new { read_only = false }
+                    }) + "\n");
+                    await s2.WriteAsync(f2, 0, f2.Length);
+                    await s2.FlushAsync();
+                    var r2 = JObject.Parse(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)));
+                    Assert.False(r2.Value<bool>("ok"));
+                    Assert.Contains("read-only", r2.Value<string>("error"), StringComparison.OrdinalIgnoreCase);
+
+                    // Frame 3 attempts to relax by omitting runtime entirely.
+                    var f3 = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new
+                    {
+                        id = "f3", auth = server.AuthToken, cmd = "create_line"
+                    }) + "\n");
+                    await s2.WriteAsync(f3, 0, f3.Length);
+                    await s2.FlushAsync();
+                    var r3 = JObject.Parse(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)));
+                    Assert.False(r3.Value<bool>("ok"));
+                    Assert.Contains("read-only", r3.Value<string>("error"), StringComparison.OrdinalIgnoreCase);
+                    Assert.Equal(0, writeExecutions);
+                }
+
+                // 3. Monotonic latching for enable_send_code, enable_toolbaker, and toolsets.
+                using (var s3 = await ConnectAsync(server))
+                using (var reader = new StreamReader(s3, Encoding.UTF8, true, 1024, leaveOpen: true))
+                {
+                    var f1 = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new
+                    {
+                        id = "p1", auth = server.AuthToken, cmd = "list_layers",
+                        runtime = new { enable_send_code = false, enable_toolbaker = false, toolsets = new[] { "query" } }
+                    }) + "\n");
+                    await s3.WriteAsync(f1, 0, f1.Length);
+                    await s3.FlushAsync();
+                    Assert.True(JObject.Parse(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3))).Value<bool>("ok"));
+
+                    var f2 = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new
+                    {
+                        id = "p2", auth = server.AuthToken, cmd = "send_code",
+                        runtime = new { enable_send_code = true, toolsets = new[] { "all" } }
+                    }) + "\n");
+                    await s3.WriteAsync(f2, 0, f2.Length);
+                    await s3.FlushAsync();
+                    var r2 = JObject.Parse(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)));
+                    Assert.False(r2.Value<bool>("ok"));
+                    Assert.Contains("disabled", r2.Value<string>("error"), StringComparison.OrdinalIgnoreCase);
+
+                    var f3 = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new
+                    {
+                        id = "p3", auth = server.AuthToken, cmd = "apply_bake",
+                        runtime = new { enable_toolbaker = true, toolsets = new[] { "toolbaker" } }
+                    }) + "\n");
+                    await s3.WriteAsync(f3, 0, f3.Length);
+                    await s3.FlushAsync();
+                    var r3 = JObject.Parse(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)));
+                    Assert.False(r3.Value<bool>("ok"));
+                    Assert.Contains("TOOLBAKER_DISABLED", r3.Value<string>("error"));
+
+                    var f4 = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new
+                    {
+                        id = "p4", auth = server.AuthToken, cmd = "create_line",
+                        runtime = new { toolsets = new[] { "query", "modify" } }
+                    }) + "\n");
+                    await s3.WriteAsync(f4, 0, f4.Length);
+                    await s3.FlushAsync();
+                    var r4 = JObject.Parse(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)));
+                    Assert.False(r4.Value<bool>("ok"));
+                    Assert.Contains("TOOL_DISABLED", r4.Value<string>("error"));
+                    Assert.Equal(0, writeExecutions);
+                    Assert.Equal(0, sendCodeExecutions);
+                    Assert.Equal(0, applyBakeExecutions);
+                }
+            }
+            finally
+            {
+                CommandDispatcher.TestExtraCommands = null;
+                CommandDispatcher.TestCheckInstance = null;
+                server.Stop();
+            }
+        }
+
+        [Fact]
+        public void CommandDispatcher_rethrows_OperationCanceledException_when_canceled_without_notifying()
+        {
+            var notifyCalls = 0;
+            var commands = new System.Collections.Generic.Dictionary<string, IAcadCommand>(StringComparer.Ordinal)
+            {
+                ["list_layers"] = new DelegateTestCommand("list_layers", () => CommandResult.Success("ok"))
+            };
+            using var cts = new CancellationTokenSource();
+            var dispatcher = CommandDispatcher.CreateForTest(
+                "secret-token",
+                commands,
+                notifyCompleted: (_, _, _, _, _, _, _) => Interlocked.Increment(ref notifyCalls),
+                invokeDocument: (_, _, _, _, _, ct) =>
+                {
+                    cts.Cancel();
+                    throw new OperationCanceledException(ct);
+                });
+
+            var frame = JsonConvert.SerializeObject(new { id = "c1", auth = "secret-token", cmd = "list_layers" });
+            Assert.Throws<OperationCanceledException>(() => dispatcher.Dispatch(frame, cts.Token));
+            Assert.Equal(0, notifyCalls);
+
+            // Already-canceled token before Dispatch enters try block also throws OperationCanceledException.
+            Assert.Throws<OperationCanceledException>(() => dispatcher.Dispatch(frame, cts.Token));
+            Assert.Equal(0, notifyCalls);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Transport_canceled_real_dispatch_rethrows_and_exits_without_socket_write(bool usePipe)
+        {
+            using var root = new TempDiscoveryRoot();
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var notifyCalls = 0;
+
+            CommandDispatcher.TestNotifyCompleted = (_, _, _, _, _, _, _) => Interlocked.Increment(ref notifyCalls);
+            CommandDispatcher.TestBeforeInvoke = ct =>
+            {
+                entered.TrySetResult(true);
+                ct.WaitHandle.WaitOne(5000);
+                if (ct.IsCancellationRequested)
+                {
+                    canceled.TrySetResult(true);
+                    throw new OperationCanceledException(ct);
+                }
+            };
+
+            var pipeName = "dwg-real-cancel-" + Guid.NewGuid().ToString("N");
+            ITransportServer server = usePipe ? new PipeTransportServer("2027", pipeName) : new TcpTransportServer("2024");
+            try
+            {
+                server.Start();
+                var stream = await ConnectAsync(server);
+                try
+                {
+                    var bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { id = "1", auth = server.AuthToken, cmd = "ping" }) + "\n");
+                    await stream.WriteAsync(bytes, 0, bytes.Length);
+                    await stream.FlushAsync();
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                }
+                finally
+                {
+                    stream.Dispose();
+                }
+
+                Assert.True(await canceled.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+                if (server is TcpTransportServer tcp)
+                {
+                    Assert.True(SpinWait.SpinUntil(() => tcp.ActiveWorkers == 0, 3000));
+                }
+                else
+                {
+                    CommandDispatcher.TestBeforeInvoke = null;
+                    using var good = await ConnectAsync(server);
+                    using var reader = new StreamReader(good, Encoding.UTF8, true, 1024, leaveOpen: true);
+                    var bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { id = "2", auth = server.AuthToken, cmd = "ping" }) + "\n");
+                    await good.WriteAsync(bytes, 0, bytes.Length);
+                    await good.FlushAsync();
+                    Assert.True(JObject.Parse(await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3))).Value<bool>("ok"));
+                }
+
+                Assert.Equal(usePipe ? 1 : 0, Volatile.Read(ref notifyCalls));
+            }
+            finally
+            {
+                CommandDispatcher.TestBeforeInvoke = null;
+                CommandDispatcher.TestNotifyCompleted = null;
+                server.Stop();
+            }
+        }
+
+        [Fact]
+        public void CommandDispatcher_rejects_whitespace_padded_activate_document_and_create_line()
+        {
+            var sessionInvoked = 0;
+            string sessionGuardedCmd = null;
+            var docInvoked = 0;
+            string docCmd = null;
+
+            var commands = new System.Collections.Generic.Dictionary<string, IAcadCommand>(StringComparer.Ordinal)
+            {
+                ["activate_document"] = new DelegateSessionTestCommand("activate_document", () => CommandResult.Success("activated")),
+                ["create_line"] = new DelegateTestCommand("create_line", () => CommandResult.Success("created"))
+            };
+
+            var dispatcher = CommandDispatcher.CreateForTest(
+                "tok",
+                commands,
+                invokeSession: (cmd, p, accepting, observe, expected, guarded, ct) =>
+                {
+                    sessionInvoked++;
+                    sessionGuardedCmd = guarded;
+                    return cmd.ExecuteSession(p);
+                },
+                invokeDocument: (action, accepting, expected, command, observe, ct) =>
+                {
+                    docInvoked++;
+                    docCmd = command;
+                    return action(new Autodesk.AutoCAD.ApplicationServices.Document());
+                });
+
+            var wsActivate = JObject.Parse(dispatcher.Dispatch(JsonConvert.SerializeObject(new
+            {
+                id = "w1", auth = "tok", cmd = " activate_document ", @params = new { document_id = "d1" }
+            })));
+            Assert.False(wsActivate.Value<bool>("ok"));
+            Assert.Contains("unknown command", wsActivate.Value<string>("error"), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, sessionInvoked);
+
+            var wsCreate = JObject.Parse(dispatcher.Dispatch(JsonConvert.SerializeObject(new
+            {
+                id = "w2", auth = "tok", cmd = " create_line ", change_capture_version = 1, @params = new { }
+            })));
+            Assert.False(wsCreate.Value<bool>("ok"));
+            Assert.Contains("unknown command", wsCreate.Value<string>("error"), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0, docInvoked);
+
+            var wsLisp = JObject.Parse(dispatcher.Dispatch(JsonConvert.SerializeObject(new
+            {
+                id = "w3", auth = "tok", cmd = " run_lisp ", @params = new { }
+            })));
+            Assert.False(wsLisp.Value<bool>("ok"));
+            Assert.Contains("LISP execution is blocked", wsLisp.Value<string>("error"));
+
+            // Exact unpadded commands execute with full guard & command name propagation.
+            var okActivate = JObject.Parse(dispatcher.Dispatch(JsonConvert.SerializeObject(new
+            {
+                id = "ok1", auth = "tok", cmd = "activate_document", @params = new { document_id = "d1" }
+            })));
+            Assert.True(okActivate.Value<bool>("ok"), okActivate.ToString());
+            Assert.Equal(1, sessionInvoked);
+            Assert.Equal("activate_document", sessionGuardedCmd);
+
+            var okCreate = JObject.Parse(dispatcher.Dispatch(JsonConvert.SerializeObject(new
+            {
+                id = "ok2", auth = "tok", cmd = "create_line", @params = new { }
+            })));
+            Assert.True(okCreate.Value<bool>("ok"), okCreate.ToString());
+            Assert.Equal(1, docInvoked);
+            Assert.Equal("create_line", docCmd);
+        }
+
+        private sealed class DelegateTestCommand : IAcadCommand
+        {
+            private readonly Func<CommandResult> _execute;
+            public DelegateTestCommand(string name, Func<CommandResult> execute) { Name = name; _execute = execute; }
+            public string Name { get; }
+            public string Description => Name;
+            public CommandSchema Schema => null;
+            public CommandResult Execute(Autodesk.AutoCAD.ApplicationServices.Document doc, JToken parameters) => _execute();
+        }
+
+        private sealed class DelegateSessionTestCommand : IAcadSessionCommand
+        {
+            private readonly Func<CommandResult> _execute;
+            public DelegateSessionTestCommand(string name, Func<CommandResult> execute) { Name = name; _execute = execute; }
+            public string Name { get; }
+            public string Description => Name;
+            public CommandSchema Schema => null;
+            public CommandResult Execute(Autodesk.AutoCAD.ApplicationServices.Document doc, JToken parameters) => _execute();
+            public CommandResult ExecuteSession(JToken parameters) => _execute();
+        }
+
         private static async Task<Stream> ConnectAsync(ITransportServer server)
         {
             if (server.Kind == TransportKind.Pipe)

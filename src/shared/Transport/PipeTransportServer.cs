@@ -263,6 +263,7 @@ namespace Bimwright.Dwg.Plugin
 
             var reader = new TransportFraming.BoundedLineReader(pipe);
             var authenticated = false;
+            var connectionPolicy = new ConnectionRuntimePolicy();
             while (_running)
             {
                 string line;
@@ -284,7 +285,7 @@ namespace Bimwright.Dwg.Plugin
                 using (var dispatchCts = new CancellationTokenSource())
                 using (StartDisconnectWatcher(pipe, dispatchCts))
                 {
-                    try { response = _dispatcher.Dispatch(line, dispatchCts.Token); }
+                    try { response = _dispatcher.Dispatch(line, dispatchCts.Token, connectionPolicy); }
                     catch (OperationCanceledException) when (dispatchCts.IsCancellationRequested) { return; }
                     catch (Exception ex) { response = CommandDispatcher.ErrorJson(null, "dispatch error: " + ex.Message); }
                 }
