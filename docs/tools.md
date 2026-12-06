@@ -76,7 +76,7 @@ General CAD tools operate on the active document in the confirmed AutoCAD instan
 | `dwg_zoom_extents` | Yes | Zoom active viewport to drawing extents |
 | `dwg_zoom_window` | Yes | Zoom active viewport to two corner points |
 | `dwg_zoom_to_entity` | Yes | Zoom active viewport to one entity by hex handle |
-| `dwg_capture_view_image` | No | Capture drawing graphics via `Document.CapturePreviewImage` with inline image and camera metadata |
+| `dwg_capture_view_image` | No | Capture drawing graphics via `Document.CapturePreviewImage` with inline image (`include_image=true` by default) and camera metadata |
 | `dwg_inspect_view_region` | No | Zoom to a normalized sub-rectangle of a prior capture, regenerate, and return a fresh inline image |
 | `dwg_restore_view` | No | Restore an earlier capture's camera and return a fresh inline image |
 
@@ -144,7 +144,7 @@ Angular dimensions are deferred and not included in this release.
 - **Spatial and paged entity reads:** Passing `paged=true`, `bbox` (`{"min":[x,y,z],"max":[x,y,z]}` in WCS drawing units), `bbox_mode` (`intersects` or `contains`), `space` (`model` or `layout:<name>`), `fields`, `cursor`, or `max_output_bytes` (default `16384`, range `4096-65536`) switches `dwg_query_entities` into signed cursor paging. Follow `output.next_calls` and do not combine `include_geometry=true` with `fields`.
 - **Source-based text reads:** Passing `handles` (up to 5000 hex handles) or `bbox` to `dwg_get_selected_texts` returns `read_only=true`, `writeback_ready=false` paged clusters (limit 5000 records / 8 MiB UTF-8 text). Use `dwg_update_texts` for per-handle edits; `dwg_translate_and_rewrite` requires a manual-selection read.
 - **Drawing session tools:** `dwg_list_recent_drawings` reads the connected AutoCAD year's HKCU MRU list. `dwg_open_drawing` accepts an absolute `.dwg` path on the AutoCAD machine (`timeout_seconds` 1-900, default 600), requires `SDI=0`, and runs standalone (refused inside batches). Timeouts do not cancel an Open already running.
-- **Visual reading:** `dwg_capture_view_image`, `dwg_inspect_view_region`, and `dwg_restore_view` use `Document.CapturePreviewImage` (8 MiB inline image limit; 30-minute / 64-capture source history per AutoCAD process). Generated captures under `%LOCALAPPDATA%\Bimwright\dwg-mcp\captures\` are retained for 30 days / 200 MB; caller-named paths are never auto-deleted.
+- **Visual reading:** `dwg_capture_view_image`, `dwg_inspect_view_region`, and `dwg_restore_view` use `Document.CapturePreviewImage` (8 MiB inline image limit; pass `include_image=false` on `dwg_capture_view_image` to return metadata only; 30-minute / 64-capture source history per AutoCAD process). Generated captures under `%LOCALAPPDATA%\Bimwright\dwg-mcp\captures\` are retained for 30 days / 200 MB; caller-named paths are never auto-deleted.
 - **Output path policy:** File-writing tools require absolute paths, enforce matching extensions, refuse overwriting existing files unless `overwrite_existing=true`, and refuse writing into a repository root unless `allow_repo_output=true`.
 
 ## Migration From 0.1.x Tool Names

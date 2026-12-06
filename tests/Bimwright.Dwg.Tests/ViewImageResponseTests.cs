@@ -1,7 +1,9 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Threading.Tasks;
 using Bimwright.Dwg.Server;
 using Bimwright.Dwg.Server.Tools;
 using ModelContextProtocol.Protocol;
@@ -104,6 +106,109 @@ namespace Bimwright.Dwg.Tests
             var region = System.Text.Json.JsonSerializer.Deserialize<ViewImageRegion>(
                 "{\"left\":0.1,\"top\":0.2,\"right\":0.9,\"bottom\":0.8}");
             Assert.Equal(0.8, region.Bottom);
+        }
+
+        [Fact]
+        public void Include_image_false_omits_image_block_without_reading_disk()
+        {
+            string missingPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".png");
+            var result = ViewImageResponse.FromJson(Response(missingPath).ToString(), includeImage: false);
+            Assert.False(result.IsError);
+            Assert.Empty(result.Content.OfType<ImageContentBlock>());
+            var text = JObject.Parse(Assert.Single(result.Content.OfType<TextContentBlock>()).Text);
+            Assert.True((bool)text["ok"]);
+            Assert.True((bool)text["image_delivery"]["ok"]);
+            Assert.True((bool)text["image_delivery"]["omitted"]);
+            Assert.Equal("include_image_false", (string)text["image_delivery"]["reason"]);
+        }
+
+        [Theory]
+        [InlineData(@"\\attacker.example\share\capture.png")]
+        [InlineData(@"\\.\C:\temp\capture.png")]
+        [InlineData(@"C:\temp\capture.png:stream")]
+        public void Delivery_rejects_unc_device_and_ads_output_paths(string path)
+        {
+            var result = ViewImageResponse.FromJson(Response(path).ToString());
+            Assert.True(result.IsError);
+            Assert.Empty(result.Content.OfType<ImageContentBlock>());
+            var text = JObject.Parse(Assert.Single(result.Content.OfType<TextContentBlock>()).Text);
+            Assert.False((bool)text["image_delivery"]["ok"]);
+        }
+
+        [Fact]
+        public void Delivery_rejects_path_mismatch_and_outside_default_captures_directory()
+        {
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".png");
+            string otherPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".png");
+            try
+            {
+                File.WriteAllBytes(path, Png);
+                var mismatch = ViewImageResponse.FromJson(Response(path).ToString(), includeImage: true, expectedOutputPath: otherPath);
+                Assert.True(mismatch.IsError);
+                Assert.Empty(mismatch.Content.OfType<ImageContentBlock>());
+
+                var outsideCaptures = ViewImageResponse.FromJson(Response(path).ToString(), includeImage: true, requireDefaultCapturesDir: true);
+                Assert.True(outsideCaptures.IsError);
+                Assert.Empty(outsideCaptures.Content.OfType<ImageContentBlock>());
+            }
+            finally { if (File.Exists(path)) File.Delete(path); }
+        }
+
+        [Fact]
+        public void Delivery_rejects_directory_junction_capture_path()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            var root = Path.Combine(Path.GetTempPath(), "dwg-cap-junction-" + Guid.NewGuid().ToString("N"));
+            var target = Path.Combine(root, "real");
+            var link = Path.Combine(root, "link");
+            Directory.CreateDirectory(target);
+            var realFile = Path.Combine(target, "view.png");
+            File.WriteAllBytes(realFile, Png);
+            try
+            {
+                using (var proc = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }))
+                {
+                    Assert.NotNull(proc);
+                    Assert.True(proc.WaitForExit(5000));
+                    Assert.Equal(0, proc.ExitCode);
+                }
+
+                var result = ViewImageResponse.FromJson(Response(Path.Combine(link, "view.png")).ToString());
+                Assert.True(result.IsError);
+                Assert.Empty(result.Content.OfType<ImageContentBlock>());
+            }
+            finally
+            {
+                try { if (Directory.Exists(link)) Directory.Delete(link); } catch { }
+                try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void ReadBounded_stops_above_cap_on_non_seekable_stream()
+        {
+            using var stream = new NonSeekableMemoryStream(new byte[32]);
+            var exact = ViewImageResponse.ReadBounded(stream, 32, out var overExact);
+            Assert.False(overExact);
+            Assert.Equal(32, exact.Length);
+
+            using var oversize = new NonSeekableMemoryStream(new byte[33]);
+            var capped = ViewImageResponse.ReadBounded(oversize, 32, out var overCap);
+            Assert.True(overCap);
+            Assert.Empty(capped);
+        }
+
+        private sealed class NonSeekableMemoryStream : MemoryStream
+        {
+            public NonSeekableMemoryStream(byte[] buffer) : base(buffer, writable: false) { }
+            public override bool CanSeek => false;
+            public override long Length => throw new NotSupportedException();
         }
     }
 }
