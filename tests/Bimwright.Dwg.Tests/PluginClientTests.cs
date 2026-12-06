@@ -298,26 +298,6 @@ namespace Bimwright.Dwg.Tests
             var parseEx = await Assert.ThrowsAsync<InvalidOperationException>(() => client.SwitchTargetAsync("pid:300", rebind: true));
             Assert.StartsWith("TARGET_VERIFICATION_FAILED:", parseEx.Message, StringComparison.Ordinal);
             Assert.True(JToken.DeepEquals(before, client.CurrentTarget));
-
-            // End-to-end through MetaTools.SwitchTarget returns structured JSON refusal rather than throwing.
-            using var tempRoot = new TempDiscoveryRoot();
-            tempRoot.WriteJson("2024", port: 1, token: "tok");
-            var previousRoot = AuthToken.RootOverride.Value;
-            var previousConfig = ServerState.Config;
-            try
-            {
-                ServerState.Config = new DwgMcpConfig();
-                AuthToken.RootOverride.Value = tempRoot.Root;
-                var toolJson = await Bimwright.Dwg.Server.Tools.MetaTools.SwitchTarget("2024", verify: true, rebind: true);
-                var parsed = JObject.Parse(toolJson);
-                Assert.False(parsed.Value<bool>("ok"));
-                Assert.StartsWith("TARGET_VERIFICATION_FAILED:", parsed.Value<string>("error"), StringComparison.Ordinal);
-            }
-            finally
-            {
-                AuthToken.RootOverride.Value = previousRoot;
-                ServerState.Config = previousConfig;
-            }
         }
 
         private sealed class ClientNameProbeTool

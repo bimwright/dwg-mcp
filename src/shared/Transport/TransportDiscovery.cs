@@ -300,6 +300,44 @@ namespace Bimwright.Dwg.Plugin
             }
         }
 
+        internal static bool TryGetCanonicalCurrentUserFullControlAce(out string aceSddl, out int win32Error)
+        {
+            aceSddl = null;
+            if (!TryGetCurrentUserSidString(out var sidString, out win32Error))
+                return false;
+
+            // Round-trip through Windows' SDDL parser/formatter so built-in SID aliases
+            // (for example, S-1-5-21-...-500 -> "LA" on GitHub Actions runneradmin) match
+            // the canonical ACE emitted by TryReadFileDaclSddl.
+            var rawSddl = "D:P(A;;FA;;;" + sidString + ")";
+            IntPtr pSd = IntPtr.Zero;
+            IntPtr pCanonical = IntPtr.Zero;
+            try
+            {
+                if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(rawSddl, SddlRevision1, out pSd, out _))
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    return false;
+                }
+                if (!ConvertSecurityDescriptorToStringSecurityDescriptorW(pSd, SddlRevision1, DaclSecurityInformation, out pCanonical, out _))
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    return false;
+                }
+                var canonical = Marshal.PtrToStringUni(pCanonical);
+                var start = canonical?.IndexOf('(') ?? -1;
+                if (start < 0)
+                    return false;
+                aceSddl = canonical.Substring(start);
+                return true;
+            }
+            finally
+            {
+                if (pCanonical != IntPtr.Zero) LocalFree(pCanonical);
+                if (pSd != IntPtr.Zero) LocalFree(pSd);
+            }
+        }
+
         internal static bool TryReadFileDaclSddl(string path, out string sddl)
         {
             sddl = null;

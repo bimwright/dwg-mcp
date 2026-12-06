@@ -792,6 +792,46 @@ namespace Bimwright.Dwg.Tests
             if (!supported) Assert.Contains("SCRIPT_TASK_CONTRACT_UNSUPPORTED", result.Error);
         }
 
+        [Fact]
+        public async Task SwitchTarget_tool_returns_structured_refusal_when_health_probe_fails_transport()
+        {
+            var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dwg-switch-fail-" + Guid.NewGuid().ToString("N"));
+            var dir = System.IO.Path.Combine(root, "dwg-mcp");
+            System.IO.Directory.CreateDirectory(dir);
+            var previousRoot = AuthToken.RootOverride.Value;
+            var previousConfig = ServerState.Config;
+            try
+            {
+                using var proc = System.Diagnostics.Process.GetCurrentProcess();
+                var json = new JObject
+                {
+                    ["schema_version"] = 3,
+                    ["acad_year"] = 2024,
+                    ["target_id"] = "acad-2024-" + proc.Id,
+                    ["process_start_utc"] = proc.StartTime.ToUniversalTime(),
+                    ["transport"] = "tcp",
+                    ["host"] = "127.0.0.1",
+                    ["port"] = 1,
+                    ["auth_token"] = "tok",
+                    ["pid"] = proc.Id
+                }.ToString(Newtonsoft.Json.Formatting.Indented);
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "acad-2024-" + proc.Id + ".json"), json);
+
+                ServerState.Config = new DwgMcpConfig();
+                AuthToken.RootOverride.Value = root;
+                var toolJson = await Bimwright.Dwg.Server.Tools.MetaTools.SwitchTarget("2024", verify: true, rebind: true);
+                var parsed = JObject.Parse(toolJson);
+                Assert.False(parsed.Value<bool>("ok"));
+                Assert.StartsWith("TARGET_VERIFICATION_FAILED:", parsed.Value<string>("error"), StringComparison.Ordinal);
+            }
+            finally
+            {
+                AuthToken.RootOverride.Value = previousRoot;
+                ServerState.Config = previousConfig;
+                try { System.IO.Directory.Delete(root, true); } catch { }
+            }
+        }
+
 
         private sealed class Host : IDisposable
         {

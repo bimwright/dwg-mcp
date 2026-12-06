@@ -173,18 +173,20 @@ namespace Bimwright.Dwg.Tests
             try
             {
                 using var stopWriter = new System.Threading.CancellationTokenSource();
-                var writerTask = System.Threading.Tasks.Task.Run(() =>
+                // Use dedicated OS threads (LongRunning) so synchronous mutex/file loops never
+                // starve the shared .NET ThreadPool on low-core CI runners.
+                var writerTask = System.Threading.Tasks.Task.Factory.StartNew(() =>
                 {
                     var i = 0;
                     while (!stopWriter.IsCancellationRequested)
                     {
                         publisher.Publish("pipe", null, "dwg-stress-pipe-" + (i++));
                     }
-                });
+                }, System.Threading.CancellationToken.None, System.Threading.Tasks.TaskCreationOptions.LongRunning, System.Threading.Tasks.TaskScheduler.Default);
 
                 try
                 {
-                    var readerTasks = Enumerable.Range(0, 16).Select(_ => System.Threading.Tasks.Task.Run(() =>
+                    var readerTasks = Enumerable.Range(0, 16).Select(_ => System.Threading.Tasks.Task.Factory.StartNew(() =>
                     {
                         var dropped = 0;
                         for (var iter = 0; iter < 40; iter++)
@@ -194,7 +196,7 @@ namespace Bimwright.Dwg.Tests
                                 dropped++;
                         }
                         return dropped;
-                    })).ToArray();
+                    }, System.Threading.CancellationToken.None, System.Threading.Tasks.TaskCreationOptions.LongRunning, System.Threading.Tasks.TaskScheduler.Default)).ToArray();
 
                     var results = await System.Threading.Tasks.Task.WhenAll(readerTasks);
                     Assert.Equal(0, results.Sum());

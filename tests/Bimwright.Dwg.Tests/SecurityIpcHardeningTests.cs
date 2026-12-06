@@ -49,7 +49,7 @@ namespace Bimwright.Dwg.Tests
             try
             {
                 publisher.Publish("pipe", null, "dwg-acl-test-" + Guid.NewGuid().ToString("N"));
-                Assert.True(TransportDiscovery.TryGetCurrentUserSidString(out var currentSid, out var sidErr), "sidErr=" + sidErr);
+                Assert.True(TransportDiscovery.TryGetCanonicalCurrentUserFullControlAce(out var expectedAce, out var sidErr), "sidErr=" + sidErr);
 
                 var dir = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "Bimwright", "dwg-mcp");
                 var aliasPath = Path.Combine(dir, "acad-2025.json");
@@ -60,7 +60,7 @@ namespace Bimwright.Dwg.Tests
                     Assert.True(File.Exists(file));
                     Assert.True(TransportDiscovery.TryReadFileDaclSddl(file, out var sddl));
                     Assert.StartsWith("D:P", sddl, StringComparison.Ordinal);
-                    Assert.Contains("(A;;FA;;;" + currentSid + ")", sddl, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains(expectedAce, sddl, StringComparison.OrdinalIgnoreCase);
                     // Exactly one ACE in the protected DACL: only the current Windows user SID.
                     var aceCount = sddl.Split('(').Length - 1;
                     Assert.Equal(1, aceCount);
@@ -70,6 +70,7 @@ namespace Bimwright.Dwg.Tests
                 publisher.Publish("pipe", null, "dwg-acl-test-2-" + Guid.NewGuid().ToString("N"));
                 Assert.True(TransportDiscovery.TryReadFileDaclSddl(aliasPath, out var replacedSddl));
                 Assert.StartsWith("D:P", replacedSddl, StringComparison.Ordinal);
+                Assert.Contains(expectedAce, replacedSddl, StringComparison.OrdinalIgnoreCase);
                 Assert.Equal(1, replacedSddl.Split('(').Length - 1);
             }
             finally
@@ -90,7 +91,7 @@ namespace Bimwright.Dwg.Tests
             try
             {
                 publisher.Publish("tcp", 54321, null);
-                Assert.True(TransportDiscovery.TryGetCurrentUserSidString(out var currentSid, out var sidErr), "sidErr=" + sidErr);
+                Assert.True(TransportDiscovery.TryGetCanonicalCurrentUserFullControlAce(out var expectedAce, out var sidErr), "sidErr=" + sidErr);
 
                 var bimwrightDir = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "Bimwright");
                 var legacyPath = Path.Combine(bimwrightDir, "portAcad24.txt");
@@ -102,7 +103,7 @@ namespace Bimwright.Dwg.Tests
                     Assert.True(File.Exists(file), "Missing discovery file: " + file);
                     Assert.True(TransportDiscovery.TryReadFileDaclSddl(file, out var sddl));
                     Assert.StartsWith("D:P", sddl, StringComparison.Ordinal);
-                    Assert.Contains("(A;;FA;;;" + currentSid + ")", sddl, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains(expectedAce, sddl, StringComparison.OrdinalIgnoreCase);
                     Assert.Equal(1, sddl.Split('(').Length - 1);
                 }
 
@@ -110,7 +111,7 @@ namespace Bimwright.Dwg.Tests
                 publisher.Publish("tcp", 54322, null);
                 Assert.True(TransportDiscovery.TryReadFileDaclSddl(legacyPath, out var replacedSddl));
                 Assert.StartsWith("D:P", replacedSddl, StringComparison.Ordinal);
-                Assert.Contains("(A;;FA;;;" + currentSid + ")", replacedSddl, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains(expectedAce, replacedSddl, StringComparison.OrdinalIgnoreCase);
                 Assert.Equal(1, replacedSddl.Split('(').Length - 1);
             }
             finally
