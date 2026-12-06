@@ -2,7 +2,24 @@
 
 ## Unreleased
 
-- Use `Platform="AutoCAD*"` in `scripts/PackageContents.xml` for all AutoCAD years (2022–2027) so the bundle autoloads in AutoCAD-based vertical products such as Advance Steel, Civil 3D, Map 3D, Plant 3D and MEP (issue #5).
+### Security and transport hardening
+
+- **Path policy hardening (`ExportPathPolicy`, `dwg_inspect_lisp`, `dwg_attach_image`):** reject UNC (`\\server\share`), device/extended (`\\?\`, `\\.\`), wildcard and NTFS Alternate Data Stream paths, resolve symlinks/junctions/8.3 short names/subst drives, and block writes to protected directories (`%LOCALAPPDATA%\Bimwright`, Autodesk ApplicationPlugins, Startup, Windows, Program Files, `.ssh`, and MCP client config directories). Fix repository-root detection in git worktrees (`.git` file) and boundary prefix matching. Validate `dwg_inspect_lisp` read paths (`.lsp`/`.fas`/`.vlx`/`.mnl`) and refuse ADS/reparse points in `dwg_attach_image`.
+- **Fail-closed corrupt configuration:** if `dwgmcp.config.json` is unreadable, empty, malformed, has trailing tokens, duplicate keys, a non-object root, or non-boolean security flags, the gateway starts fail-closed (read-only, `send_code`/ToolBaker/LAN bind/change history locked off even if env/CLI flags try to re-enable them), warns on stderr, reports `config.code = "CONFIG_CORRUPT"` in `dwg_health`, and prefixes refusals with `CONFIG_CORRUPT:`.
+- **`dwg_batch_execute` and ToolBaker policy enforcement:** enforce active toolsets (`TOOL_DISABLED`) and ToolBaker policy (`TOOLBAKER_DISABLED`) on every batch subcommand and ToolBaker entrypoint before dispatch, block server-only/disallowed commands regardless of case or whitespace, and forward restrictive gateway runtime policy (`read_only`, `enable_send_code`, `enable_toolbaker`, `config_corrupt`) to the plugin as tighten-only checks.
+- **Named Pipe / TCP hardening, `Local\` mutexes and disconnect cancellation:** create AutoCAD 2025-2027 Named Pipes with `PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance` and reject remote SMB pipe clients (`GetNamedPipeClientComputerNameW`). The gateway connects with `PipeOptions.CurrentUserOnly` + `TokenImpersonationLevel.Identification` and verifies the target server PID (`GetNamedPipeServerProcessId`) before sending requests; user/UAC elevation mismatches return `TARGET_UNAVAILABLE` with guidance to run AutoCAD and the MCP client at the same elevation level. Both Pipe and TCP drop non-JSON and unauthorized connections immediately with a 15 s pre-auth idle limit. Discovery and log locks now use `Local\` session-scoped mutexes. Queued requests waiting for AutoCAD's main thread cancel cleanly if the peer disconnects before execution starts without aborting already-started CAD work.
+- **Strict argument validation (`ToolArgumentGuard` & `SchemaValidator`):** reject unknown top-level arguments on all non-read-only tools and reject safety/scope-like unknown keys on read-only tools with `INVALID_ARGUMENT` (key-only logging, never values) before dispatch. Sync `CommandSchemas.ApplyBake` with `AcceptBakeSuggestionHandler` and validate unknown keys for `batch_execute` subcommands.
+
+### Performance and views
+
+- **Scripting metadata cache & collectible assembly unload (`dwg_send_code`):** cache Roslyn `MetadataReference` entries in `ScriptReferences` (keyed by path, last write timestamp and length, loaded without holding OS file locks) and unload dynamic script assemblies via a collectible `AssemblyLoadContext` on .NET 8/10 (AutoCAD 2025-2027) with bounded artifact caching (64 entries; 128-entry cache on `net48` AutoCAD 2022-2024) and host-safe result detachment.
+- **View capture `include_image` toggle & delivery hardening:** add optional `include_image` (default `true`) to `dwg_capture_view_image` so callers can request metadata/file receipts without inline base64 image payloads; validate read paths against `ExportPathPolicy`, confine default captures to the captures directory, and stream inline reads within the 80 MiB cap.
+
+### Installer, host UI, docs and CI
+
+- Use `Platform="AutoCAD*"` in `scripts/PackageContents.xml` for all AutoCAD years (2022-2027) so the bundle autoloads in AutoCAD-based vertical products such as Advance Steel, Civil 3D, Map 3D, Plant 3D and MEP (issue #5, PR #21).
+- Update notice layout improvements: show release notes, single-row footer, smooth scrollbar, and History/Reports trigger (PR #20).
+- Implement BW-DOC-001 README contract, modular `docs/`, native AutoCAD 2025 showcase sheet, Private Vulnerability Reporting policy in `SECURITY.md`, recursive `docs/**/*.md` checks in `scripts/check-readme-contract.ps1`, and Dependabot configuration pinning Roslyn scripting to 4.13.x (PR #22, #23, #25, #26, #27, #28, #30, #32).
 
 ## 2.5.2 — 2026-11-26
 
