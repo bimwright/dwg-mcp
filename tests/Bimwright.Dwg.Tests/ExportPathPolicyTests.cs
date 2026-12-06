@@ -334,5 +334,58 @@ namespace Bimwright.Dwg.Tests
         {
             Assert.Equal(expected, ExportPathPolicy.IsCloudPlaceholderReparseTag(tag));
         }
+
+        [Fact]
+        public void Validate_RejectsMappedNetworkDriveAndPostResolutionUncPath()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+
+            var prevDrive = ExportPathPolicy.DriveTypeOverride.Value;
+            var prevResolver = ExportPathPolicy.CanonicalResolverOverride.Value;
+            try
+            {
+                // 1. Mapped network drive (DriveType.Network) rejected across export, write, and read validators.
+                ExportPathPolicy.DriveTypeOverride.Value = root =>
+                    root.StartsWith("Z:", StringComparison.OrdinalIgnoreCase) ? DriveType.Network : DriveType.Fixed;
+
+                var exportNet = ExportPathPolicy.ValidateAndNormalize(
+                    @"Z:\share\plan.dxf", ".dxf", overwriteExisting: true, allowRepoOutput: true, out var netErr);
+                Assert.Null(exportNet);
+                Assert.Contains("mapped network", netErr, StringComparison.OrdinalIgnoreCase);
+
+                var writeNetErr = ExportPathPolicy.ValidateWriteFilePath(
+                    @"Z:\share\plan.dwg", "output_path", new[] { ".dwg" }, requireParentExists: false);
+                Assert.NotNull(writeNetErr);
+                Assert.Contains("mapped network", writeNetErr, StringComparison.OrdinalIgnoreCase);
+
+                var readNetErr = ExportPathPolicy.ValidateReadFilePath(
+                    @"Z:\share\script.lsp", "file", new[] { ".lsp" }, requireExists: false);
+                Assert.NotNull(readNetErr);
+                Assert.Contains("mapped network", readNetErr, StringComparison.OrdinalIgnoreCase);
+
+                // 2. Drive-letter path that resolves to a UNC path via GetFinalPathNameByHandleW is re-rejected.
+                ExportPathPolicy.DriveTypeOverride.Value = _ => DriveType.Fixed;
+                var target = Path.Combine(Path.GetTempPath(), "mapped-unc-" + Guid.NewGuid().ToString("N") + ".dxf");
+                ExportPathPolicy.CanonicalResolverOverride.Value = p =>
+                    string.Equals(p, target, StringComparison.OrdinalIgnoreCase)
+                        ? @"\\fileserver\share\mapped.dxf"
+                        : p;
+
+                var exportUnc = ExportPathPolicy.ValidateAndNormalize(
+                    target, ".dxf", overwriteExisting: true, allowRepoOutput: true, out var uncErr);
+                Assert.Null(exportUnc);
+                Assert.Contains("UNC", uncErr, StringComparison.OrdinalIgnoreCase);
+
+                var readUncErr = ExportPathPolicy.ValidateReadFilePath(
+                    target, "file", new[] { ".dxf" }, requireExists: false);
+                Assert.NotNull(readUncErr);
+                Assert.Contains("UNC", readUncErr, StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                ExportPathPolicy.DriveTypeOverride.Value = prevDrive;
+                ExportPathPolicy.CanonicalResolverOverride.Value = prevResolver;
+            }
+        }
     }
 }

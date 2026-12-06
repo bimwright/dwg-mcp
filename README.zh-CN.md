@@ -147,7 +147,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 
 ## 安全与权限
 
-- 仅限本地回环通信，每次启动生成随机 GUID 会话令牌校验请求。
+- 仅限本地回环通信，每次启动生成 32 字节 CSPRNG 会话令牌校验请求。
 - 写入前必须通过 `dwg_switch_target` 显式确认 PID 与当前活动文档。
 - `--read-only` 在工具注册阶段彻底移除全部写入与代码执行工具。
 - 第三方与历史遗留 AutoLISP 脚本长期存在未审计副作用与安全风险，因此 `dwg_run_lisp` 始终完全禁用。请使用 `dwg_inspect_lisp` 静态分析旧 `.lsp` 逻辑而不执行，由 AI Agent 使用类型化工具或受控同步 C# (`dwg_send_code`，支持 `--disable-send-code` 与 `MCPDISABLECODE`) 有意识地重写所需流程。

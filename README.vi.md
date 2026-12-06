@@ -147,7 +147,7 @@ Danh mục đầy đủ 78 công cụ: [docs/tools.md](docs/tools.md). Benchmark
 
 ## An toàn và phân quyền
 
-- Kênh truyền chỉ chạy cục bộ trên loopback và xác thực bằng token GUID ngẫu nhiên mỗi phiên.
+- Kênh truyền chỉ chạy cục bộ trên loopback và xác thực bằng token phiên CSPRNG 32 byte mỗi phiên.
 - Bắt buộc xác nhận PID và bản vẽ đang mở trước khi ghi (`dwg_switch_target`).
 - Cờ `--read-only` gỡ bỏ toàn bộ công cụ ghi và thực thi mã ngay lúc đăng ký.
 - Các script AutoLISP do bên thứ ba tự viết trong quá khứ tiềm ẩn nhiều rủi ro bảo mật và tác dụng phụ khó kiểm soát, nên `dwg_run_lisp` luôn bị chặn hoàn toàn. Hãy dùng `dwg_inspect_lisp` để đọc tĩnh logic `.lsp` cũ mà không thực thi, rồi để AI agent viết lại có chủ đích bằng công cụ có kiểu hoặc C# đồng bộ có kiểm soát qua `dwg_send_code` (`--disable-send-code`, `MCPDISABLECODE`).

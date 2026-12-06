@@ -4,6 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace Bimwright.Dwg.Plugin.Export
 {
@@ -34,6 +35,12 @@ namespace Bimwright.Dwg.Plugin.Export
 
         private static readonly char[] DisallowedPathChars = { '*', '?', '"', '<', '>', '|' };
         private static readonly string[] ImageExtensions = { ".png", ".jpg", ".jpeg", ".bmp" };
+
+        /// <summary>Test seam: drive type lookup for the current async flow only.</summary>
+        internal static readonly AsyncLocal<Func<string, DriveType?>> DriveTypeOverride = new AsyncLocal<Func<string, DriveType?>>();
+
+        /// <summary>Test seam: canonical path resolver for the current async flow only.</summary>
+        internal static readonly AsyncLocal<Func<string, string>> CanonicalResolverOverride = new AsyncLocal<Func<string, string>>();
 
         public static string ValidateAndNormalize(
             string outputPath,
@@ -344,11 +351,53 @@ namespace Bimwright.Dwg.Plugin.Export
                     return $"{name} must include a valid file name.";
             }
 
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var driveError = ValidateLocalDrive(canonical, name);
+                if (driveError != null)
+                    return driveError;
+            }
+
             var reparseError = CheckReparsePoints(canonical, name);
             if (reparseError != null)
                 return reparseError;
 
             canonical = ResolveCanonicalPathBestEffort(canonical);
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                // Re-check after canonical resolution so mapped network drives or redirectors
+                // that expand to UNC (\\server\share) or DriveType.Network are rejected.
+                var resolvedError = ValidateLocalDrive(canonical, name);
+                if (resolvedError != null)
+                    return resolvedError;
+            }
+            return null;
+        }
+
+        internal static string ValidateLocalDrive(string candidate, string name)
+        {
+            if (string.IsNullOrWhiteSpace(candidate)
+                || candidate.StartsWith(@"\\", StringComparison.Ordinal)
+                || candidate.StartsWith("//", StringComparison.Ordinal))
+            {
+                return $"{name} must be on a local drive; network (UNC) and device paths are not allowed.";
+            }
+
+            if (candidate.Length < 3 || !char.IsLetter(candidate[0]) || candidate[1] != ':' || candidate[2] != '\\')
+                return $"{name} must resolve to an absolute local drive path.";
+
+            var driveRoot = candidate.Substring(0, 3);
+            DriveType? driveType = null;
+            try
+            {
+                var lookup = DriveTypeOverride.Value;
+                driveType = lookup != null ? lookup(driveRoot) : new DriveInfo(driveRoot).DriveType;
+            }
+            catch { }
+
+            if (driveType == DriveType.Network)
+                return $"{name} must be on a local drive; mapped network drives are not allowed.";
+
             return null;
         }
 
@@ -503,6 +552,10 @@ namespace Bimwright.Dwg.Plugin.Export
 
         internal static string ResolveCanonicalPathBestEffort(string fullPath)
         {
+            var customResolver = CanonicalResolverOverride.Value;
+            if (customResolver != null)
+                return customResolver(fullPath);
+
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || string.IsNullOrWhiteSpace(fullPath))
                 return fullPath;
 

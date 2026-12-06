@@ -341,6 +341,64 @@ namespace Bimwright.Dwg.Tests
         }
 
         [Theory]
+        [InlineData("CLUSTER_BANDS", "{}")]
+        [InlineData("Cluster_Bands", "{}")]
+        [InlineData("QUERY_ENTITIES", "{\"paged\":true}")]
+        [InlineData("COUNT_ENTITIES", "{\"space\":\"model\"}")]
+        [InlineData("GET_SELECTED_TEXTS", "{\"space\":\"model\"}")]
+        [InlineData("GET_DRAWING_PROFILE", "{\"space\":\"model\"}")]
+        public async Task BatchExecute_RejectsCaseVariantDirectCallQueryCommandsAtPreflight(string queryCmd, string paramsJson)
+        {
+            ServerState.Config = new DwgMcpConfig { Toolsets = new List<string> { "all" } };
+            var dispatched = false;
+            ToolGateway.SendOverride = (_, _) =>
+            {
+                dispatched = true;
+                return Task.FromResult(new McpResponse { Ok = true, Result = new JObject() });
+            };
+
+            // Place a write step first so any preflight bypass would dispatch the earlier mutation.
+            var batchJson = "[{\"cmd\":\"create_line\",\"params\":{}},{\"cmd\":\"" + queryCmd + "\",\"params\":" + paramsJson + "}]";
+            var response = JObject.Parse(await BatchTools.BatchExecute(batchJson));
+
+            Assert.False(dispatched);
+            Assert.False(response.Value<bool>("ok"));
+            Assert.Contains("PAGED_QUERY_DIRECT_TOOL_ONLY", response.Value<string>("error"));
+
+            // Plugin-side BatchExecutor preflight must also block before executing step 0.
+            var executed = 0;
+            var pluginResult = BatchExecutor.Run(
+                JObject.Parse("{\"commands\":" + batchJson + "}"),
+                (_, _) => { executed++; return CommandResult.Success(null); });
+            Assert.False(pluginResult.Ok);
+            Assert.Contains("PAGED_QUERY_DIRECT_TOOL_ONLY", pluginResult.Error);
+            Assert.Equal(0, executed);
+        }
+
+        [Fact]
+        public void ConnectionRuntimePolicy_RejectsMalformedTokensAndNeverRelaxes()
+        {
+            var policy = new ConnectionRuntimePolicy();
+            Assert.False(policy.TryLatch(new JValue(true), out _).Ok);
+            Assert.False(policy.TryLatch(new JArray(), out _).Ok);
+            Assert.False(policy.TryLatch(new JValue("read_only"), out _).Ok);
+            Assert.False(policy.TryLatch(JObject.Parse("{\"read_only\":\"yes\"}"), out _).Ok);
+            Assert.False(policy.TryLatch(JObject.Parse("{\"toolsets\":\"query\"}"), out _).Ok);
+            Assert.False(policy.TryLatch(JObject.Parse("{\"toolsets\":[123]}"), out _).Ok);
+
+            Assert.True(policy.TryLatch(JObject.Parse("{\"read_only\":true,\"toolsets\":[\"query\",\"view\"]}"), out var eff1).Ok);
+            Assert.True(eff1.Value<bool>("read_only"));
+
+            // Second frame tries to clear read_only and widen toolsets to include modify.
+            Assert.True(policy.TryLatch(JObject.Parse("{\"read_only\":false,\"toolsets\":[\"query\",\"modify\"]}"), out var eff2).Ok);
+            Assert.True(eff2.Value<bool>("read_only"));
+            Assert.Equal(new[] { "query" }, eff2["toolsets"].Values<string>());
+            Assert.False(PluginRuntimePolicy.Validate("create_line", eff2).Ok);
+            Assert.False(PluginRuntimePolicy.Validate("zoom_extents", eff2).Ok);
+            Assert.True(PluginRuntimePolicy.Validate("list_layers", eff2).Ok);
+        }
+
+        [Theory]
         [InlineData("[{\"cmd\":\"list_layers\",\"params\":{}}] trailing")]
         [InlineData("[{\"cmd\":\"list_layers\",\"params\":{}}] [{\"cmd\":\"create_line\",\"params\":{}}]")]
         public async Task BatchExecute_RejectsTrailingContentAfterJsonArray(string commandsJson)

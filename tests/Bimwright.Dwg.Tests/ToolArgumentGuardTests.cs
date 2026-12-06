@@ -217,6 +217,11 @@ public class ToolArgumentGuardTests
     [InlineData("{\"Limit\":10}", "limit")]
     [InlineData("{\"dryRun\":true}", null)]
     [InlineData("{\"space\":\"model\"}", null)]
+    [InlineData("{\" space \":\"model\"}", null)]
+    [InlineData("{\" limit \":10}", "limit")]
+    [InlineData("{\" bbox \":{}}", null)]
+    [InlineData("{\"dry run\":true}", null)]
+    [InlineData("{\"max\\titems\":5}", null)]
     public async Task Read_only_safety_or_scope_unknown_key_is_rejected_before_dispatch(string arguments, string expectedSuggestion)
     {
         await using var h = await Harness.StartAsync();

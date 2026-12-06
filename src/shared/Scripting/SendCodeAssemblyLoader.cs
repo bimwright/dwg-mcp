@@ -506,13 +506,17 @@ namespace Bimwright.Dwg.Plugin
             int depth,
             ref int remainingBudget)
         {
-            if (obj == null || remainingBudget <= 0 || depth > MaxGraphDepth) return false;
+            if (obj == null) return false;
+            // Fail closed when scan budget or nesting depth is exceeded so collectible
+            // AssemblyLoadContext types can never escape undetached.
+            if (remainingBudget <= 0 || depth > MaxGraphDepth) return true;
             remainingBudget--;
 
             var type = obj.GetType();
             if (IsScalarOrSafeLeaf(obj, type)) return false;
             if (IsHostType(type)) return false;
             if (ReferencesAssembly(type, target)) return true;
+            if (type.IsEnum) return false;
 
             if (type.IsArray && IsSealedSafeElementType(type.GetElementType())) return false;
             if (type.IsGenericType)
@@ -535,7 +539,7 @@ namespace Bimwright.Dwg.Plugin
                 {
                     foreach (DictionaryEntry entry in dict)
                     {
-                        if (remainingBudget <= 0) return false;
+                        if (remainingBudget <= 0) return true;
                         if (ContainsDynamicAssemblyType(entry.Key, target, visiting, depth + 1, ref remainingBudget)) return true;
                         if (ContainsDynamicAssemblyType(entry.Value, target, visiting, depth + 1, ref remainingBudget)) return true;
                     }
@@ -546,13 +550,15 @@ namespace Bimwright.Dwg.Plugin
                 {
                     foreach (var item in seq)
                     {
-                        if (remainingBudget <= 0) return false;
+                        if (remainingBudget <= 0) return true;
                         if (ContainsDynamicAssemblyType(item, target, visiting, depth + 1, ref remainingBudget)) return true;
                     }
                     return false;
                 }
 
-                return false;
+                // Fail closed on non-primitive wrapper structs/classes (ITuple, KeyValuePair, etc.)
+                // whose fields or properties may hold dynamic-assembly references.
+                return true;
             }
             finally
             {

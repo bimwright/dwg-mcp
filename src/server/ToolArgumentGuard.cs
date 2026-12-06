@@ -228,7 +228,18 @@ internal static class ToolArgumentGuard
         return match == null ? null : Clip(match);
     }
 
-    private static string Normalize(string key) => key.Replace("_", "").Replace("-", "").ToLowerInvariant();
+    private static string Normalize(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return string.Empty;
+        var sb = new System.Text.StringBuilder(key.Length);
+        for (int i = 0; i < key.Length; i++)
+        {
+            var c = key[i];
+            if (c == '_' || c == '-' || char.IsWhiteSpace(c)) continue;
+            sb.Append(char.ToLowerInvariant(c));
+        }
+        return sb.ToString();
+    }
     private static JArray Names(IEnumerable<string> keys) => new JArray(keys.Take(MaxKeys).Select(Clip));
     private static string Clip(string key) => key.Length > MaxNameLength ? key.Substring(0, MaxNameLength) : key;
 

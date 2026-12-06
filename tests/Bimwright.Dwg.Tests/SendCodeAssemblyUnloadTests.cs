@@ -27,6 +27,11 @@ namespace Bimwright.Dwg.Tests
         [InlineData("McpTaskResult.Fail(\"BAD_INPUT\", \"failed\", new { reason = \"detail\" })")]
         [InlineData("enum LocalMode { Fast = 3 }\nLocalMode.Fast")]
         [InlineData("var a = 1;\nthrow new InvalidOperationException(\"boom\");")]
+        [InlineData("(1, (object)new { secret = 99 })")]
+        [InlineData("System.Tuple.Create(1, (object)new { secret = 99 })")]
+        [InlineData("new System.Collections.Generic.KeyValuePair<string, object>(\"k\", new { secret = 99 })")]
+        [InlineData("System.Linq.Enumerable.Repeat((object)1, 4200).Append(new { tail = 1 }).ToList()")]
+        [InlineData("object cur = new { deep = 1 }; for (int i = 0; i < 20; i++) cur = new System.Collections.Generic.List<object> { cur }; cur")]
         public void Collectible_script_load_context_unloads_after_execution(string code)
         {
             var (outcome, weakRef) = CompileAndRunCollectible(code);
