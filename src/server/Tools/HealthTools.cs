@@ -125,7 +125,7 @@ namespace Bimwright.Dwg.Server.Tools
 
         private static string TargetFailureCode(string message, string fallback)
         {
-            foreach (var code in new[] { "AMBIGUOUS_TARGET", "TARGET_CHANGED", "TARGET_LOST", "TARGET_UNCONFIRMED", "DOCUMENT_CHANGED", "DOCUMENT_UNCONFIRMED", "PAIRING_REQUIRED", ClientSandbox.Code })
+            foreach (var code in new[] { "AMBIGUOUS_TARGET", "TARGET_CHANGED", "TARGET_LOST", "TARGET_UNCONFIRMED", "TARGET_UNAVAILABLE", "DOCUMENT_CHANGED", "DOCUMENT_UNCONFIRMED", "PAIRING_REQUIRED", ClientSandbox.Code })
                 if (message?.StartsWith(code + ":", StringComparison.Ordinal) == true) return code;
             return fallback;
         }

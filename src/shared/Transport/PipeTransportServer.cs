@@ -2,12 +2,25 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
+using Microsoft.Win32.SafeHandles;
+using Newtonsoft.Json.Linq;
 
 namespace Bimwright.Dwg.Plugin
 {
     public class PipeTransportServer : ITransportServer
     {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool GetNamedPipeClientComputerNameW(SafePipeHandle pipe, StringBuilder clientComputerName, uint clientComputerNameLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool PeekNamedPipe(SafePipeHandle hNamedPipe, IntPtr lpBuffer, uint nBufferSize, IntPtr lpBytesRead, out uint lpTotalBytesAvail, IntPtr lpBytesLeftThisMessage);
+
+        private const int ErrorPipeLocal = 229;
+        internal static readonly TimeSpan PreAuthIdleLimit = TimeSpan.FromSeconds(15);
+
         private readonly string _target, _pipeName;
         private readonly object _gate = new object();
         private volatile bool _running;
@@ -48,7 +61,7 @@ namespace Bimwright.Dwg.Plugin
                 _discovery = new TransportDiscovery(_target, AuthToken);
                 try
                 {
-                    _activeServer = CreatePipe(); // Reserve synchronously before advertising readiness.
+                    _activeServer = CreatePipe(_pipeName); // Reserve synchronously before advertising readiness.
                     _discovery.Publish("pipe", null, _pipeName);
                     _running = true;
                     _acceptThread = new Thread(AcceptLoop) { IsBackground = true, Name = "BimwrightDwg-PipeAccept" };
@@ -80,8 +93,43 @@ namespace Bimwright.Dwg.Plugin
             if (thread != null && thread != Thread.CurrentThread) thread.Join(250);
         }
 
-        private NamedPipeServerStream CreatePipe() => new NamedPipeServerStream(
-            _pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        // CurrentUserOnly restricts the pipe DACL to the current Windows user and FirstPipeInstance
+        // prevents local pipe squatting on .NET 8+/10+ (AutoCAD 2025-2027).
+        internal static NamedPipeServerStream CreatePipe(string pipeName) => new NamedPipeServerStream(
+            pipeName,
+            PipeDirection.InOut,
+            1,
+            PipeTransmissionMode.Byte,
+#if NET
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance
+#else
+            PipeOptions.Asynchronous
+#endif
+        );
+
+        internal static bool IsLocalPipeClient(SafePipeHandle handle)
+        {
+            if (handle == null || handle.IsInvalid || handle.IsClosed) return false;
+            var name = new StringBuilder(256);
+            if (!GetNamedPipeClientComputerNameW(handle, name, (uint)name.Capacity))
+                return Marshal.GetLastWin32Error() == ErrorPipeLocal;
+            return false;
+        }
+
+        internal static bool IsUnauthorizedResponse(string response)
+        {
+            if (string.IsNullOrWhiteSpace(response)) return false;
+            try
+            {
+                var obj = JObject.Parse(response);
+                if (obj.Value<bool?>("ok") != false) return false;
+                return string.Equals(obj.Value<string>("error"), "unauthorized", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
 
         private void AcceptLoop()
         {
@@ -93,7 +141,7 @@ namespace Bimwright.Dwg.Plugin
                     lock (_gate)
                     {
                         if (!_running) return;
-                        pipe = _activeServer ?? (_activeServer = CreatePipe());
+                        pipe = _activeServer ?? (_activeServer = CreatePipe(_pipeName));
                     }
                     try
                     {
@@ -122,24 +170,76 @@ namespace Bimwright.Dwg.Plugin
             }
         }
 
-        private void HandleClient(Stream stream)
+        private void HandleClient(NamedPipeServerStream pipe)
         {
-            var reader = new TransportFraming.BoundedLineReader(stream);
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && !IsLocalPipeClient(pipe.SafePipeHandle))
+            {
+                PluginLog.Debug("Rejected remote pipe client.");
+                return;
+            }
+
+            var reader = new TransportFraming.BoundedLineReader(pipe);
+            var authenticated = false;
             while (_running)
             {
                 string line;
-                try { line = TransportFraming.ReadAsync(reader, TransportFraming.RequestBytes, TransportFraming.InputTimeout).GetAwaiter().GetResult(); }
+                var readTimeout = authenticated ? TransportFraming.InputTimeout : PreAuthIdleLimit;
+                try { line = TransportFraming.ReadAsync(reader, TransportFraming.RequestBytes, readTimeout).GetAwaiter().GetResult(); }
                 catch (TimeoutException) { return; }
                 catch (InvalidDataException) { return; }
                 if (line == null) return;
+
+                try { _ = JObject.Parse(line); }
+                catch
+                {
+                    PluginLog.Debug("Dropped pipe connection after non-JSON frame.");
+                    return;
+                }
+
                 lock (_gate) { if (!_running) return; LastCommandTime = DateTime.UtcNow; }
                 string response;
-                try { response = _dispatcher.Dispatch(line); }
-                catch (Exception ex) { response = CommandDispatcher.ErrorJson(null, "dispatch error: " + ex.Message); }
+                using (var dispatchCts = new CancellationTokenSource())
+                using (StartDisconnectWatcher(pipe, dispatchCts))
+                {
+                    try { response = _dispatcher.Dispatch(line, dispatchCts.Token); }
+                    catch (OperationCanceledException) when (dispatchCts.IsCancellationRequested) { return; }
+                    catch (Exception ex) { response = CommandDispatcher.ErrorJson(null, "dispatch error: " + ex.Message); }
+                }
                 if (!_running) return;
-                try { TransportFraming.WriteAsync(stream, response, TransportFraming.ResponseBytes, TransportFraming.WriteTimeout).GetAwaiter().GetResult(); }
+                try { TransportFraming.WriteAsync(pipe, response, TransportFraming.ResponseBytes, TransportFraming.WriteTimeout).GetAwaiter().GetResult(); }
                 catch (TimeoutException) { return; }
                 catch (InvalidDataException) { return; }
+
+                if (IsUnauthorizedResponse(response))
+                    return;
+                authenticated = true;
+            }
+        }
+
+        private Timer StartDisconnectWatcher(NamedPipeServerStream pipe, CancellationTokenSource cts)
+        {
+            return new Timer(_ =>
+            {
+                if (!_running || !IsPipePeerConnected(pipe))
+                {
+                    try { cts.Cancel(); } catch { }
+                }
+            }, null, 50, 50);
+        }
+
+        private static bool IsPipePeerConnected(NamedPipeServerStream pipe)
+        {
+            try
+            {
+                if (pipe == null || !pipe.IsConnected) return false;
+                var handle = pipe.SafePipeHandle;
+                if (handle == null || handle.IsInvalid || handle.IsClosed) return false;
+                if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return true;
+                return PeekNamedPipe(handle, IntPtr.Zero, 0, IntPtr.Zero, out _, IntPtr.Zero);
+            }
+            catch
+            {
+                return false;
             }
         }
     }

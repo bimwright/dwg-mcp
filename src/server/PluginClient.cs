@@ -2,9 +2,12 @@ using System;
 using System.IO;
 using System.IO.Pipes;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Bimwright.Dwg.Plugin;
@@ -18,6 +21,7 @@ namespace Bimwright.Dwg.Server
         private readonly Func<DiscoveryInfo> _discoveryProvider;
         private readonly Func<string, DiscoveryInfo> _select;
         private readonly TargetBinding _binding;
+        private readonly bool _verifyPipeServerPid;
         private readonly SemaphoreSlim _writeGate = new SemaphoreSlim(1, 1);
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
         private static readonly SemaphoreSlim Calls = new SemaphoreSlim(TransportFraming.MaxConnections);
@@ -30,6 +34,7 @@ namespace Bimwright.Dwg.Server
             _discoveryProvider = discoveryProvider;
             _select = select ?? (_ => discoveryProvider());
             _binding = new TargetBinding(processStart);
+            _verifyPipeServerPid = processStart == null;
         }
 
         public static PluginClient FromDiscoveryFile()
@@ -177,7 +182,7 @@ namespace Bimwright.Dwg.Server
                 finally { _writeGate.Release(); }
             };
             return string.Equals(discovery.Transport, "pipe", StringComparison.OrdinalIgnoreCase)
-                ? SendPipeAsync(discovery, id, json, readTimeout, cmd, write)
+                ? SendPipeAsync(discovery, id, json, readTimeout, cmd, write, _verifyPipeServerPid)
                 : SendTcpAsync(discovery, id, json, readTimeout, cmd, write);
         }
 
@@ -194,18 +199,49 @@ namespace Bimwright.Dwg.Server
             return await SendStreamAsync(stream, requestId, json, readTimeout, command, write);
         }
 
-        private static async Task<McpResponse> SendPipeAsync(DiscoveryInfo discovery, string requestId, string json, TimeSpan readTimeout, string command, Func<Func<Task>, Task> write)
-        {
-            using var pipe = new NamedPipeClientStream(
-                ".",
-                discovery.PipeName,
-                PipeDirection.InOut,
-                PipeOptions.Asynchronous);
-            var connectTask = pipe.ConnectAsync((int)Timeout.TotalMilliseconds);
-            if (await Task.WhenAny(connectTask, Task.Delay(Timeout)) != connectTask)
-                return Error(requestId, "plugin pipe connect timeout");
-            await connectTask;
+        internal const PipeOptions ClientPipeOptions = PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
 
+        internal static NamedPipeClientStream CreatePipeClient(string pipeName) =>
+            new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, ClientPipeOptions, TokenImpersonationLevel.Identification);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
+
+        internal static bool VerifyPipeServerPid(NamedPipeClientStream pipe, int expectedPid, out uint actualPid)
+        {
+            actualPid = 0;
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return true;
+            if (pipe == null || expectedPid <= 0)
+                return false;
+            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out actualPid))
+                return false;
+            return actualPid == (uint)expectedPid;
+        }
+
+        internal static string FormatPipeAccessDeniedError(string pipeName) =>
+            $"TARGET_UNAVAILABLE: refused pipe '{pipeName}' due to owner or UAC elevation mismatch. Run AutoCAD and the MCP client under the same Windows user and elevation level.";
+
+        internal static string FormatPipePidMismatchError(string pipeName, int expectedPid, uint actualPid) =>
+            $"TARGET_UNAVAILABLE: refused pipe '{pipeName}' because server PID {actualPid} does not match expected target PID {expectedPid}.";
+
+        internal static async Task<McpResponse> SendPipeAsync(DiscoveryInfo discovery, string requestId, string json, TimeSpan readTimeout, string command, Func<Func<Task>, Task> write, bool verifyServerPid = true)
+        {
+            using var pipe = CreatePipeClient(discovery.PipeName);
+            try
+            {
+                var connectTask = pipe.ConnectAsync((int)Timeout.TotalMilliseconds);
+                if (await Task.WhenAny(connectTask, Task.Delay(Timeout)) != connectTask)
+                    return Error(requestId, "plugin pipe connect timeout");
+                await connectTask;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return Error(requestId, FormatPipeAccessDeniedError(discovery.PipeName));
+            }
+
+            if (verifyServerPid && discovery.Pid > 0 && !VerifyPipeServerPid(pipe, discovery.Pid, out var actualPid))
+                return Error(requestId, FormatPipePidMismatchError(discovery.PipeName, discovery.Pid, actualPid));
 
             return await SendStreamAsync(pipe, requestId, json, readTimeout, command, write);
         }

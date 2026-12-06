@@ -1,0 +1,319 @@
+using System;
+using System.IO;
+using System.IO.Pipes;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Bimwright.Dwg.Plugin;
+using Bimwright.Dwg.Server;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Xunit;
+
+namespace Bimwright.Dwg.Tests
+{
+    [Collection("Issue22 transport")]
+    public class SecurityIpcHardeningTests
+    {
+        [Fact]
+        public void Ipc_mutex_names_use_local_session_namespace_and_enforce_mutual_exclusion()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "dwg-mutex-" + Guid.NewGuid().ToString("N"));
+            var discoveryPath = Path.Combine(tempDir, "acad-2027.json");
+            var logPath = Path.Combine(tempDir, "mcp-calls.jsonl");
+            var discoveryMutex = TransportDiscovery.MutexName(discoveryPath);
+            var logMutex = BoundedLogFile.MutexName(logPath);
+
+            Assert.DoesNotContain(@"Global\", discoveryMutex, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(@"Global\", logMutex, StringComparison.OrdinalIgnoreCase);
+
+            if (Path.DirectorySeparatorChar == '\\')
+            {
+                Assert.StartsWith(@"Local\Bimwright.Dwg.Discovery.", discoveryMutex, StringComparison.Ordinal);
+                Assert.StartsWith(@"Local\Bimwright.Dwg.Log.", logMutex, StringComparison.Ordinal);
+                Assert.Equal(discoveryMutex, TransportDiscovery.MutexName(discoveryPath.ToUpperInvariant()));
+                Assert.Equal(logMutex, BoundedLogFile.MutexName(logPath.ToUpperInvariant()));
+            }
+
+            var ran = false;
+            TransportDiscovery.RunLocked(discoveryPath, () => ran = true);
+            Assert.True(ran);
+            Assert.Equal(42, BoundedLogFile.WithLock(logPath, () => 42));
+
+            using var held = new ManualResetEventSlim(false);
+            using var release = new ManualResetEventSlim(false);
+            var holder = new Thread(() =>
+            {
+                using var external = new Mutex(false, logMutex);
+                var owned = external.WaitOne(2000);
+                try
+                {
+                    if (owned)
+                    {
+                        held.Set();
+                        release.Wait(5000);
+                    }
+                }
+                finally
+                {
+                    if (owned) external.ReleaseMutex();
+                }
+            }) { IsBackground = true };
+            holder.Start();
+            try
+            {
+                Assert.True(held.Wait(2000));
+                Assert.Throws<TimeoutException>(() => BoundedLogFile.WithLock(logPath, () => 1, timeoutMilliseconds: 50));
+            }
+            finally
+            {
+                release.Set();
+                Assert.True(holder.Join(5000));
+            }
+        }
+
+        [Fact]
+        public async Task Pipe_security_verifies_local_client_server_pid_and_refuses_pid_mismatch()
+        {
+            Assert.True(PluginClient.ClientPipeOptions.HasFlag(PipeOptions.CurrentUserOnly));
+            Assert.True(PluginClient.ClientPipeOptions.HasFlag(PipeOptions.Asynchronous));
+
+            var pipeName = "dwgmcp-pidcheck-" + Guid.NewGuid().ToString("N");
+            using var serverPipe = PipeTransportServer.CreatePipe(pipeName);
+            using var clientPipe = PluginClient.CreatePipeClient(pipeName);
+
+            var acceptTask = serverPipe.WaitForConnectionAsync();
+            await clientPipe.ConnectAsync(3000);
+            await acceptTask.WaitAsync(TimeSpan.FromSeconds(3));
+
+            Assert.True(PipeTransportServer.IsLocalPipeClient(serverPipe.SafePipeHandle));
+            Assert.True(PluginClient.VerifyPipeServerPid(clientPipe, Environment.ProcessId, out var actualPid));
+            Assert.Equal((uint)Environment.ProcessId, actualPid);
+            Assert.False(PluginClient.VerifyPipeServerPid(clientPipe, Environment.ProcessId + 1, out _));
+
+            var accessDenied = PluginClient.FormatPipeAccessDeniedError(pipeName);
+            Assert.StartsWith("TARGET_UNAVAILABLE:", accessDenied, StringComparison.Ordinal);
+            Assert.Contains("UAC", accessDenied, StringComparison.Ordinal);
+            Assert.Contains("elevation", accessDenied, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public async Task SendPipeAsync_RefusesMismatchedServerPidBeforeWriting()
+        {
+            var pipeName = "dwgmcp-pidmismatch-" + Guid.NewGuid().ToString("N");
+            var wrote = false;
+            using var serverPipe = PipeTransportServer.CreatePipe(pipeName);
+            var acceptTask = serverPipe.WaitForConnectionAsync();
+
+            var discovery = new DiscoveryInfo
+            {
+                Transport = "pipe",
+                PipeName = pipeName,
+                Pid = Environment.ProcessId + 1,
+                Token = "tok"
+            };
+            var response = await PluginClient.SendPipeAsync(
+                discovery,
+                "req-1",
+                "{}",
+                TimeSpan.FromSeconds(3),
+                "get_drawing_info",
+                async action => { wrote = true; await action(); },
+                verifyServerPid: true);
+
+            await acceptTask.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.False(wrote);
+            Assert.False(response.Ok);
+            Assert.StartsWith("TARGET_UNAVAILABLE:", response.Error, StringComparison.Ordinal);
+            Assert.Contains("PID", response.Error, StringComparison.Ordinal);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Transport_drops_connection_immediately_on_non_json_and_unauthorized_frames(bool usePipe)
+        {
+            using var root = new TempDiscoveryRoot();
+            var pipeName = "dwg-sec-" + Guid.NewGuid().ToString("N");
+            ITransportServer server = usePipe ? new PipeTransportServer("2027", pipeName) : new TcpTransportServer("2024");
+            try
+            {
+                server.Start();
+
+                // 1. Non-JSON frame drops immediately with EOF (no reply).
+                using (var s1 = await ConnectAsync(server))
+                using (var reader = new StreamReader(s1, Encoding.UTF8, true, 1024, true))
+                {
+                    var nonJson = Encoding.UTF8.GetBytes("POST / HTTP/1.1\n");
+                    await s1.WriteAsync(nonJson, 0, nonJson.Length);
+                    await s1.FlushAsync();
+                    var line = await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                    Assert.Null(line);
+                }
+
+                // 2. Wrong auth token returns unauthorized and then closes connection immediately.
+                using (var s2 = await ConnectAsync(server))
+                using (var reader = new StreamReader(s2, Encoding.UTF8, true, 1024, true))
+                {
+                    var badAuth = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { id = "bad", auth = "wrong-token", cmd = "ping" }) + "\n");
+                    await s2.WriteAsync(badAuth, 0, badAuth.Length);
+                    await s2.FlushAsync();
+                    var first = await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                    Assert.NotNull(first);
+                    var reply = JObject.Parse(first);
+                    Assert.False(reply.Value<bool>("ok"));
+                    Assert.Equal("unauthorized", reply.Value<string>("error"));
+
+                    var eof = await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                    Assert.Null(eof);
+                }
+            }
+            finally
+            {
+                server.Stop();
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Transport_disconnect_watcher_cancels_queued_dispatch_token_when_peer_drops(bool usePipe)
+        {
+            using var root = new TempDiscoveryRoot();
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            CommandDispatcher.OverrideWithCancellation = (_, ct) =>
+            {
+                entered.TrySetResult(true);
+                try
+                {
+                    ct.WaitHandle.WaitOne(5000);
+                    if (ct.IsCancellationRequested)
+                    {
+                        canceled.TrySetResult(true);
+                        throw new OperationCanceledException(ct);
+                    }
+                    return "{}";
+                }
+                finally
+                {
+                    if (ct.IsCancellationRequested) canceled.TrySetResult(true);
+                }
+            };
+
+            var pipeName = "dwg-disc-" + Guid.NewGuid().ToString("N");
+            ITransportServer server = usePipe ? new PipeTransportServer("2027", pipeName) : new TcpTransportServer("2024");
+            try
+            {
+                server.Start();
+                var stream = await ConnectAsync(server);
+                try
+                {
+                    var bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new { id = "1", auth = server.AuthToken, cmd = "wait" }) + "\n");
+                    await stream.WriteAsync(bytes, 0, bytes.Length);
+                    await stream.FlushAsync();
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                }
+                finally
+                {
+                    stream.Dispose(); // Peer disconnects while dispatch is queued/waiting.
+                }
+
+                Assert.True(await canceled.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+            }
+            finally
+            {
+                CommandDispatcher.OverrideWithCancellation = null;
+                server.Stop();
+            }
+        }
+
+        [Fact]
+        public async Task DwgApiExecutor_cancels_queued_work_without_running_it_but_completes_started_work()
+        {
+            var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var firstStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var queuedRan = false;
+
+            using var firstCts = new CancellationTokenSource();
+            using var queuedCts = new CancellationTokenSource();
+
+            var first = DwgApiExecutor.InvokeAsync(async () =>
+            {
+                firstStarted.TrySetResult(true);
+                return await gate.Task;
+            }, firstCts.Token);
+
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+            var queued = DwgApiExecutor.InvokeAsync(() =>
+            {
+                queuedRan = true;
+                return 99;
+            }, queuedCts.Token);
+
+            // Cancel both: queued must cancel immediately and never run; first is already started and must finish.
+            queuedCts.Cancel();
+            firstCts.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued.WaitAsync(TimeSpan.FromSeconds(3)));
+            gate.TrySetResult(42);
+            Assert.Equal(42, await first.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.False(queuedRan);
+        }
+
+#pragma warning disable xUnit1031
+        [Fact]
+        public void MainThreadExecutor_cancels_queued_work_before_idle_without_running_it()
+        {
+            var executor = new MainThreadExecutor(waitMilliseconds: 5000);
+            var ran = false;
+            using var cts = new CancellationTokenSource();
+
+            var task = Task.Run(() => executor.Invoke(() => { ran = true; return 1; }, cts.Token));
+            Thread.Sleep(50);
+            cts.Cancel();
+
+            Assert.ThrowsAny<OperationCanceledException>(() => task.GetAwaiter().GetResult());
+            executor.RunPending();
+            Assert.False(ran);
+        }
+#pragma warning restore xUnit1031
+
+        private static async Task<Stream> ConnectAsync(ITransportServer server)
+        {
+            if (server.Kind == TransportKind.Pipe)
+            {
+                var pipe = PluginClient.CreatePipeClient(server.PipeName);
+                await pipe.ConnectAsync(3000);
+                return pipe;
+            }
+            var client = new TcpClient();
+            await client.ConnectAsync("127.0.0.1", server.Port.Value);
+            return client.GetStream();
+        }
+
+        private sealed class TempDiscoveryRoot : IDisposable
+        {
+            private readonly string _previous = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            private readonly string _previousDiagnostics = DiagnosticLog.LocalAppDataOverride;
+            private readonly string _path = Path.Combine(Path.GetTempPath(), "dwg-ipc-sec-" + Guid.NewGuid().ToString("N"));
+
+            internal TempDiscoveryRoot()
+            {
+                Directory.CreateDirectory(_path);
+                Environment.SetEnvironmentVariable("LOCALAPPDATA", _path);
+                DiagnosticLog.LocalAppDataOverride = _path;
+            }
+
+            public void Dispose()
+            {
+                DiagnosticLog.Flush();
+                DiagnosticLog.LocalAppDataOverride = _previousDiagnostics;
+                Environment.SetEnvironmentVariable("LOCALAPPDATA", _previous);
+                try { Directory.Delete(_path, true); } catch { }
+            }
+        }
+    }
+}

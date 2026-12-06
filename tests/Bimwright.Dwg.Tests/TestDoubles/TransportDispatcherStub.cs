@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Newtonsoft.Json.Linq;
 
 namespace Bimwright.Dwg.Plugin
@@ -9,15 +10,20 @@ namespace Bimwright.Dwg.Plugin
         private readonly string _token;
         private readonly Func<bool> _isAccepting;
         internal static Func<string, string> Override;
+        internal static Func<string, CancellationToken, string> OverrideWithCancellation;
         internal CommandDispatcher(string token, Func<bool> isAccepting = null) { _token = token; _isAccepting = isAccepting; }
-        internal string Dispatch(string line)
+        internal string Dispatch(string line) => Dispatch(line, CancellationToken.None);
+        internal string Dispatch(string line, CancellationToken cancellationToken)
         {
             if (_isAccepting != null && !_isAccepting()) return ErrorJson(null, "listener stopped");
+            if (OverrideWithCancellation != null) return OverrideWithCancellation(line, cancellationToken);
             if (Override != null) return Override(line);
             var request = JObject.Parse(line);
+            if ((string)request["auth"] != _token)
+                return ErrorJson((string)request["id"], "unauthorized");
             return new JObject
             {
-                ["id"] = request["id"], ["ok"] = (string)request["auth"] == _token,
+                ["id"] = request["id"], ["ok"] = true,
                 ["result"] = "pong"
             }.ToString(Newtonsoft.Json.Formatting.None);
         }

@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
+using Newtonsoft.Json.Linq;
 
 namespace Bimwright.Dwg.Plugin
 {
@@ -115,21 +116,62 @@ namespace Bimwright.Dwg.Plugin
                 using (var stream = client.GetStream())
                 {
                     var reader = new TransportFraming.BoundedLineReader(stream);
+                    var authenticated = false;
                     while (_running)
                     {
-                        var line = TransportFraming.ReadAsync(reader, TransportFraming.RequestBytes, TransportFraming.InputTimeout).GetAwaiter().GetResult();
+                        var readTimeout = authenticated ? TransportFraming.InputTimeout : PipeTransportServer.PreAuthIdleLimit;
+                        var line = TransportFraming.ReadAsync(reader, TransportFraming.RequestBytes, readTimeout).GetAwaiter().GetResult();
                         if (line == null) return;
+                        try { _ = JObject.Parse(line); }
+                        catch
+                        {
+                            PluginLog.Debug("Dropped TCP connection after non-JSON frame.");
+                            return;
+                        }
                         lock (_gate) { if (!_running) return; LastCommandTime = DateTime.UtcNow; }
                         string response;
-                        try { response = _dispatcher.Dispatch(line); }
-                        catch (Exception ex) { response = CommandDispatcher.ErrorJson(null, "dispatch error: " + ex.Message); }
+                        using (var dispatchCts = new CancellationTokenSource())
+                        using (StartDisconnectWatcher(client, dispatchCts))
+                        {
+                            try { response = _dispatcher.Dispatch(line, dispatchCts.Token); }
+                            catch (OperationCanceledException) when (dispatchCts.IsCancellationRequested) { return; }
+                            catch (Exception ex) { response = CommandDispatcher.ErrorJson(null, "dispatch error: " + ex.Message); }
+                        }
                         if (!_running) return;
                         TransportFraming.WriteAsync(stream, response, TransportFraming.ResponseBytes, TransportFraming.WriteTimeout).GetAwaiter().GetResult();
+                        if (PipeTransportServer.IsUnauthorizedResponse(response))
+                            return;
+                        authenticated = true;
                     }
                 }
             }
             catch { /* Disconnect, malformed/oversized frame, timeout or Stop; no retry of CAD work. */ }
             finally { lock (_gate) _clients.Remove(client); Interlocked.Decrement(ref _workers); }
+        }
+
+        private Timer StartDisconnectWatcher(TcpClient client, CancellationTokenSource cts)
+        {
+            return new Timer(_ =>
+            {
+                if (!_running || !IsTcpPeerConnected(client))
+                {
+                    try { cts.Cancel(); } catch { }
+                }
+            }, null, 50, 50);
+        }
+
+        private static bool IsTcpPeerConnected(TcpClient client)
+        {
+            try
+            {
+                var socket = client?.Client;
+                if (socket == null || !socket.Connected) return false;
+                return !(socket.Poll(0, SelectMode.SelectRead) && socket.Available == 0);
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 }

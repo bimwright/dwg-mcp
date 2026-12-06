@@ -17,14 +17,20 @@ namespace Bimwright.Dwg.Plugin
         public const int RecordRetentionDays = 30;
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
 
-        public static T WithLock<T>(string path, Func<T> action, int timeoutMilliseconds = 2000)
+        internal static string MutexName(string path)
         {
             var full = Path.GetFullPath(path);
             if (Path.DirectorySeparatorChar == '\\') full = full.ToUpperInvariant();
-            string identity;
             using (var sha = SHA256.Create())
-                identity = BitConverter.ToString(sha.ComputeHash(Utf8.GetBytes(full))).Replace("-", "");
-            using (var mutex = new Mutex(false, (Path.DirectorySeparatorChar == '\\' ? @"Global\" : "") + "Bimwright.Dwg.Log." + identity))
+            {
+                var identity = BitConverter.ToString(sha.ComputeHash(Utf8.GetBytes(full))).Replace("-", "");
+                return (Path.DirectorySeparatorChar == '\\' ? @"Local\" : "") + "Bimwright.Dwg.Log." + identity;
+            }
+        }
+
+        public static T WithLock<T>(string path, Func<T> action, int timeoutMilliseconds = 2000)
+        {
+            using (var mutex = new Mutex(false, MutexName(path)))
             {
                 var acquired = false;
                 try

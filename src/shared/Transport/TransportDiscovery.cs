@@ -77,13 +77,20 @@ namespace Bimwright.Dwg.Plugin
         private void WithLock(Action action)
             => RunLocked(_alias, () => { lock (_gate) action(); });
 
-        internal static void RunLocked(string path, Action action)
+        internal static string MutexName(string path)
         {
             var canonical = Path.GetFullPath(path);
             if (Path.DirectorySeparatorChar == '\\') canonical = canonical.ToUpperInvariant();
-            string hash;
-            using (var sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(canonical))).Replace("-", "");
-            using (var mutex = new Mutex(false, (Path.DirectorySeparatorChar == '\\' ? @"Global\" : "") + "Bimwright.Dwg.Discovery." + hash))
+            using (var sha = SHA256.Create())
+            {
+                var hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(canonical))).Replace("-", "");
+                return (Path.DirectorySeparatorChar == '\\' ? @"Local\" : "") + "Bimwright.Dwg.Discovery." + hash;
+            }
+        }
+
+        internal static void RunLocked(string path, Action action)
+        {
+            using (var mutex = new Mutex(false, MutexName(path)))
             {
                 var acquired = false;
                 try

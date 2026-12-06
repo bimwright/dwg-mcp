@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Bimwright.Dwg.Plugin.Handlers;
@@ -101,10 +102,13 @@ namespace Bimwright.Dwg.Plugin
             _commands.Add("run_baked_tool", new RunBakedToolHandler(ExecuteCommand));
         }
 
-        public string Dispatch(string requestLine)
+        public string Dispatch(string requestLine) => Dispatch(requestLine, CancellationToken.None);
+
+        public string Dispatch(string requestLine, CancellationToken cancellationToken)
         {
             if (_isAccepting != null && !_isAccepting())
                 return ErrorJson(null, "DWG listener stopped; command was not started.");
+            cancellationToken.ThrowIfCancellationRequested();
             string id = null;
             string cmd = null;
             JToken parameters = null;
@@ -155,10 +159,10 @@ namespace Bimwright.Dwg.Plugin
                     && ChangeCaptureContract.Tracks(cmd) ? new DocumentChangeCapture() : null;
                 var result = preflightHandler is IAcadSessionCommand sessionCommand
                     ? DocumentInvoker.InvokeSession(() => sessionCommand.ExecuteSession(parameters), _isAccepting, target => actualTarget = target,
-                        expectedTarget, cmd == "activate_document" ? cmd : null)
+                        expectedTarget, cmd == "activate_document" ? cmd : null, cancellationToken)
                     : DocumentInvoker.Invoke(doc => capture == null ? ExecuteCommand(doc, cmd, parameters, runtime)
                         : capture.Run(doc, cmd, () => ExecuteCommand(doc, cmd, parameters, runtime)),
-                        _isAccepting, expectedTarget, cmd, target => actualTarget = target);
+                        _isAccepting, expectedTarget, cmd, target => actualTarget = target, cancellationToken);
 
                 string resultJson = null;
                 if (result.Ok)
@@ -175,6 +179,10 @@ namespace Bimwright.Dwg.Plugin
 
                 NotifyCompleted(cmd, resultJson, result.Ok, result.Error, preflightHandler?.Description, elapsed.ElapsedMilliseconds, parameters);
                 return SerializeResponse(id, cmd, result, actualTarget, resultPrepared: true, capture: capture?.Result);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return ErrorJson(id, "client disconnected; queued command was not started.", actualTarget);
             }
             catch (Exception ex)
             {
