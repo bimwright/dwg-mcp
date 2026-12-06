@@ -9,6 +9,7 @@
     "source": "github"
   },
   "homepage": "https://github.com/bimwright/dwg-mcp",
+  "websiteUrl": "https://bimwright.dev",
   "license": "Apache-2.0",
   "packages": [
     {
