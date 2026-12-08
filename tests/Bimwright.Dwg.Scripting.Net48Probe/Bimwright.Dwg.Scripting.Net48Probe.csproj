@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- AutoCAD 2022-2024 load path without AutoCAD (issue #37): the net48 script engine sits in engine\
+       and is loaded with LoadFrom, in a process whose base folder holds none of its dependencies and
+       which has no binding redirects. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>false</GenerateBindingRedirectsOutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/shared/Scripting/PrivateDependencyResolver.cs" Link="PrivateDependencyResolver.cs" />
+    <ProjectReference Include="../../src/scripting/Bimwright.Dwg.Scripting.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+  <Target Name="CopyProbeEngine" AfterTargets="Build">
+    <ItemGroup><EnginePayload Include="../../src/scripting/bin/$(Configuration)/net48/*.dll" /></ItemGroup>
+    <Copy SourceFiles="@(EnginePayload)" DestinationFolder="$(OutDir)engine" />
+  </Target>
+</Project>
