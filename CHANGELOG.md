@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Use `Platform="AutoCAD*"` in `scripts/PackageContents.xml` for all AutoCAD years (2022–2027) so the bundle autoloads in AutoCAD-based vertical products such as Advance Steel, Civil 3D, Map 3D, Plant 3D and MEP (issue #5).
+- Fix `dwg_send_code` failing on AutoCAD 2022–2024 with "The type initializer for 'PerTypeValues`1' threw an exception", even with `compile_only` (issue #37). The plug-in ships `System.Runtime.CompilerServices.Unsafe` 6.0.0.0 while `System.Memory` asks for 4.0.4.1, and AutoCAD has no binding redirect for it, so the script engine loaded only where AutoCAD itself provides 4.0.4.1 (AutoCAD 2024 does). The .NET Framework plug-ins now load their own copy of the script engine's dependencies when such a bind fails, if it is the same assembly at the requested version or newer. AutoCAD 2025–2027 were not affected. A script engine failure now reports the whole exception chain, including the assembly that could not be loaded, and a failure while loading the engine no longer escapes as a bare error message.
 
 ## 2.5.2 — 2026-11-26
 
