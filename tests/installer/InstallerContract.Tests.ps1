@@ -280,6 +280,17 @@ try {
         Assert (Test-Path -LiteralPath $script:serverExe) 'Server removed'
         Assert (([IO.File]::ReadAllText($script:cursor)) -match [regex]::Escape($Product.Id)) 'Client entry removed'
     }
+    Test 'IC-UNI-03 A plug-in file that cannot be removed gives exit 40 and a failed plug-in' {
+        New-Case; $null = Invoke-Setup 'install.ps1' @('-Years', "$year")
+        $locked = Get-ChildItem -LiteralPath (Get-ProductPluginPath $year) -File | Select-Object -First 1
+        $stream = [IO.File]::Open($locked.FullName, 'Open', 'Read', 'None')
+        try {
+            $run = Invoke-Setup 'install.ps1' @('-Uninstall')
+            Assert-Outcome $run 40 'partial'
+            Assert (@($run.Result.plugins | Where-Object { $_.year -eq $year -and $_.action -eq 'failed' }).Count -eq 1) 'Plug-in not reported failed'
+            Assert (@($run.Result.errors | Where-Object { $_.code -eq 'REMOVE_FAILED' }).Count -ge 1) 'No REMOVE_FAILED error'
+        } finally { $stream.Dispose() }
+    }
     Test 'IC-PAR-03 uninstall-all without -Yes exits 2 and removes nothing' {
         New-Case; $null = Invoke-Setup 'install.ps1' @('-Years', "$year")
         $before = Get-Tree
