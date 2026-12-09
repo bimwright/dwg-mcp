@@ -45,7 +45,7 @@ local MCP server for the current Windows user. No administrator rights.
 | 1 | Unexpected error, or a parameter PowerShell could not bind (no result file) | Run `-Inspect`, report the error |
 | 2 | Invalid arguments: `uninstall-all.ps1` without `-Yes` (the result lists the plan), a client named in `-Client` that cannot be configured (`CLIENT_UNAVAILABLE`), or a result path inside this folder (no result file) | Fix the arguments; nothing changed |
 | 10 | AutoCAD is running | Ask the user to close it, then run again |
-| 11 | Blocked by the machine (machine-wide copy, foreign folder, two data roots) | Show `errors` to the user; nothing changed |
+| 11 | Blocked by the machine (machine-wide copy, foreign folder, two data roots, a server still running from the pre-rename data root) | Show `errors` and `next_steps` to the user; nothing changed |
 | 20 | The setup ZIP is damaged or incomplete | Download and extract it again |
 | 30 | No AutoCAD year to install, or a year this package does not ship | Show `package.packed_years`; nothing changed |
 | 40 | Partly done | Show `plugins`, `clients`, `data.remaining` |

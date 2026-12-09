@@ -315,13 +315,53 @@ function Set-InstallPath([string]$Source, [string]$Destination) {
     New-InstallParent (Split-Path -Parent $full)
     $backup = $null
     $snapshot = @()
+    $inPlace = $false
     if (Test-Path -LiteralPath $full) {
         $snapshot = @(Get-InstallSnapshot $full)
         $backup = $full + '.dwgmcp-rollback-' + [guid]::NewGuid().ToString('N')
-        Move-Item -LiteralPath $full -Destination $backup
+        try { Move-Item -LiteralPath $full -Destination $backup -ErrorAction Stop }
+        catch {
+            # A client that starts the server with server\current as its working
+            # directory (Claude Desktop) holds that folder: it cannot be renamed or
+            # deleted while the server runs, but the files in it can move
+            # (IC-HST-03). Keep the folder and swap its content instead.
+            if (-not [IO.Directory]::Exists($full) -or (Test-Path -LiteralPath $backup)) { throw }
+            Move-DirectoryContents $full $backup
+            $inPlace = $true
+        }
     }
-    $script:installChanges.Add([pscustomobject]@{Path=$full;Backup=$backup;Snapshot=$snapshot})
-    Move-Item -LiteralPath $Source -Destination $full
+    $script:installChanges.Add([pscustomobject]@{Path=$full;Backup=$backup;Snapshot=$snapshot;InPlace=$inPlace})
+    if ($inPlace) {
+        Move-DirectoryContents $Source $full
+        [IO.Directory]::Delete($Source)
+    } else {
+        Move-Item -LiteralPath $Source -Destination $full
+    }
+}
+
+# Moves every entry of $From into $To one by one; a running server exe can be
+# renamed even when its folder cannot. On failure the entries already moved go
+# back, a $To created here is removed again, and the error is rethrown.
+function Move-DirectoryContents([string]$From, [string]$To) {
+    Assert-SetupPlainPath $From
+    Assert-SetupPlainPath $To
+    $created = -not (Test-Path -LiteralPath $To)
+    New-Item -ItemType Directory -Path $To -Force | Out-Null
+    $moved = @()
+    try {
+        foreach ($entry in @([IO.Directory]::GetFileSystemEntries($From))) {
+            Assert-SetupPlainPath $entry
+            $target = Join-Path $To ([IO.Path]::GetFileName($entry))
+            Move-Item -LiteralPath $entry -Destination $target -ErrorAction Stop
+            $moved += ,@($entry, $target)
+        }
+    } catch {
+        for ($i = $moved.Count - 1; $i -ge 0; $i--) {
+            try { Move-Item -LiteralPath $moved[$i][1] -Destination $moved[$i][0] -ErrorAction Stop } catch { Write-Warning "Could not move $($moved[$i][1]) back: $_" }
+        }
+        if ($created -and -not @([IO.Directory]::GetFileSystemEntries($To)).Count) { [IO.Directory]::Delete($To) }
+        throw
+    }
 }
 
 # Create a missing parent chain and record each directory it creates: a failed
@@ -412,6 +452,18 @@ function Complete-LegacyMigration {
     Write-InstallText $path ([ordered]@{product='dwg-mcp';schema=1;completed=$true;legacy_root=[IO.Path]::GetFullPath($old);current_root=[IO.Path]::GetFullPath($current)} | ConvertTo-Json)
 }
 
+# Executables of dwg-mcp servers running from a folder under $Root. Such a
+# server keeps the folder from being moved, and would keep writing its data
+# there while it moves (IC-HST-03).
+function Get-ServerProcessPathsUnder([string]$Root) {
+    $prefix = [IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
+    @(foreach ($process in @(Get-Process -Name 'dwg-mcp', 'Bimwright.Dwg.Server' -ErrorAction SilentlyContinue)) {
+        $path = $null
+        try { $path = $process.Path } catch { }
+        if ($path -and $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $path }
+    }) | Sort-Object -Unique
+}
+
 # Pre-rename installs kept every per-user file under %LOCALAPPDATA%\Bimwright\Dwg\.
 # The product root is now %LOCALAPPDATA%\Bimwright\dwg-mcp\. The old tree is
 # moved whole - a rename, never a copy - so data stays byte-identical, and its
@@ -433,6 +485,11 @@ function Move-LegacyProductRoot {
             return
         }
         throw (New-BwInstallError 'blocked' 'LEGACY_ROOT_CONFLICT' "Both $oldRoot and $newRoot exist. Move or remove one of them manually, then run the installer again - nothing was changed.")
+    }
+    $running = @(Get-ServerProcessPathsUnder $oldRoot)
+    if ($running.Count) {
+        Add-BwNextStep 'RESTART_CLIENT' "Close the MCP clients that run dwg-mcp from $oldRoot, then run the installer again."
+        throw (New-BwInstallError 'blocked' 'LEGACY_ROOT_IN_USE' ("A dwg-mcp server is running from {0} ({1}), so that folder cannot be moved to {2}. Close the MCP clients that use dwg-mcp, then run the installer again - nothing was changed." -f $oldRoot, ($running -join ', '), $newRoot))
     }
     $closeHint = 'Close AutoCAD and any MCP clients using dwg-mcp, then run the installer again.'
     if (-not $PSCmdlet.ShouldProcess("$oldRoot -> $newRoot", 'Relocate legacy dwg-mcp data folder')) {
@@ -493,8 +550,18 @@ function Undo-InstallChanges {
                 } else { Remove-InstallPath $change.Path }
             } else {
                 if ($change.Backup -and $change.PSObject.Properties['Snapshot']) { Assert-InstallSnapshot $change.Backup $change.Snapshot }
-                Remove-InstallPath $change.Path
-                if ($change.Backup) { Move-Item -LiteralPath $change.Backup -Destination $change.Path }
+                if ($change.PSObject.Properties['InPlace'] -and $change.InPlace) {
+                    # The folder stays (a client may run the server from it): swap the content back.
+                    foreach ($entry in @([IO.Directory]::GetFileSystemEntries($change.Path))) {
+                        Assert-SetupPlainPath $entry
+                        Remove-Item -LiteralPath $entry -Recurse -Force
+                    }
+                    Move-DirectoryContents $change.Backup $change.Path
+                    [IO.Directory]::Delete($change.Backup)
+                } else {
+                    Remove-InstallPath $change.Path
+                    if ($change.Backup) { Move-Item -LiteralPath $change.Backup -Destination $change.Path }
+                }
                 if ($change.PSObject.Properties['Snapshot'] -and $change.Backup) { Assert-InstallSnapshot $change.Path $change.Snapshot }
             }
         } catch {
@@ -1635,6 +1702,11 @@ if ($Inspect) {
     $notPacked = @(if ($bundleSourceDir) { $selected | Where-Object { $packed -notcontains $_ } })
     if ($notPacked.Count) { Add-BwWarning 'YEAR_NOT_IN_PACKAGE' ("This package does not ship AutoCAD {0}; an install with these -Years would stop with exit code 30." -f ($notPacked -join ', ')) }
     Set-DwgResultState $packed $selected $managed
+    $legacy = Get-DwgLegacyRootState
+    if ($legacy.status -eq 'pending' -and @(Get-ServerProcessPathsUnder $legacy.path).Count) {
+        Add-BwWarning 'LEGACY_ROOT_IN_USE' ("A dwg-mcp server is running from {0}; an install would stop with exit code 11 until the MCP clients that use it are closed." -f $legacy.path)
+        Add-BwNextStep 'RESTART_CLIENT' "Close the MCP clients that run dwg-mcp from $($legacy.path), then run the installer again."
+    }
     Add-DwgPluginResults $selected $refresh $drop $managed $packed
     $exe = Join-Path $ServerInstallRoot 'dwg-mcp.exe'
     $states = @(Get-DwgClientStates $exe)

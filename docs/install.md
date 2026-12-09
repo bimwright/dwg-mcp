@@ -42,7 +42,7 @@ Restart AutoCAD and configured MCP clients after installation.
 | 1 | Unexpected error, or a parameter PowerShell could not bind (no result file); run `-Inspect` |
 | 2 | Invalid arguments: `uninstall-all.ps1` without `-Yes` (the result lists the plan), a client named in `-Client` that cannot be configured, or a result path inside the Setup folder; nothing changed |
 | 10 | AutoCAD is running; close it, nothing changed |
-| 11 | Blocked by the machine (machine-wide copy, foreign folder, two data roots); nothing changed |
+| 11 | Blocked by the machine (machine-wide copy, foreign folder, two data roots, a server still running from the pre-rename data root); nothing changed |
 | 20 | The setup ZIP is damaged or incomplete; nothing changed |
 | 30 | No AutoCAD year to install, or `-Years` names a year this package does not ship; nothing changed |
 | 40 | Partly done; see the result file |
