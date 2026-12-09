@@ -6,21 +6,20 @@ using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using Bimwright.Dwg.Plugin.Reports.Model;
+using Bimwright.Dwg.Plugin.Reports.Navigation;
 using Bimwright.Dwg.Plugin.Reports.Presentation;
+using Bimwright.Dwg.Plugin.View;
 using Application = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace Bimwright.Dwg.Plugin.Reports.Acad
 {
     /// <summary>
     /// A report link click in AutoCAD: activate the link's drawing, switch to the layout that owns most of its
-    /// entities, zoom to them and make them the pickfirst selection. Main thread, application context only.
+    /// entities, center the view on them and make them the pickfirst selection. Main thread, application context only.
     /// Changes the view, the current layout and the selection; never the drawing database.
     /// </summary>
     internal static class AcadEntityNavigator
     {
-        /// <summary>Margin around the zoomed entities, as a share of their size.</summary>
-        private const double Margin = 0.1;
-
         /// <summary>Null with <paramref name="activationRequested"/> set: the drawing was made active; call again on the next idle.</summary>
         internal static ReportNavigationResult Navigate(ReportNavigationRequest request, bool activationDone, out bool activationRequested)
         {
@@ -105,14 +104,50 @@ namespace Bimwright.Dwg.Plugin.Reports.Acad
             return db.TryGetObjectId(new Handle(value), out var id) && !id.IsNull && id.IsValid && !id.IsErased ? id : ObjectId.Null;
         }
 
+        /// <summary>
+        /// Center the view on the entities. Keep (default) keeps the user's zoom and zooms out only when they do not
+        /// fit; Fit zooms to them plus a margin. Read after the layout switch, so the view is the destination layout's.
+        /// </summary>
         private static void Zoom(Document doc, Extents3d box)
         {
-            var size = box.MaxPoint - box.MinPoint;
-            // A point or a horizontal line has no height: keep a visible window around it.
-            var pad = Math.Max(Math.Max(size.X, size.Y) * Margin, 1.0);
-            var min = new Point3d(box.MinPoint.X - pad, box.MinPoint.Y - pad, box.MinPoint.Z);
-            var max = new Point3d(box.MaxPoint.X + pad, box.MaxPoint.Y + pad, box.MaxPoint.Z);
-            Bimwright.Dwg.Plugin.View.ViewZoomService.ZoomWindow(doc, min, max);
+            var mode = PluginSettings.LoadReportLinkZoom();
+            var center = new Point3d((box.MinPoint.X + box.MaxPoint.X) / 2, (box.MinPoint.Y + box.MaxPoint.Y) / 2, (box.MinPoint.Z + box.MaxPoint.Z) / 2);
+            double viewWidth = 0, viewHeight = 0, boxWidth, boxHeight;
+            if (mode == ReportLinkZoomMode.Fit)
+            {
+                // Unchanged since 2.2.0: the WCS size of the entities.
+                boxWidth = box.MaxPoint.X - box.MinPoint.X;
+                boxHeight = box.MaxPoint.Y - box.MinPoint.Y;
+            }
+            else
+            {
+                using (var view = doc.Editor.GetCurrentView())
+                {
+                    viewWidth = view.Width;
+                    viewHeight = view.Height;
+                    // Measure in the view's own display axes, so a twisted view or rotated UCS still fits them on screen.
+                    var (xAxis, yAxis) = ViewZoomService.DisplayAxes(view);
+                    boxWidth = Span(box, xAxis);
+                    boxHeight = Span(box, yAxis);
+                }
+            }
+            var (width, height) = ReportLinkZoom.Plan(mode, viewWidth, viewHeight, boxWidth, boxHeight);
+            ViewZoomService.SetViewCentered(doc, center, width, height);
+        }
+
+        /// <summary>Length of the box's eight corners projected on one display axis.</summary>
+        private static double Span(Extents3d box, Vector3d axis)
+        {
+            double min = double.MaxValue, max = double.MinValue;
+            foreach (var x in new[] { box.MinPoint.X, box.MaxPoint.X })
+                foreach (var y in new[] { box.MinPoint.Y, box.MaxPoint.Y })
+                    foreach (var z in new[] { box.MinPoint.Z, box.MaxPoint.Z })
+                    {
+                        var d = new Vector3d(x, y, z).DotProduct(axis);
+                        min = Math.Min(min, d);
+                        max = Math.Max(max, d);
+                    }
+            return max - min;
         }
 
         private static ReportNavigationResult Result(ReportNavigationOutcome outcome, int selected = 0, int missing = 0, string layout = null)

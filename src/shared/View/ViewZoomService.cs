@@ -68,28 +68,34 @@ namespace Bimwright.Dwg.Plugin.View
             return SetView(ed, center3d, width, height);
         }
 
+        /// <summary>Center the current view on a WCS point with the given display width and height.</summary>
+        internal static ViewInfo SetViewCentered(Document doc, Point3d center3d, double width, double height)
+            => SetView(doc.Editor, center3d, width, height);
+
+        /// <summary>The WCS directions of the view's display X and Y axes (view direction and twist applied).</summary>
+        internal static (Vector3d X, Vector3d Y) DisplayAxes(ViewTableRecord view)
+        {
+            Vector3d zAxis = view.ViewDirection.GetNormal();
+            Vector3d xAxis;
+            if (zAxis.X == 0d && zAxis.Y == 0d)
+            {
+                xAxis = Vector3d.XAxis;
+            }
+            else
+            {
+                xAxis = Vector3d.ZAxis.CrossProduct(zAxis).GetNormal();
+            }
+            Vector3d yAxis = zAxis.CrossProduct(xAxis).GetNormal();
+
+            return (xAxis.RotateBy(view.ViewTwist, zAxis), yAxis.RotateBy(view.ViewTwist, zAxis));
+        }
+
         private static ViewInfo SetView(Editor ed, Point3d center3d, double width, double height)
         {
             using (var view = ed.GetCurrentView())
             {
                 Point3d target = view.Target;
-                Vector3d viewDir = view.ViewDirection;
-                double twist = view.ViewTwist;
-
-                Vector3d zAxis = viewDir.GetNormal();
-                Vector3d xAxis;
-                if (zAxis.X == 0d && zAxis.Y == 0d)
-                {
-                    xAxis = Vector3d.XAxis;
-                }
-                else
-                {
-                    xAxis = Vector3d.ZAxis.CrossProduct(zAxis).GetNormal();
-                }
-                Vector3d yAxis = zAxis.CrossProduct(xAxis).GetNormal();
-
-                xAxis = xAxis.RotateBy(twist, zAxis);
-                yAxis = yAxis.RotateBy(twist, zAxis);
+                var (xAxis, yAxis) = DisplayAxes(view);
 
                 Vector3d rel = center3d - target;
                 double dcsX = rel.DotProduct(xAxis);

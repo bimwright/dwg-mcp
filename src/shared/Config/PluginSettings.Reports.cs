@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Bimwright.Dwg.Plugin.Reports.Navigation;
 using Newtonsoft.Json.Linq;
 
 namespace Bimwright.Dwg.Plugin
@@ -14,6 +15,16 @@ namespace Bimwright.Dwg.Plugin
 
         internal static int NormalizeReportRetentionDays(JToken value)
             => (value as JValue)?.Value is long days && days >= 1 && days <= MaxReportRetentionDays ? (int)days : DefaultReportRetentionDays;
+
+        /// <summary>
+        /// reportLinkZoom: "fit" zooms to the entities of a clicked dwg: link; anything else keeps the
+        /// current zoom. Read on each click, so an edit applies without restarting AutoCAD.
+        /// </summary>
+        public static ReportLinkZoomMode LoadReportLinkZoom() => NormalizeReportLinkZoom(ReadRoot(FilePath)?["reportLinkZoom"]);
+
+        internal static ReportLinkZoomMode NormalizeReportLinkZoom(JToken value)
+            => value is JValue v && v.Type == JTokenType.String && string.Equals((string)v, "fit", StringComparison.OrdinalIgnoreCase)
+                ? ReportLinkZoomMode.Fit : ReportLinkZoomMode.Keep;
 
         public static ReportsWindowState LoadReportsWindow() => ReadReportsWindow(ReadRoot(FilePath)?["reportsWindow"]);
 

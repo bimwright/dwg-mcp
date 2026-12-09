@@ -21,6 +21,10 @@
 - The installer recognises a running server after its folder was moved, and an old server copy that runs as `Bimwright.Dwg.Server.exe` (the name before the rename): `-Inspect` reports it running and `-PruneOldServers` keeps it. This also works on Windows PowerShell 5.1 when `%TEMP%` holds letters the ANSI code page cannot write (for example a Vietnamese user name on an English Windows): the installer builds its process lookup in memory instead of compiling it with `Add-Type`.
 - New `tests/installer/InstallerContract.Tests.ps1` runs the installer as a real process in an isolated profile on Windows PowerShell 5.1 and PowerShell 7.
 
+### Reports window
+
+- Clicking a `dwg:` link now keeps your zoom: AutoCAD centers the view on the linked entities and selects them, and zooms out only when they do not fit on screen. Before, every click zoomed to the entities plus a 10 % margin, so a small entity filled the screen and you had to zoom back out by hand. The size is measured in the view's own axes, so a twisted view or rotated UCS also keeps the entities on screen. Set `"reportLinkZoom": "fit"` in `settings.json` for the old behavior.
+
 ### MCP 2026-07-28 (SDK, Tasks, Skills)
 
 - Update `ModelContextProtocol` from `1.4.2` to `2.4.1`. The server now negotiates MCP `2026-07-28` (`server/discover`) while still accepting older clients (`initialize`), and refreshes per-request client identity via `AsyncLocal` (`SDK-CLIENT-NAME`).

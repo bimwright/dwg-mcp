@@ -26,7 +26,7 @@ Run `MCPHISTORY` in AutoCAD (or **Open session History** in `MCPSETTINGS`) to in
 Run `MCPREPORTS` in AutoCAD to open the Reports window:
 
 - Agents call `dwg_report_task_result` once after completing, failing, or cancelling drawing work, passing a one-line summary, optional Markdown body, optional `call_ids`, and clickable entity links formatted as `[label](dwg:<handle>[,<handle>...][?doc=<document_id>])`.
-- Clicking a `dwg:` link in the Reports window selects and zooms to the referenced entities in AutoCAD.
+- Clicking a `dwg:` link in the Reports window selects the referenced entities and centers the view on them at your current zoom. It zooms out only when they do not fit on screen. To zoom to the entities instead (the behavior before this release), set `"reportLinkZoom": "fit"` in `%LOCALAPPDATA%\Bimwright\dwg-mcp\settings.json`; it applies on the next click.
 - `dwg_get_report_history` reads saved reports from disk even after AutoCAD closes.
 
 ## Per-Drawing Change History
