@@ -46,6 +46,7 @@ namespace Bimwright.Dwg.Tests
         {
             DiagnosticLog.Flush(5000);
             DiagnosticLog.LocalAppDataOverride = _oldDiagnostics;
+            OutputArtifactStore.RootOverride = null;
             PluginClient.ClientName = _oldClientName;
             ToolGateway.SendOverride = _oldSendOverride;
             ToolGateway.Client = _oldClient;
@@ -233,6 +234,73 @@ namespace Bimwright.Dwg.Tests
             });
         }
 
+        // BW-ARGS-001 with MCP Tasks: a task-augmented call with an unknown argument still meets the argument
+        // guard (SDK 2.4.x creates the task first and runs the call-tool filters inside it), ends as an
+        // INVALID_ARGUMENT error, and never reaches AutoCAD.
+        [Fact]
+        public async Task Task_call_with_unknown_argument_is_rejected_and_never_reaches_autocad()
+        {
+            var startUtc = new DateTime(2026, 11, 27, 10, 0, 0, DateTimeKind.Utc);
+            using var host = new FakeAcadWireHost((req, reply) => reply(BuildWireReply(req, startUtc)));
+
+            var store = new DwgTaskStore(pollIntervalMs: 25);
+            await WithPipeClientAsync(host.Port, startUtc, store, protocolVersion: null, async (client, ct) =>
+            {
+                var args = SampleArgs("dwg_export_dxf");
+                args["unexpected_flag"] = System.Text.Json.JsonSerializer.SerializeToElement(true);
+                var raw = await client.CallToolAsTaskAsync(
+                    new CallToolRequestParams { Name = "dwg_export_dxf", Arguments = args },
+                    ct);
+                var result = raw.IsTask
+                    ? System.Text.Json.JsonSerializer.Deserialize<CallToolResult>(
+                        (await WaitForCompletionAsync(client, raw.TaskCreated.TaskId, ct)).Result.GetRawText(),
+                        ModelContextProtocol.McpJsonUtilities.DefaultOptions)
+                    : raw.Result;
+                Assert.True(result.IsError == true);
+                Assert.Contains("INVALID_ARGUMENT", ((TextContentBlock)result.Content[0]).Text, StringComparison.Ordinal);
+                Assert.DoesNotContain(host.Requests, r => r.Value<string>("cmd") == "export_dxf");
+            });
+        }
+
+        // FC-RSP-04 with MCP Tasks: a task result over the response budget is compacted to an output artifact
+        // exactly like the synchronous result, so tasks/result never returns more than the budget.
+        [Fact]
+        public async Task Task_result_over_the_response_budget_is_compacted_like_a_synchronous_result()
+        {
+            const int budget = 4096;
+            var startUtc = new DateTime(2026, 11, 27, 10, 0, 0, DateTimeKind.Utc);
+            using var host = new FakeAcadWireHost((req, reply) =>
+            {
+                if (req.Value<string>("cmd") == "export_dxf")
+                    reply(new JObject
+                    {
+                        ["id"] = req["id"],
+                        ["ok"] = true,
+                        ["result"] = new JObject { ["ok"] = true, ["output_path"] = Path.Combine(_root, "out.dxf"), ["detail"] = new string('x', 20_000) }
+                    });
+                else
+                    reply(BuildWireReply(req, startUtc));
+            });
+            OutputArtifactStore.RootOverride = Path.Combine(_root, "artifacts");
+
+            var store = new DwgTaskStore(pollIntervalMs: 25);
+            await WithPipeClientAsync(host.Port, startUtc, store, protocolVersion: null, async (client, ct) =>
+            {
+                var sync = await client.CallToolAsync("dwg_export_dxf", SampleObjectArgs("dwg_export_dxf"), cancellationToken: ct);
+                Assert.Contains("\"compacted\"", ((TextContentBlock)sync.Content[0]).Text, StringComparison.Ordinal);
+
+                var raw = await client.CallToolAsTaskAsync(
+                    new CallToolRequestParams { Name = "dwg_export_dxf", Arguments = SampleArgs("dwg_export_dxf") },
+                    ct);
+                Assert.True(raw.IsTask);
+                var completed = await WaitForCompletionAsync(client, raw.TaskCreated.TaskId, ct);
+                var callResult = System.Text.Json.JsonSerializer.Deserialize<CallToolResult>(
+                    completed.Result.GetRawText(), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+                Assert.Contains("\"compacted\"", ((TextContentBlock)callResult.Content[0]).Text, StringComparison.Ordinal);
+                Assert.True(ResponseBudget.Measure(callResult) <= budget, $"Task result is {ResponseBudget.Measure(callResult)} bytes");
+            }, configureConfig: cfg => cfg.ResponseBudgetBytes = budget);
+        }
+
         // TASK-TIMING: deterministic clock verifies SweepExpired never evicts Working tasks, measures terminal
         // TTL from completion (LastUpdatedAt), and distinguishes error completions from clean completions.
         [Fact]
@@ -377,7 +445,8 @@ namespace Bimwright.Dwg.Tests
             DwgTaskStore store,
             string protocolVersion,
             Func<McpClient, CancellationToken, Task> assertion,
-            Action<PluginClient> configureClient = null)
+            Action<PluginClient> configureClient = null,
+            Action<DwgMcpConfig> configureConfig = null)
         {
             var discovery = new DiscoveryInfo
             {
@@ -399,6 +468,7 @@ namespace Bimwright.Dwg.Tests
                 Toolsets = new List<string> { "all" },
                 EnableCallLog = false,
             };
+            configureConfig?.Invoke(cfg);
             ServerState.Config = cfg;
 
             var pluginClient = new PluginClient(() => discovery, _ => discovery, _ => startUtc);
