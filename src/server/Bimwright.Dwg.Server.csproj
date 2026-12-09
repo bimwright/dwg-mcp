@@ -14,15 +14,15 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>bimwright-dwg</ToolCommandName>
     <PackageId>Bimwright.Dwg.Server</PackageId>
-    <Version>2.5.2</Version>
+    <Version>2.5.3</Version>
     <IncludeSourceRevisionInInformationalVersion>true</IncludeSourceRevisionInInformationalVersion>
     <Authors>Khoa Le</Authors>
-    <Description>MCP gateway for AutoCAD 2022-2027: DWG text, entities, target routing, ToolBaker and C# scripting with JSON inputs and compile diagnostics.</Description>
+    <Description>MCP gateway for Autodesk AutoCAD 2022-2027: DWG entities, layers, blocks, dimensions, views, DXF export, text rewriting, ToolBaker, and C# scripting.</Description>
     <PackageProjectUrl>https://github.com/bimwright/dwg-mcp</PackageProjectUrl>
     <RepositoryUrl>https://github.com/bimwright/dwg-mcp</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <PackageTags>mcp;autocad;dwg;ai;translation</PackageTags>
+    <PackageTags>mcp;autocad;dwg;cad;objectarx;automation;ai</PackageTags>
     <Copyright>Copyright 2026 Khoa Le</Copyright>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
@@ -81,6 +81,8 @@
     <Compile Include="..\shared\Security\ErrorSanitizer.cs" LinkBase="Shared\Security" />
     <Compile Include="..\shared\Security\BakeRedactor.cs" LinkBase="Shared\Security" />
     <Compile Include="..\shared\Security\LispExecutionPolicy.cs" LinkBase="Shared\Security" />
+    <Compile Include="..\shared\Security\PathAllowlist.cs" LinkBase="Shared\Security" />
+    <Compile Include="..\shared\Export\ExportPathPolicy.cs" LinkBase="Shared\Export" />
   </ItemGroup>
 
 </Project>

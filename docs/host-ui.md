@@ -1,0 +1,43 @@
+# AutoCAD Host UI, Reports, and Change History
+
+The AutoCAD plugin provides modeless WPF panels inside AutoCAD so engineers can see what AI agents are doing without losing keyboard focus.
+
+## Activity Toast
+
+Activity toasts are on by default and never steal keyboard focus:
+
+- Displays gateway name, AutoCAD year, active agent name (for example `dwg-mcp 2027 - Claude`; hovering reveals the AutoCAD PID), latest tool name, and odometer-style Success, Failed, and Capture counters.
+- Allowlisted view captures appear as a centered thumbnail for at least 5 seconds; click the thumbnail to open the image, or click elsewhere on the card to open History or the latest agent report.
+- Hovering expands the recent-results list with a **Pause for today** button (silences all `dwg-mcp` activity cards on the machine until local midnight, with immediate **Resume**).
+- While AutoCAD is minimized or showing a modal dialog, counts continue tracking and the card renders once the frame is usable again.
+- Commands: `MCPTOAST` toggles toasts; `MCPSETTINGS` opens Settings (idle timeout 10/20/30/60s, default 20s, toast corner, branding toggle, UI language, and update check toggle).
+- Stored in `%LOCALAPPDATA%\Bimwright\dwg-mcp\settings.json`; `BIMWRIGHT_DWG_ENABLE_TOAST=0` overrides at launch.
+
+## Session History (`MCPHISTORY`)
+
+Run `MCPHISTORY` in AutoCAD (or **Open session History** in `MCPSETTINGS`) to inspect the latest 1,000 plugin-processed calls in memory:
+
+- Filter by text search, Success/Failed, and Read/Write; view duration and sanitized **What**, **Input**, and **Output** details (capped at 4,096 characters with explicit omission markers).
+- Code fields retain only character length and SHA-256; secrets and local paths are redacted; binary payloads are omitted.
+- **New session** clears in-memory entries. History is session-only and does not enable persistent call logging.
+
+## Agent Reports (`MCPREPORTS`)
+
+Run `MCPREPORTS` in AutoCAD to open the Reports window:
+
+- Agents call `dwg_report_task_result` once after completing, failing, or cancelling drawing work, passing a one-line summary, optional Markdown body, optional `call_ids`, and clickable entity links formatted as `[label](dwg:<handle>[,<handle>...][?doc=<document_id>])`.
+- Clicking a `dwg:` link in the Reports window selects and zooms to the referenced entities in AutoCAD.
+- `dwg_get_report_history` reads saved reports from disk even after AutoCAD closes.
+
+## Per-Drawing Change History
+
+Set `BIMWRIGHT_DWG_ENABLE_CHANGE_HISTORY=true` (or `"enableChangeHistory": true` in `dwgmcp.config.json`) to record supported committed edits per drawing in `%LOCALAPPDATA%\Bimwright\dwg-mcp\history\<drawing_key>.db`.
+
+- Use `dwg_record_change` to attach a goal and reason to 1-100 stored `call_ids`.
+- Use `dwg_get_change_records` to query history newest first by handle and UTC range.
+- Close all `dwg-mcp` gateways before copying or deleting SQLite history files. Reports referencing deleted history show `history_unavailable`.
+
+## UI Language and Background Release Checks
+
+- **UI Language:** In `MCPSETTINGS`, choose English, Vietnamese, or Simplified Chinese and restart AutoCAD to apply.
+- **Release Check:** The plugin checks `api.github.com` for new stable releases at most once every 24 hours by default. Turn off **Check for new dwg-mcp releases** in `MCPSETTINGS` to disable it.

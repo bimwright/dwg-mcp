@@ -19,6 +19,10 @@ namespace Bimwright.Dwg.Server
             }
 
             var config = DwgMcpConfig.Load(args);
+            if (config.IsConfigCorrupt)
+            {
+                Console.Error.WriteLine("[dwg-mcp] " + config.ConfigLoadError + " Starting in fail-closed read-only mode.");
+            }
             ValidateTarget(config.Target);
             ServerState.Config = config;
             Bimwright.Dwg.Plugin.DiagnosticLog.MaintainLegacyLogs();

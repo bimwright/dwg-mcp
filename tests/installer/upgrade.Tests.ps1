@@ -11,6 +11,7 @@ New-Item -ItemType Directory -Path $testRoot | Out-Null
 $savedProfile = @{USERPROFILE=$env:USERPROFILE;APPDATA=$env:APPDATA;LOCALAPPDATA=$env:LOCALAPPDATA}
 . (Join-Path $repo 'scripts/setup-validation.ps1')
 . (Join-Path $repo 'scripts/plugin-payload.ps1')
+. (Join-Path $repo 'scripts/install-contract.ps1')
 $tokens=$null; $errors=$null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($installer,[ref]$tokens,[ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
@@ -23,6 +24,14 @@ $realSave = (Get-Command Save-McpConfigText).ScriptBlock
 $realVerify = (Get-Command Assert-InstalledPlugin).ScriptBlock
 $realComplete = (Get-Command Complete-LegacyMigration).ScriptBlock
 $results = New-Object System.Collections.Generic.List[object]
+# Stub server (IC-HST-03): with --sleep it keeps running and holds its own exe
+# open (read, share read+delete) like the .NET single-file host of dwg-mcp.exe.
+$stubExe = Join-Path $testRoot 'stub-server.exe'
+$stubSource = Join-Path $testRoot 'stub-server.cs'
+[IO.File]::WriteAllText($stubSource, 'class P { static int Main(string[] a) { if (a.Length > 0 && a[0] == "--sleep") { using (new System.IO.FileStream(System.Reflection.Assembly.GetEntryAssembly().Location, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.Read | System.IO.FileShare.Delete)) System.Threading.Thread.Sleep(120000); } return 0; } }')
+& (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:exe "/out:$stubExe" $stubSource | Out-Null
+if (-not (Test-Path -LiteralPath $stubExe)) { throw 'Could not build the stub server' }
+$script:stubs = New-Object System.Collections.Generic.List[object]
 function Assert($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Throws([scriptblock]$Body, [string]$Pattern) {
     $message=$null
@@ -34,7 +43,24 @@ function Test([string]$Name, [scriptblock]$Body) {
     if ($Name -notmatch $NamePattern) { return }
     try { & $Body; $results.Add([pscustomobject]@{name=$Name;passed=$true}); Write-Host "PASS $Name" }
     catch { $results.Add([pscustomobject]@{name=$Name;passed=$false;error=$_.Exception.Message;stack=$_.ScriptStackTrace}); Write-Host "FAIL $Name : $_" }
-    finally { if ($script:held) { $script:held.Dispose(); $script:held=$null } }
+    finally { if ($script:held) { $script:held.Dispose(); $script:held=$null }; Stop-ServerStubs }
+}
+# Runs the stub as dwg-mcp.exe in $Dir with $Dir as its working directory, the
+# way Claude Desktop starts the server: that folder then cannot be renamed.
+function Start-ServerStub([string]$Dir) {
+    New-Item -ItemType Directory -Path $Dir -Force | Out-Null
+    $exe = Join-Path $Dir 'dwg-mcp.exe'
+    Copy-Item -LiteralPath $stubExe -Destination $exe -Force
+    $proc = Start-Process -FilePath $exe -ArgumentList '--sleep' -WorkingDirectory $Dir -WindowStyle Hidden -PassThru
+    $script:stubs.Add($proc)
+    Start-Sleep -Milliseconds 500
+    Assert (-not $proc.HasExited) 'Stub server did not keep running'
+    return $proc
+}
+# Only the stub processes this script started.
+function Stop-ServerStubs {
+    foreach ($proc in $script:stubs) { if (-not $proc.HasExited) { $proc.Kill(); $null = $proc.WaitForExit(10000) } }
+    $script:stubs.Clear()
 }
 function Put([string]$Path, [string]$Text) {
     New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force | Out-Null
@@ -76,7 +102,7 @@ function New-Fixture([bool]$Legacy=$false) {
     $script:installChanges=$null; $script:installStage=$null; $script:legacyRootRelocated=$false
     $script:DwgMcpProductCode='{8A3F7B2D-1C4E-4D5F-9A6B-7E8C9D0F1A2B}'
     $script:YearTfm=@{2024='net48'}
-    foreach ($scriptName in @('install.ps1','plugin-payload.ps1','setup-validation.ps1')) {
+    foreach ($scriptName in @('install.ps1','install-contract.ps1','plugin-payload.ps1','setup-validation.ps1')) {
         Put (Join-Path $script:SourceDir $scriptName) ([IO.File]::ReadAllText((Join-Path $repo "scripts/$scriptName")))
     }
     New-Item -ItemType Directory -Path $script:bundleSourceDir -Force | Out-Null
@@ -128,6 +154,8 @@ function Get-McpClientSpecs {
       [pscustomobject]@{Name='grok';Kind='cli';Cli='unavailable-fixture-cli'})
 }
 function Assert-AutoCadClosed { }
+# No real AutoCAD install is read: the fixture machine has AutoCAD 2024.
+function Get-InstalledAutoCadYears { @(2024) }
 function Set-InstallPath([string]$Source,[string]$Destination) {
     & $realSet -Source $Source -Destination $Destination
     $script:replacements++
@@ -164,6 +192,8 @@ function Complete-LegacyMigration {
     if ($script:FailAt -eq 'marker-commit') { throw 'injected after marker' }
 }
 function Invoke-FixtureInstall { [CmdletBinding(SupportsShouldProcess=$true)]param() . $main }
+# The main body ends with Complete-BwInstall, which exits the process; record the outcome instead.
+function Complete-BwInstall([string]$Outcome,[string]$ResultPath) { $script:lastOutcome=$Outcome }
 function Make-Zip {
     $script:zipPath=Join-Path $script:caseRoot 'DwgMcp.Setup-v99.0.0-win-x64.zip'
     Compress-Archive -Path (Join-Path $script:SourceDir '*') -DestinationPath $script:zipPath
@@ -376,7 +406,7 @@ try {
     Test 'Foreign install roots and unsupported CLI recovery stop before replacement' {
         New-Fixture; Remove-Item -LiteralPath (Join-Path $script:ServerInstallRoot 'dwg-mcp.exe'); Put (Join-Path $script:ServerInstallRoot 'personal.txt') 'keep'
         $before=Tree (Join-Path $script:caseRoot 'profile'); $null=Throws {Invoke-FixtureInstall} 'no recognized'; Assert ((Tree (Join-Path $script:caseRoot 'profile')) -ceq $before) 'Touched foreign server root'
-        New-Fixture; $script:Client=@('grok'); $before=Tree (Join-Path $script:caseRoot 'profile'); $null=Throws {Invoke-FixtureInstall} 'no verified config recovery path'; Assert ((Tree (Join-Path $script:caseRoot 'profile')) -ceq $before) 'Unsupported CLI mutated install'
+        New-Fixture; $script:Client=@('grok'); $before=Tree (Join-Path $script:caseRoot 'profile'); $null=Throws {Invoke-FixtureInstall} 'CLI not on PATH'; Assert ((Tree (Join-Path $script:caseRoot 'profile')) -ceq $before) 'Unsupported CLI mutated install'
     }
     Test 'Codex command-only repoint and rollback preserve TOML args/env/comments/other tables' {
         New-Fixture; $path=Join-Path $script:caseRoot 'codex/config.toml'
@@ -407,8 +437,58 @@ try {
         Undo-InstallChanges
         Assert ((Get-SetupSha256 $script:cursor) -eq $before) 'CLI failure lost original client config'
     }
+    Test 'Bundle manifest uses Platform=AutoCAD* for all years and upgrades legacy Platform=AutoCAD' {
+        [xml]$template=[IO.File]::ReadAllText((Join-Path $repo 'scripts/PackageContents.xml'))
+        $reqs=@($template.ApplicationPackage.Components | ForEach-Object { [string]$_.RuntimeRequirements.Platform })
+        Assert ($reqs.Count -eq 6) "Expected 6 RuntimeRequirements entries, got $($reqs.Count)"
+        Assert (@($reqs | Where-Object { $_ -cne 'AutoCAD*' }).Count -eq 0) "Expected Platform='AutoCAD*' for all years, got: $($reqs -join ', ')"
+        New-Fixture
+        $existingXml=Join-Path $script:bundleTargetRoot 'PackageContents.xml'
+        Put $existingXml (([IO.File]::ReadAllText($existingXml)).Replace('Platform="AutoCAD*"', 'Platform="AutoCAD"'))
+        Invoke-FixtureInstall
+        [xml]$installed=[IO.File]::ReadAllText($existingXml)
+        $installedPlatforms=@($installed.ApplicationPackage.Components | ForEach-Object { [string]$_.RuntimeRequirements.Platform })
+        Assert ($installedPlatforms.Count -ge 1 -and @($installedPlatforms | Where-Object { $_ -cne 'AutoCAD*' }).Count -eq 0) "Upgraded bundle did not rewrite Platform to AutoCAD*: $($installedPlatforms -join ', ')"
+    }
+    Test 'IC-HST-03 Upgrade while a client runs the server from server\current swaps the files and keeps the running copy' {
+        New-Fixture; $proc=Start-ServerStub $script:ServerInstallRoot
+        $oldHash=Get-SetupSha256 (Join-Path $script:ServerInstallRoot 'dwg-mcp.exe')
+        $out=Invoke-FixtureInstall 3>&1 6>&1 | Out-String
+        Assert ([IO.File]::ReadAllText((Join-Path $script:ServerInstallRoot 'dwg-mcp.exe')) -ceq 'new-server-fixture-not-executable') 'New server not in server\current'
+        Assert ([IO.File]::ReadAllText((Join-Path $script:ServerInstallRoot 'dependency.dll')) -ceq 'new-server-dependency') 'New server dependency not in server\current'
+        $kept=@(Get-LeftoverServerCopies (Split-Path -Parent $script:ServerInstallRoot))
+        Assert ($kept.Count -eq 1) "Expected one kept copy of the running server, got $($kept.Count)"
+        Assert ((Get-SetupSha256 (Join-Path $kept[0].FullName 'dwg-mcp.exe')) -eq $oldHash) 'Kept copy is not the running server'
+        Assert ($out -match 'In use\s*:') "Running copy not reported as in use: $out"
+        Assert (-not $proc.HasExited) 'The running server stopped'
+    }
+    Test 'IC-HST-03 A failed upgrade while the old server runs from server\current puts it back in place' {
+        New-Fixture; $script:FailAt='server-check'; $proc=Start-ServerStub $script:ServerInstallRoot
+        $before=Tree (Join-Path $script:caseRoot 'profile')
+        $null=Throws {Invoke-FixtureInstall} 'injected server startup failure'
+        Assert ((Tree (Join-Path $script:caseRoot 'profile')) -ceq $before) 'Rollback did not put the old server back exactly'
+        Assert (-not $proc.HasExited) 'The running server stopped'
+    }
+    Test 'IC-LAY-03 IC-HST-03 A server running from the legacy root blocks the move with LEGACY_ROOT_IN_USE and changes nothing' {
+        New-Fixture $true; $proc=Start-ServerStub (Join-Path $script:oldRoot 'server/current')
+        $before=Tree (Join-Path $script:caseRoot 'profile')
+        $err=$null; try { Invoke-FixtureInstall | Out-Null } catch { $err=$_.Exception }
+        Assert ($err -and $err.Data['BwCode'] -eq 'LEGACY_ROOT_IN_USE' -and $err.Data['BwOutcome'] -eq 'blocked') "Expected blocked LEGACY_ROOT_IN_USE; got '$(if ($err) { $err.Data['BwCode'] })': $(if ($err) { $err.Message })"
+        Assert ((Tree (Join-Path $script:caseRoot 'profile')) -ceq $before) 'Blocked relocation changed files'
+        Assert (-not $proc.HasExited) 'The running server stopped'
+    }
+    Test 'IC-INS-01 Inspect warns that a server running from the legacy root would block the install' {
+        New-Fixture $true; $null=Start-ServerStub (Join-Path $script:oldRoot 'server/current')
+        $script:Inspect=$true; $script:bwResult=New-BwInstallResult 'dwg-mcp' 'inspect'
+        try {
+            Invoke-FixtureInstall | Out-Null
+            Assert (@($script:bwResult.warnings | Where-Object { $_.code -eq 'LEGACY_ROOT_IN_USE' }).Count -eq 1) 'Missing LEGACY_ROOT_IN_USE warning'
+            Assert (@($script:bwResult.next_steps | Where-Object { $_.code -eq 'RESTART_CLIENT' }).Count -eq 1) 'Missing RESTART_CLIENT next step'
+        } finally { $script:Inspect=$false; $script:bwResult=$null }
+    }
 } finally {
     if ($script:held) { $script:held.Dispose() }
+    Stop-ServerStubs
     $env:USERPROFILE=$savedProfile.USERPROFILE; $env:APPDATA=$savedProfile.APPDATA; $env:LOCALAPPDATA=$savedProfile.LOCALAPPDATA
     if ($ResultPath) {
         New-Item -ItemType Directory -Path (Split-Path -Parent ([IO.Path]::GetFullPath($ResultPath))) -Force | Out-Null

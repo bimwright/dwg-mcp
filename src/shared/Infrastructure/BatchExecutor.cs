@@ -82,7 +82,7 @@ namespace Bimwright.Dwg.Plugin
 
             foreach (var item in commands)
             {
-                var cmd = item?["cmd"]?.Value<string>();
+                var cmd = item?["cmd"]?.Value<string>()?.Trim();
                 var itemParams = item?["params"] ?? new JObject();
                 if (atomic && partialFailure)
                 {
@@ -246,17 +246,38 @@ namespace Bimwright.Dwg.Plugin
         {
             foreach (var item in commands)
             {
-                var cmd = item?["cmd"]?.Value<string>();
-                if (ScriptInputContract.RequiresDirectCall(cmd, item?["params"]))
+                if (!(item is JObject itemObj))
+                    return CommandResult.Fail("batch command entry must be a JSON object");
+
+                var cmdToken = itemObj["cmd"];
+                if (cmdToken == null || cmdToken.Type != JTokenType.String)
+                    return CommandResult.Fail("batch command missing required field 'cmd'");
+
+                var cmd = cmdToken.Value<string>()?.Trim();
+                var itemParams = itemObj["params"];
+                if (itemParams != null && itemParams.Type != JTokenType.Null && !(itemParams is JObject))
+                    return CommandResult.Fail($"batch command '{cmd}' field 'params' must be an object");
+
+                if (ScriptInputContract.RequiresDirectCall(cmd, itemParams))
                     return CommandResult.Fail("SCRIPT_INPUTS_DIRECT_TOOL_ONLY: call enhanced send_code directly. The batch was not started.");
                 if (string.IsNullOrWhiteSpace(cmd))
                 {
                     return CommandResult.Fail("batch command missing required field 'cmd'");
                 }
 
-                if (string.Equals(cmd, "batch_execute", StringComparison.Ordinal))
+                if (string.Equals(cmd, "batch_execute", StringComparison.OrdinalIgnoreCase))
                 {
                     return CommandResult.Fail("nested batch_execute is not allowed");
+                }
+
+                if (string.Equals(cmd, "apply_bake", StringComparison.OrdinalIgnoreCase))
+                {
+                    return CommandResult.Fail("apply_bake is not allowed inside batch_execute");
+                }
+
+                if (string.Equals(cmd, "list_baked_tools", StringComparison.OrdinalIgnoreCase))
+                {
+                    return CommandResult.Fail("list_baked_tools is not allowed inside batch_execute");
                 }
 
                 if (DrawingSessionContract.IsStandaloneDrawingCommand(cmd))
@@ -267,20 +288,21 @@ namespace Bimwright.Dwg.Plugin
                 if (TargetContract.RequiresVerifiedDrawing(cmd))
                     return CommandResult.Fail(DrawingSessionContract.StandaloneError(cmd));
 
-                if (cmd is "report_task_result" or "get_report_history")
+                if (string.Equals(cmd, "report_task_result", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(cmd, "get_report_history", StringComparison.OrdinalIgnoreCase))
                     return CommandResult.Fail(DrawingSessionContract.StandaloneError(cmd));
 
-                if (string.Equals(cmd, "run_baked_tool", StringComparison.Ordinal))
+                if (string.Equals(cmd, "run_baked_tool", StringComparison.OrdinalIgnoreCase))
                 {
                     return CommandResult.Fail("run_baked_tool is not allowed inside batch_execute");
                 }
 
-                if (EntityQueryOptions.RequiresDirectCall(cmd, item?["params"]))
+                if (EntityQueryOptions.RequiresDirectCall(cmd, itemParams))
                     return CommandResult.Fail("PAGED_QUERY_DIRECT_TOOL_ONLY: call spatial/scoped/paged read tools directly; verified final MCP delivery is required. The batch was not started.");
 
                 // Reject the entire batch before any earlier item can mutate the
                 // drawing. Direct run_lisp is also blocked; do not suggest a bypass.
-                if (string.Equals(cmd, "run_lisp", StringComparison.Ordinal))
+                if (string.Equals(cmd, "run_lisp", StringComparison.OrdinalIgnoreCase))
                 {
                     return CommandResult.Fail("run_lisp is not allowed inside batch_execute. LISP execution is blocked in this build; use dwg_inspect_lisp for analysis only.");
                 }

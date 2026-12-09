@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Scripting;
+using Microsoft.CodeAnalysis.Emit;
 using Microsoft.CodeAnalysis.Scripting;
 
 namespace Bimwright.Dwg.Scripting
@@ -26,7 +28,7 @@ namespace Bimwright.Dwg.Scripting
         public static (object Value, string Error) Evaluate(
             string code, object globals, Assembly[] assemblies, string[] imports, CancellationToken cancellationToken)
         {
-            var options = Options(globals, assemblies, imports, out _);
+            var options = Options(globals.GetType(), assemblies, imports, out _);
             try
             {
                 return (CSharpScript.EvaluateAsync(code, options, globals, globals.GetType(), cancellationToken)
@@ -38,17 +40,50 @@ namespace Bimwright.Dwg.Scripting
             }
         }
 
-        public static Dictionary<string, object> Execute(
-            string code, object globals, Assembly[] assemblies, string[] imports, bool compileOnly, CancellationToken token)
+        /// <summary>
+        /// Compiles an interactive C# script to PE/PDB bytes while preserving all CSharpScript
+        /// semantics (top-level statements, bare trailing expressions, Globals fields, "script" PDB).
+        /// Callers execute the emitted bytes inside a collectible AssemblyLoadContext (.NET 8+)
+        /// or a bounded cache (net48).
+        /// </summary>
+        public static Dictionary<string, object> Compile(
+            string code, Type globalsType, Assembly[] assemblies, string[] imports, CancellationToken token)
         {
-            var options = Options(globals, assemblies, imports, out var skipped).WithFilePath("script")
+            var options = Options(globalsType, assemblies, imports, out var skipped).WithFilePath("script")
                 .WithEmitDebugInformation(true).WithFileEncoding(System.Text.Encoding.UTF8);
-            var script = CSharpScript.Create(code, options, globals.GetType());
-            var errors = script.Compile(token).Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+            var script = CSharpScript.Create(code, options, globalsType);
+            var compilation = script.GetCompilation();
+
+            var peStream = new MemoryStream();
+            var pdbStream = new MemoryStream();
+            var emitOptions = new EmitOptions(
+                debugInformationFormat:
+#if NET
+                DebugInformationFormat.PortablePdb
+#else
+                DebugInformationFormat.Pdb
+#endif
+            );
+
+            var emitResult = compilation.Emit(peStream, pdbStream, options: emitOptions, cancellationToken: token);
+#if !NET
+            if (!emitResult.Success && emitResult.Diagnostics.Any(d => d.Id == "CS0041")
+                && emitResult.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).All(d => d.Id == "CS0041"))
+            {
+                // Fallback cleanly on net48 environments without native DiaSymReader PDB writer.
+                peStream = new MemoryStream();
+                pdbStream = new MemoryStream();
+                emitResult = compilation.Emit(peStream, cancellationToken: token);
+            }
+#endif
+
+            var errors = emitResult.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
             var sourceLines = ScriptExcerpt.SplitLines(code);
-            var diagnostics = errors.Take(20).Select(d => {
+            var diagnostics = errors.Take(20).Select(d =>
+            {
                 var span = d.Location.GetMappedLineSpan();
-                var diagnostic = new Dictionary<string, object> {
+                var diagnostic = new Dictionary<string, object>
+                {
                     ["source"] = "script", ["line"] = span.StartLinePosition.Line + 1,
                     ["column"] = span.StartLinePosition.Character + 1, ["code"] = d.Id,
                     ["message"] = d.GetMessage(), ["severity"] = "error"
@@ -57,7 +92,53 @@ namespace Bimwright.Dwg.Scripting
                 if (excerpt != null) diagnostic["excerpt"] = excerpt;
                 return diagnostic;
             }).ToArray();
-            var result = new Dictionary<string, object> {
+
+            var ok = emitResult.Success && errors.Length == 0;
+            var result = new Dictionary<string, object>
+            {
+                ["ok"] = ok,
+                ["compiled"] = ok,
+                ["error"] = ok ? null : "compile error: " + string.Join("\n", errors.Select(d => d.ToString())) + SkippedNote(skipped),
+                ["diagnostics"] = diagnostics
+            };
+            if (skipped.Length != 0)
+                result["skipped_references"] = skipped.Select(s => new Dictionary<string, object> { ["name"] = s.Name, ["reason"] = s.Reason }).ToArray();
+
+            if (ok)
+            {
+                var entryPoint = compilation.GetEntryPoint(token);
+                result["pe_bytes"] = peStream.ToArray();
+                result["pdb_bytes"] = pdbStream.Length > 0 ? pdbStream.ToArray() : null;
+                result["entry_type"] = entryPoint?.ContainingType?.MetadataName ?? "Submission#0";
+                result["entry_method"] = entryPoint?.MetadataName ?? "<Factory>";
+            }
+
+            return result;
+        }
+
+        public static Dictionary<string, object> Execute(
+            string code, object globals, Assembly[] assemblies, string[] imports, bool compileOnly, CancellationToken token)
+        {
+            var options = Options(globals.GetType(), assemblies, imports, out var skipped).WithFilePath("script")
+                .WithEmitDebugInformation(true).WithFileEncoding(System.Text.Encoding.UTF8);
+            var script = CSharpScript.Create(code, options, globals.GetType());
+            var errors = script.Compile(token).Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+            var sourceLines = ScriptExcerpt.SplitLines(code);
+            var diagnostics = errors.Take(20).Select(d =>
+            {
+                var span = d.Location.GetMappedLineSpan();
+                var diagnostic = new Dictionary<string, object>
+                {
+                    ["source"] = "script", ["line"] = span.StartLinePosition.Line + 1,
+                    ["column"] = span.StartLinePosition.Character + 1, ["code"] = d.Id,
+                    ["message"] = d.GetMessage(), ["severity"] = "error"
+                };
+                var excerpt = ScriptExcerpt.Build(sourceLines, span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1);
+                if (excerpt != null) diagnostic["excerpt"] = excerpt;
+                return diagnostic;
+            }).ToArray();
+            var result = new Dictionary<string, object>
+            {
                 ["ok"] = errors.Length == 0, ["result"] = null,
                 ["error"] = errors.Length == 0 ? null : "compile error: " + string.Join("\n", errors.Select(d => d.ToString())) + SkippedNote(skipped),
                 ["compiled"] = errors.Length == 0, ["compile_only"] = compileOnly, ["executed"] = false,
@@ -78,7 +159,8 @@ namespace Bimwright.Dwg.Scripting
                 var frame = new System.Diagnostics.StackTrace(inner, true).GetFrames()?
                     .FirstOrDefault(f => f.GetFileLineNumber() > 0 && !string.IsNullOrEmpty(f.GetFileName()));
                 if (frame != null)
-                    result["location"] = new Dictionary<string, object> {
+                    result["location"] = new Dictionary<string, object>
+                    {
                         ["source"] = "script", ["line"] = frame.GetFileLineNumber(),
                         ["column"] = frame.GetFileColumnNumber() > 0 ? (object)frame.GetFileColumnNumber() : null
                     };
@@ -86,14 +168,14 @@ namespace Bimwright.Dwg.Scripting
             return result;
         }
 
-
         private static string SkippedNote(SkippedScriptReference[] skipped) =>
             skipped.Length == 0 ? string.Empty
                 : "\nSkipped references (unreadable metadata): " + string.Join(", ", skipped.Select(s => s.Name));
 
-        private static ScriptOptions Options(object globals, Assembly[] assemblies, string[] imports, out SkippedScriptReference[] skipped)
+        private static ScriptOptions Options(Type globalsType, Assembly[] assemblies, string[] imports, out SkippedScriptReference[] skipped)
         {
-            var compilerAssemblies = new[] {
+            var compilerAssemblies = new[]
+            {
                 typeof(Compilation).Assembly, typeof(CSharpCompilation).Assembly,
                 typeof(ScriptOptions).Assembly, typeof(CSharpScript).Assembly
             };
@@ -106,7 +188,7 @@ namespace Bimwright.Dwg.Scripting
                 if (!compilerNames.Contains(name) && !references.ContainsKey(name)) references.Add(name, assembly);
             }
             foreach (var assembly in compilerAssemblies) references[assembly.GetName().Name] = assembly;
-            references[globals.GetType().Assembly.GetName().Name] = globals.GetType().Assembly;
+            references[globalsType.Assembly.GetName().Name] = globalsType.Assembly;
             var metadata = ScriptReferences.FromPaths(references.Values.Select(a => a.Location), out skipped);
             return ScriptOptions.Default.WithSourceResolver(null)
                 .WithReferences(metadata).WithImports(imports);

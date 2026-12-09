@@ -16,6 +16,10 @@ namespace Bimwright.Dwg.Server
         /// <summary>Test seam: discovery root for the current async flow only.</summary>
         internal static readonly System.Threading.AsyncLocal<string> RootOverride = new System.Threading.AsyncLocal<string>();
 
+        /// <summary>Test seam: process start-time lookup for the current async flow only.</summary>
+        internal static readonly System.Threading.AsyncLocal<Func<int, DateTime>> ProcessStartLookupOverride =
+            new System.Threading.AsyncLocal<Func<int, DateTime>>();
+
         public static string DefaultRoot
         {
             get
@@ -28,38 +32,93 @@ namespace Bimwright.Dwg.Server
             }
         }
 
+        private readonly struct FileSnapshot
+        {
+            public readonly string Path;
+            public readonly string Raw;
+            public FileSnapshot(string path, string raw) { Path = path; Raw = raw; }
+        }
+
         public static IReadOnlyList<DiscoveryInfo> ListAvailable(string root = null)
         {
             root = string.IsNullOrWhiteSpace(root) ? DefaultRoot : root;
-            CleanupLegacyDiscoveryFiles(root);
 
             var infos = new List<DiscoveryInfo>();
             var dir = JsonDiscoveryDir(root);
-            if (!Directory.Exists(dir))
-            {
-                var legacyOnly = TryReadLegacy(root);
-                if (legacyOnly != null) infos.Add(legacyOnly);
-                return infos;
-            }
+            var legacyPath = LegacyDiscoveryPath(root);
+            var dirExists = Directory.Exists(dir);
+            FileSnapshot? legacySnapshot = null;
+            var staleByYear = new Dictionary<string, List<FileSnapshot>>(StringComparer.Ordinal);
+            FileSnapshot? staleLegacy = null;
 
-            foreach (var year in AllVersions)
+            if (dirExists)
             {
-                var path = Path.Combine(dir, "acad-" + year + ".json");
-                // Per-year coordination also covers enumeration during atomic publication.
-                try { Bimwright.Dwg.Plugin.TransportDiscovery.RunLocked(path, () =>
+                foreach (var year in AllVersions)
                 {
-                    var paths = Directory.GetFiles(dir, "acad-" + year + "-*.json")
-                        .Concat(new[] { path });
-                    foreach (var descriptor in paths)
+                    var aliasPath = Path.Combine(dir, "acad-" + year + ".json");
+                    var snapshots = new List<FileSnapshot>();
+                    // Hold the per-year mutex ONLY for fast raw file snapshots; keep JSON
+                    // parsing and Process.StartTime OS calls outside the lock so concurrent
+                    // gateway startups never stall on process queries under the discovery mutex.
+                    try
                     {
-                        if (TryReadJson(descriptor, out var info, out var transient)) infos.Add(info);
-                        else if (!transient) TryDelete(descriptor);
+                        Bimwright.Dwg.Plugin.TransportDiscovery.RunLocked(aliasPath, () =>
+                        {
+                            var paths = Directory.GetFiles(dir, "acad-" + year + "-*.json")
+                                .Concat(new[] { aliasPath });
+                            foreach (var descriptor in paths)
+                            {
+                                if (TryReadFileText(descriptor, out var raw))
+                                    snapshots.Add(new FileSnapshot(descriptor, raw));
+                            }
+                            if (year == "2024" && File.Exists(legacyPath) && TryReadFileText(legacyPath, out var legacyRaw))
+                                legacySnapshot = new FileSnapshot(legacyPath, legacyRaw);
+                        });
                     }
-                }); } catch (IOException) { } catch (TimeoutException) { }
+                    catch (IOException) { }
+                    catch (TimeoutException) { }
+
+                    foreach (var snap in snapshots)
+                    {
+                        if (TryParseJson(snap.Path, snap.Raw, out var info, out var transient))
+                            infos.Add(info);
+                        else if (!transient)
+                        {
+                            if (!staleByYear.TryGetValue(year, out var list))
+                                staleByYear[year] = list = new List<FileSnapshot>();
+                            list.Add(snap);
+                        }
+                    }
+                }
+            }
+            else if (File.Exists(legacyPath))
+            {
+                try
+                {
+                    Bimwright.Dwg.Plugin.TransportDiscovery.RunLocked(Path.Combine(dir, "acad-2024.json"), () =>
+                    {
+                        if (File.Exists(legacyPath) && TryReadFileText(legacyPath, out var legacyRaw))
+                            legacySnapshot = new FileSnapshot(legacyPath, legacyRaw);
+                    });
+                }
+                catch (IOException) { }
+                catch (TimeoutException) { }
             }
 
-            var legacy = TryReadLegacy(root);
-            if (legacy != null && !infos.Any(info => info.Target == "2024" && info.Pid == legacy.Pid)) infos.Add(legacy);
+            if (legacySnapshot.HasValue)
+            {
+                if (TryParseLegacy(legacySnapshot.Value.Path, legacySnapshot.Value.Raw, out var legacyInfo, out var legacyTransient))
+                {
+                    if (!infos.Any(info => info.Target == "2024" && info.Pid == legacyInfo.Pid))
+                        infos.Add(legacyInfo);
+                }
+                else if (!legacyTransient)
+                {
+                    staleLegacy = legacySnapshot;
+                }
+            }
+
+            DeleteStaleSnapshots(dir, staleByYear, staleLegacy);
 
             return infos
                 .GroupBy(info => info.TargetId)
@@ -148,41 +207,128 @@ namespace Bimwright.Dwg.Server
         {
             root = string.IsNullOrWhiteSpace(root) ? DefaultRoot : root;
             var dir = JsonDiscoveryDir(root);
+            var legacy = LegacyDiscoveryPath(root);
+            var staleByYear = new Dictionary<string, List<FileSnapshot>>(StringComparer.Ordinal);
+            FileSnapshot? legacySnapshot = null;
+            FileSnapshot? staleLegacy = null;
+
             if (Directory.Exists(dir))
             {
                 foreach (var year in AllVersions)
                 {
-                    var path = Path.Combine(dir, "acad-" + year + ".json");
+                    var aliasPath = Path.Combine(dir, "acad-" + year + ".json");
+                    var snapshots = new List<FileSnapshot>();
                     // Publication and invalid-descriptor cleanup share ownership coordination.
-                    // A transient read/parse failure never deletes a potentially live descriptor.
-                    try { Bimwright.Dwg.Plugin.TransportDiscovery.RunLocked(path, () =>
+                    // Snapshot file contents under lock; validate and query Process.StartTime outside.
+                    try
                     {
-                        foreach (var descriptor in Directory.GetFiles(dir, "acad-" + year + "-*.json").Concat(new[] { path }))
-                            if (!TryReadJson(descriptor, out _, out var transient) && !transient) TryDelete(descriptor);
-                    }); } catch (IOException) { } catch (TimeoutException) { }
+                        Bimwright.Dwg.Plugin.TransportDiscovery.RunLocked(aliasPath, () =>
+                        {
+                            foreach (var descriptor in Directory.GetFiles(dir, "acad-" + year + "-*.json").Concat(new[] { aliasPath }))
+                            {
+                                if (TryReadFileText(descriptor, out var raw))
+                                    snapshots.Add(new FileSnapshot(descriptor, raw));
+                            }
+                            if (year == "2024" && File.Exists(legacy) && TryReadFileText(legacy, out var legacyRaw))
+                                legacySnapshot = new FileSnapshot(legacy, legacyRaw);
+                        });
+                    }
+                    catch (IOException) { }
+                    catch (TimeoutException) { }
+
+                    foreach (var snap in snapshots)
+                    {
+                        if (!TryParseJson(snap.Path, snap.Raw, out _, out var transient) && !transient)
+                        {
+                            if (!staleByYear.TryGetValue(year, out var list))
+                                staleByYear[year] = list = new List<FileSnapshot>();
+                            list.Add(snap);
+                        }
+                    }
                 }
             }
-
-            var legacy = LegacyDiscoveryPath(root);
-            if (File.Exists(legacy))
+            else if (File.Exists(legacy))
             {
-                try { Bimwright.Dwg.Plugin.TransportDiscovery.RunLocked(Path.Combine(dir, "acad-2024.json"), () =>
+                try
                 {
-                    if (!TryReadLegacy(legacy, out _, out var transient) && !transient) TryDelete(legacy);
-                }); } catch (IOException) { } catch (TimeoutException) { }
+                    Bimwright.Dwg.Plugin.TransportDiscovery.RunLocked(Path.Combine(dir, "acad-2024.json"), () =>
+                    {
+                        if (File.Exists(legacy) && TryReadFileText(legacy, out var legacyRaw))
+                            legacySnapshot = new FileSnapshot(legacy, legacyRaw);
+                    });
+                }
+                catch (IOException) { }
+                catch (TimeoutException) { }
+            }
+
+            if (legacySnapshot.HasValue && !TryParseLegacy(legacySnapshot.Value.Path, legacySnapshot.Value.Raw, out _, out var legacyTransient) && !legacyTransient)
+                staleLegacy = legacySnapshot;
+
+            DeleteStaleSnapshots(dir, staleByYear, staleLegacy);
+        }
+
+        private static bool TryReadFileText(string path, out string raw)
+        {
+            raw = null;
+            try
+            {
+                if (!File.Exists(path)) return false;
+                raw = File.ReadAllText(path);
+                return true;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        private static void DeleteStaleSnapshots(string dir, Dictionary<string, List<FileSnapshot>> staleByYear, FileSnapshot? staleLegacy)
+        {
+            foreach (var kv in staleByYear)
+            {
+                var year = kv.Key;
+                var list = kv.Value;
+                var aliasPath = Path.Combine(dir, "acad-" + year + ".json");
+                var includeLegacy = year == "2024" && staleLegacy.HasValue;
+                try
+                {
+                    Bimwright.Dwg.Plugin.TransportDiscovery.RunLocked(aliasPath, () =>
+                    {
+                        foreach (var snap in list)
+                        {
+                            if (TryReadFileText(snap.Path, out var current) && string.Equals(current, snap.Raw, StringComparison.Ordinal))
+                                TryDelete(snap.Path);
+                        }
+                        if (includeLegacy && TryReadFileText(staleLegacy.Value.Path, out var currentLegacy)
+                            && string.Equals(currentLegacy, staleLegacy.Value.Raw, StringComparison.Ordinal))
+                            TryDelete(staleLegacy.Value.Path);
+                    });
+                }
+                catch (IOException) { }
+                catch (TimeoutException) { }
+                if (includeLegacy) staleLegacy = null;
+            }
+
+            if (staleLegacy.HasValue)
+            {
+                try
+                {
+                    Bimwright.Dwg.Plugin.TransportDiscovery.RunLocked(Path.Combine(dir, "acad-2024.json"), () =>
+                    {
+                        if (TryReadFileText(staleLegacy.Value.Path, out var currentLegacy)
+                            && string.Equals(currentLegacy, staleLegacy.Value.Raw, StringComparison.Ordinal))
+                            TryDelete(staleLegacy.Value.Path);
+                    });
+                }
+                catch (IOException) { }
+                catch (TimeoutException) { }
             }
         }
 
-        private static bool TryReadJson(string path, out DiscoveryInfo info)
-            => TryReadJson(path, out info, out _);
-
-        private static bool TryReadJson(string path, out DiscoveryInfo info, out bool transient)
+        private static bool TryParseJson(string path, string raw, out DiscoveryInfo info, out bool transient)
         {
             info = null;
             transient = false;
             try
             {
-                var raw = File.ReadAllText(path);
                 var parsed = JsonConvert.DeserializeObject<DiscoveryInfo>(raw);
                 if (parsed == null)
                 {
@@ -204,18 +350,16 @@ namespace Bimwright.Dwg.Server
                 parsed.DiscoveryFile = path;
                 parsed.PipeName = NormalizePipeName(parsed.PipeName);
 
-                if (!IsProcessAlive(parsed.Pid))
+                if (parsed.Pid <= 0)
                 {
                     return false;
                 }
-                using (var process = Process.GetProcessById(parsed.Pid))
-                {
-                    var actualStart = process.StartTime.ToUniversalTime();
-                    if (parsed.SchemaVersion >= 3 && (parsed.ProcessStartUtc?.ToUniversalTime() != actualStart
-                        || parsed.TargetId != "acad-" + parsed.Target + "-" + parsed.Pid)) return false;
-                    parsed.ProcessStartUtc = actualStart;
-                    parsed.TargetId = "acad-" + parsed.Target + "-" + parsed.Pid;
-                }
+                var actualStart = GetProcessStartUtc(parsed.Pid);
+                if (parsed.SchemaVersion >= 3 && (parsed.ProcessStartUtc?.ToUniversalTime() != actualStart
+                    || parsed.TargetId != "acad-" + parsed.Target + "-" + parsed.Pid)) return false;
+                parsed.ProcessStartUtc = actualStart;
+                parsed.TargetId = "acad-" + parsed.Target + "-" + parsed.Pid;
+
                 var name = Path.GetFileNameWithoutExtension(path);
                 if (name != "acad-" + parsed.Target && name != parsed.TargetId) return false;
 
@@ -247,26 +391,18 @@ namespace Bimwright.Dwg.Server
             }
         }
 
-        private static DiscoveryInfo TryReadLegacy(string root)
-        {
-            return TryReadLegacy(LegacyDiscoveryPath(root), out var info) ? info : null;
-        }
-
-        private static bool TryReadLegacy(string path, out DiscoveryInfo info)
-            => TryReadLegacy(path, out info, out _);
-
-        private static bool TryReadLegacy(string path, out DiscoveryInfo info, out bool transient)
+        private static bool TryParseLegacy(string path, string raw, out DiscoveryInfo info, out bool transient)
         {
             info = null;
             transient = false;
             try
             {
-                if (!File.Exists(path))
+                if (string.IsNullOrEmpty(raw))
                 {
                     return false;
                 }
 
-                var lines = File.ReadAllLines(path);
+                var lines = raw.Replace("\r\n", "\n").Split('\n');
                 if (lines.Length < 3)
                 {
                     return false;
@@ -275,10 +411,12 @@ namespace Bimwright.Dwg.Server
                 var port = int.Parse(lines[0].Trim());
                 var token = lines[1].Trim();
                 var pid = int.Parse(lines[2].Trim());
-                if (port <= 0 || string.IsNullOrWhiteSpace(token) || !IsProcessAlive(pid))
+                if (port <= 0 || string.IsNullOrWhiteSpace(token) || pid <= 0)
                 {
                     return false;
                 }
+
+                var startUtc = GetProcessStartUtc(pid);
 
                 info = new DiscoveryInfo
                 {
@@ -292,13 +430,14 @@ namespace Bimwright.Dwg.Server
                     Pid = pid,
                     AcadYear = 2024,
                     TargetId = "acad-2024-" + pid,
-                    ProcessStartUtc = Process.GetProcessById(pid).StartTime.ToUniversalTime(),
+                    ProcessStartUtc = startUtc,
                     DiscoveryFile = path
                 };
                 return true;
             }
             catch (IOException) { transient = true; return false; }
             catch (UnauthorizedAccessException) { transient = true; return false; }
+            catch (System.ComponentModel.Win32Exception) { transient = true; return false; }
             catch (FormatException) { transient = true; return false; }
             catch
             {
@@ -306,23 +445,15 @@ namespace Bimwright.Dwg.Server
             }
         }
 
-        private static bool IsProcessAlive(int pid)
+        private static DateTime GetProcessStartUtc(int pid)
         {
-            if (pid <= 0)
-            {
-                return false;
-            }
+            var custom = ProcessStartLookupOverride.Value;
+            if (custom != null)
+                return custom(pid);
 
-            try
+            using (var process = Process.GetProcessById(pid))
             {
-                using (Process.GetProcessById(pid))
-                {
-                    return true;
-                }
-            }
-            catch
-            {
-                return false;
+                return process.StartTime.ToUniversalTime();
             }
         }
 

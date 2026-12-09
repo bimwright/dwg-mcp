@@ -55,7 +55,7 @@ namespace Bimwright.Dwg.Server.Tools
             + "(disabled in read-only mode; delete a new file to undo, overwritten image bytes cannot be restored by AutoCAD UNDO - restore a backup). "
             + "No desktop automation, zoom, geometry edits or DWG save. Wait for zoom/commands to complete before capturing. "
             + "If output_path is omitted, saves to %LOCALAPPDATA%\\Bimwright\\dwg-mcp\\captures\\ with an auto-generated name. "
-            + "Returns inline MCP image content (up to 8 MiB) plus JSON with image path, actual dimensions, SHA-256, timestamp, document fingerprint, layout, viewport and camera. "
+            + "Returns inline MCP image content (up to 8 MiB, unless include_image=false) plus JSON with image path, actual dimensions, SHA-256, timestamp, document fingerprint, layout, viewport and camera. "
             + "Use capture_id with dwg_inspect_view_region when region_navigation.supported is true. "
             + "Camera coordinates describe the active viewport; do not assume one pixel-to-world mapping for tiled views or paper layouts. "
             + "Persist the response alongside the image when building a reading atlas. "
@@ -67,7 +67,8 @@ namespace Bimwright.Dwg.Server.Tools
             [Description("Image format used only when output_path is omitted: png (default), jpeg, or bmp.")] string image_format = null,
             [Description("Overwrite the output file if it already exists.")] bool? overwrite_existing = null,
             [Description("Allow output to the repository root directory.")] bool? allow_repo_output = null,
-            [Description("Optional drawing fingerprint from a previous capture. Rejects capture if the active drawing differs; never switches documents.")] string expected_document_fingerprint = null)
+            [Description("Optional drawing fingerprint from a previous capture. Rejects capture if the active drawing differs; never switches documents.")] string expected_document_fingerprint = null,
+            [Description("Attach the captured image inline as an MCP image content block (default true). Set false to return only JSON metadata and output_path.")] bool include_image = true)
         {
             var request = new JObject();
             if (output_path != null) request["output_path"] = output_path;
@@ -77,7 +78,11 @@ namespace Bimwright.Dwg.Server.Tools
             if (allow_repo_output.HasValue) request["allow_repo_output"] = allow_repo_output.Value;
             if (expected_document_fingerprint != null) request["expected_document_fingerprint"] = expected_document_fingerprint;
 
-            return ViewImageResponse.FromJson(await ToolGateway.LoggedCall("capture_view_image", request, request));
+            return ViewImageResponse.FromJson(
+                await ToolGateway.LoggedCall("capture_view_image", request, request),
+                includeImage: include_image,
+                expectedOutputPath: output_path,
+                requireDefaultCapturesDir: string.IsNullOrWhiteSpace(output_path));
         }
 
         [McpServerTool(Name = "dwg_inspect_view_region", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
@@ -102,7 +107,11 @@ namespace Bimwright.Dwg.Server.Tools
                 }
             };
             if (pixel_size.HasValue) request["pixel_size"] = pixel_size.Value;
-            return ViewImageResponse.FromJson(await ToolGateway.LoggedCall("inspect_view_region", request, request));
+            return ViewImageResponse.FromJson(
+                await ToolGateway.LoggedCall("inspect_view_region", request, request),
+                includeImage: true,
+                expectedOutputPath: null,
+                requireDefaultCapturesDir: true);
         }
 
         [McpServerTool(Name = "dwg_restore_view", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
@@ -117,7 +126,11 @@ namespace Bimwright.Dwg.Server.Tools
         {
             var request = new JObject { ["source_capture_id"] = source_capture_id };
             if (pixel_size.HasValue) request["pixel_size"] = pixel_size.Value;
-            return ViewImageResponse.FromJson(await ToolGateway.LoggedCall("restore_view", request, request));
+            return ViewImageResponse.FromJson(
+                await ToolGateway.LoggedCall("restore_view", request, request),
+                includeImage: true,
+                expectedOutputPath: null,
+                requireDefaultCapturesDir: true);
         }
     }
 

@@ -79,7 +79,7 @@ The current request envelope carries command, parameters, authentication and tar
 
 ## Auth protocol
 
-1. Plugin generates a new auth token (GUID) each time the listener starts.
+1. Plugin generates a new 32-byte CSPRNG session token each time the listener starts.
 2. Token is written to the discovery file.
 3. Every TCP request envelope includes `"auth": "<token>"`.
 4. Plugin rejects requests with missing or wrong token: `{ok:false, error:"unauthorized"}`.

@@ -6,8 +6,8 @@ namespace Bimwright.Dwg.Server
     internal static class ServerInstructions
     {
         internal const string Product =
-            "dwg-mcp - Autodesk AutoCAD 2022-2027 MCP gateway for DWG: layers, blocks, dimensions, "
-            + "DBText/MText, SHX/Unicode, Vietnamese translation, text rewriting, view capture, DXF export. "
+            "dwg-mcp - Autodesk AutoCAD 2022-2027 MCP gateway for DWG: entities, layers, blocks, dimensions, "
+            + "views, DXF export, C# scripting, DBText/MText, SHX/Unicode, and text rewriting. "
             + "Active drawing entities use hex handles.";
 
         internal const string Session =
@@ -29,7 +29,7 @@ namespace Bimwright.Dwg.Server
             "Tools (dwg_; more via --toolsets all):\n"
             + "- read: get_drawing_profile, query_entities, get_entity_properties, list_layers\n"
             + "- edit: create_line, create_text, insert_block, move_entities, erase_entities, update_texts\n"
-            + "- text: get_selected_texts -> translate_and_rewrite\n"
+            + "- text: get_selected_texts -> update_texts\n"
             + "- view: capture_view_image -> inspect_view_region\n"
             + "- drawings: list_open_documents, open_drawing, save_drawing, export_dxf\n"
             + "- workflows: get_workflow; batch_execute, send_code, run_baked_tool";

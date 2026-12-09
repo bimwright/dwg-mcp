@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 using Bimwright.Dwg.Plugin;
+using Bimwright.Dwg.Plugin.Export;
 using Newtonsoft.Json.Linq;
 
 namespace Bimwright.Dwg.Server
@@ -19,6 +20,7 @@ namespace Bimwright.Dwg.Server
     {
         public const int MaxScanChars = 2_000_000;
         private const int MaxFindings = 200;
+        private static readonly string[] AllowedFileExtensions = { ".lsp", ".fas", ".vlx", ".mnl" };
 
         public sealed class Report
         {
@@ -202,8 +204,15 @@ namespace Bimwright.Dwg.Server
         public static Report ScanFile(string path, out string error)
         {
             error = null;
+            var pathError = ExportPathPolicy.ValidateReadFilePath(path, "file", AllowedFileExtensions, requireExists: false, out var canonical);
+            if (pathError != null)
+            {
+                error = ErrorSanitizer.Sanitize(pathError);
+                return null;
+            }
+
             var report = new Report();
-            var ext = Path.GetExtension(path ?? "") ?? "";
+            var ext = Path.GetExtension(canonical ?? "") ?? "";
             if (ext.Equals(".fas", StringComparison.OrdinalIgnoreCase)
                 || ext.Equals(".vlx", StringComparison.OrdinalIgnoreCase))
             {
@@ -226,7 +235,7 @@ namespace Bimwright.Dwg.Server
             {
                 // One extra character distinguishes a complete source from an
                 // oversized file without allocating the entire untrusted file.
-                using (var reader = new StreamReader(path))
+                using (var reader = new StreamReader(canonical))
                 {
                     var buffer = new char[MaxScanChars + 1];
                     var count = reader.ReadBlock(buffer, 0, buffer.Length);

@@ -18,7 +18,7 @@ namespace Bimwright.Dwg.Plugin.View
             if (!restoring) ViewReadingContract.RegionCamera(source, region);
             string path = CaptureViewService.BuildDefaultOutputPath("png", out var error);
             if (path == null) throw new InvalidOperationException(error);
-            path = ExportPathPolicy.ValidateAndNormalize(path, ".image", false, false, out error);
+            path = ExportPathPolicy.ValidateAndNormalize(path, ".image", false, false, out error, allowedExactPaths: new[] { path });
             if (path == null) throw new InvalidOperationException(error);
             var result = ViewReadingWorkflow.Run(source, region, restoring,
                 () => CaptureViewService.ReadContext(doc),

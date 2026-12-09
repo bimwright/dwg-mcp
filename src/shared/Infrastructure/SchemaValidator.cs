@@ -73,6 +73,9 @@ namespace Bimwright.Dwg.Plugin
     public static class SchemaValidator
     {
         public static SchemaValidationResult Validate(string commandName, JToken parameters, CommandSchema schema)
+            => Validate(commandName, parameters, schema, rejectUnknownKeys: false);
+
+        public static SchemaValidationResult Validate(string commandName, JToken parameters, CommandSchema schema, bool rejectUnknownKeys)
         {
             schema = schema ?? CommandSchema.Empty;
             if ((parameters == null || parameters.Type == JTokenType.Null) && schema.Properties.All(p => !p.IsRequired))
@@ -98,6 +101,18 @@ namespace Bimwright.Dwg.Plugin
             if (obj == null)
             {
                 return SchemaValidationResult.Success();
+            }
+
+            if (rejectUnknownKeys && schema.Properties.Count > 0)
+            {
+                var declared = new HashSet<string>(schema.Properties.Select(p => p.Name), StringComparer.Ordinal);
+                foreach (var prop in obj.Properties())
+                {
+                    if (!declared.Contains(prop.Name))
+                    {
+                        return SchemaValidationResult.Fail($"INVALID_ARGUMENT: {commandName} has unknown parameter '{prop.Name}'");
+                    }
+                }
             }
 
             foreach (var property in schema.Properties)
@@ -452,13 +467,17 @@ namespace Bimwright.Dwg.Plugin
             SchemaProperty.Optional("tool_record", JTokenType.Object));
 
         public static readonly CommandSchema ApplyBake = CommandSchema.Object(
+            SchemaProperty.Optional("suggestion_id", JTokenType.String),
             SchemaProperty.Required("tool_name", JTokenType.String),
+            SchemaProperty.Optional("description", JTokenType.String),
             SchemaProperty.Required("source", JTokenType.String),
+            SchemaProperty.Optional("output_choice", JTokenType.String),
             SchemaProperty.Optional("handler_tool", JTokenType.String),
             SchemaProperty.Optional("fixed_args", JTokenType.Object),
             SchemaProperty.Optional("sequence", JTokenType.Array),
             SchemaProperty.Optional("params_schema", JTokenType.Object, JTokenType.String),
-            SchemaProperty.Optional("source_code", JTokenType.String));
+            SchemaProperty.Optional("source_code", JTokenType.String),
+            SchemaProperty.Optional("created_from_suggestion_id", JTokenType.String));
 
         public static readonly CommandSchema ZoomExtents = CommandSchema.Empty;
 

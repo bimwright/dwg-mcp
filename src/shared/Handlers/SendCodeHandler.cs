@@ -6,9 +6,7 @@ using Bimwright.Dwg.Plugin;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
-#if ACAD2025_OR_GREATER
 using Bimwright.Dwg.Plugin.Scripting;
-#endif
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
@@ -60,11 +58,20 @@ namespace Bimwright.Dwg.Plugin.Handlers
             }
             catch (ArgumentException ex) { return CommandResult.Fail(ex.Message); }
 
-#if ACAD2025_OR_GREATER
-            var validationError = Runtime.Value.Validate(code);
-#else
-            var validationError = Bimwright.Dwg.Scripting.ScriptEngine.Validate(code);
+#if NETFRAMEWORK
+            PrivateDependencyResolver.Register(Path.GetDirectoryName(typeof(SendCodeHandler).Assembly.Location));
 #endif
+            string validationError;
+            try
+            {
+#if ACAD2025_OR_GREATER
+                validationError = Runtime.Value.Validate(code);
+#else
+                validationError = Bimwright.Dwg.Scripting.ScriptEngine.Validate(code);
+#endif
+            }
+            // The first Roslyn call also loads the compiler: report the whole chain (issue #37).
+            catch (Exception ex) { return CommandResult.Fail(ErrorSanitizer.Sanitize(ScriptExceptionText.Describe(ex))); }
             if (validationError != null) return CommandResult.Fail(validationError);
 
             Globals globals = data == null ? new Globals() : new GlobalsWithData { data = data };
@@ -79,14 +86,82 @@ namespace Bimwright.Dwg.Plugin.Handlers
             {
                 var refs = AppDomain.CurrentDomain.GetAssemblies()
                     .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location)).ToArray();
-                using (var cts = new CancellationTokenSource(ExecutionTimeoutMilliseconds))
+                var cacheKey = SendCodeAssemblyLoader.ComputeCacheKey(code, globals.GetType(), imports, refs);
+                CompiledScriptArtifact artifact = null;
+                if (!compileOnly)
                 {
-#if ACAD2025_OR_GREATER
-                    payload = Runtime.Value.Execute(code, globals, refs, imports, compileOnly, cts.Token);
-#else
-                    payload = Bimwright.Dwg.Scripting.ScriptEngine.Execute(code, globals, refs, imports, compileOnly, cts.Token);
-#endif
+                    SendCodeAssemblyLoader.TryGetCached(cacheKey, out artifact);
                 }
+
+                if (artifact == null)
+                {
+                    System.Collections.Generic.Dictionary<string, object> compiled;
+                    using (var cts = new CancellationTokenSource(ExecutionTimeoutMilliseconds))
+                    {
+#if ACAD2025_OR_GREATER
+                        compiled = Runtime.Value.Compile(code, globals.GetType(), refs, imports, cts.Token);
+#else
+                        compiled = Bimwright.Dwg.Scripting.ScriptEngine.Compile(code, globals.GetType(), refs, imports, cts.Token);
+#endif
+                    }
+
+                    var compileOk = compiled.TryGetValue("ok", out var okObj) && okObj is bool b && b;
+                    payload = new System.Collections.Generic.Dictionary<string, object>
+                    {
+                        ["ok"] = compileOk,
+                        ["result"] = null,
+                        ["error"] = compiled.TryGetValue("error", out var errObj) ? errObj : null,
+                        ["compiled"] = compileOk,
+                        ["compile_only"] = compileOnly,
+                        ["executed"] = false,
+                        ["diagnostics"] = compiled.TryGetValue("diagnostics", out var diagObj) ? diagObj : Array.Empty<System.Collections.Generic.Dictionary<string, object>>(),
+                        ["location"] = null
+                    };
+                    if (compiled.TryGetValue("skipped_references", out var compiledSkipped) && compiledSkipped != null)
+                        payload["skipped_references"] = compiledSkipped;
+
+                    if (compileOk)
+                    {
+                        artifact = new CompiledScriptArtifact
+                        {
+                            PeBytes = (byte[])compiled["pe_bytes"],
+                            PdbBytes = compiled.TryGetValue("pdb_bytes", out var pdbObj) ? (byte[])pdbObj : null,
+                            EntryType = compiled.TryGetValue("entry_type", out var typeObj) ? (string)typeObj : "Submission#0",
+                            EntryMethod = compiled.TryGetValue("entry_method", out var methodObj) ? (string)methodObj : "<Factory>",
+                            SkippedReferences = compiled.TryGetValue("skipped_references", out var skipObj)
+                                ? skipObj as System.Collections.Generic.Dictionary<string, object>[]
+                                : null
+                        };
+                        SendCodeAssemblyLoader.CacheArtifact(cacheKey, artifact);
+                    }
+                }
+                else
+                {
+                    payload = new System.Collections.Generic.Dictionary<string, object>
+                    {
+                        ["ok"] = true,
+                        ["result"] = null,
+                        ["error"] = null,
+                        ["compiled"] = true,
+                        ["compile_only"] = false,
+                        ["executed"] = false,
+                        ["diagnostics"] = Array.Empty<System.Collections.Generic.Dictionary<string, object>>(),
+                        ["location"] = null
+                    };
+                    if (artifact.SkippedReferences != null && artifact.SkippedReferences.Length != 0)
+                        payload["skipped_references"] = artifact.SkippedReferences;
+                }
+
+                if (artifact != null && !compileOnly)
+                {
+                    payload["executed"] = true;
+                    var outcome = SendCodeAssemblyLoader.ExecuteScript(artifact, cacheKey, globals);
+                    payload["ok"] = outcome.Ok;
+                    payload["result"] = outcome.Result;
+                    payload["error"] = outcome.Error;
+                    payload["location"] = outcome.Location;
+                }
+
                 ScriptTaskContract.Apply(payload, taskV1, ErrorSanitizer.Sanitize);
                 payload["result"] = SerializeResult(payload["result"]);
                 if (payload["error"] is string error) payload["error"] = ErrorSanitizer.Sanitize(error);
@@ -100,11 +175,10 @@ namespace Bimwright.Dwg.Plugin.Handlers
             catch (OperationCanceledException) { return CommandResult.Fail("execution cancelled after 30s"); }
             catch (Exception ex)
             {
-                var inner = ex is AggregateException && ex.InnerException != null ? ex.InnerException : ex;
                 payload = payload ?? new System.Collections.Generic.Dictionary<string, object>();
                 payload["ok"] = false;
                 payload["result"] = null;
-                payload["error"] = ErrorSanitizer.Sanitize(inner.GetType().Name + ": " + inner.Message);
+                payload["error"] = ErrorSanitizer.Sanitize(ScriptExceptionText.Describe(ex));
                 if (taskV1) payload["_task"] = new System.Collections.Generic.Dictionary<string, object> { ["contract"] = ScriptTaskContract.TaskV1, ["status"] = "not_reported" };
             }
             finally { Console.SetOut(originalOut); }

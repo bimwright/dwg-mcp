@@ -249,6 +249,73 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal("ResponseBudgetBytes", Assert.Throws<ArgumentException>(() => config.ValidateResponseBudget()).ParamName);
         }
 
+        [Theory]
+        [InlineData("")]
+        [InlineData("   ")]
+        [InlineData("null")]
+        [InlineData("[]")]
+        [InlineData("\"hello\"")]
+        [InlineData("{broken")]
+        [InlineData("{\"readOnly\":false} trailing")]
+        [InlineData("{\"readOnly\":false,\"ReadOnly\":true}")]
+        [InlineData("{\"readOnly\":\"false\"}")]
+        [InlineData("{\"enableSendCode\":1}")]
+        [InlineData("{\"enableToolbaker\":\"yes\"}")]
+        [InlineData("{\"allowLanBind\":\"true\"}")]
+        public void Corrupt_config_fails_closed_and_cannot_be_relaxed_by_env_or_cli(string rawJson)
+        {
+            var path = Path.Combine(Path.GetTempPath(), "dwg-corrupt-config-" + Guid.NewGuid().ToString("N") + ".json");
+            File.WriteAllText(path, rawJson);
+            try
+            {
+                var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [DwgMcpConfig.EnvReadOnly] = "false",
+                    [DwgMcpConfig.EnvEnableSendCode] = "true",
+                    [DwgMcpConfig.EnvEnableToolbaker] = "true",
+                    [DwgMcpConfig.EnvAllowLanBind] = "true",
+                    [DwgMcpConfig.EnvEnableChangeHistory] = "true"
+                };
+
+                var config = DwgMcpConfig.Load(
+                    new[] { "--config", path, "--enable-send-code", "--enable-toolbaker", "--allow-lan-bind" },
+                    envLookup: name => env.TryGetValue(name, out var value) ? value : null);
+
+                Assert.True(config.IsConfigCorrupt);
+                Assert.Contains("CONFIG_CORRUPT:", config.ConfigLoadError);
+                Assert.True(config.ReadOnlyOrDefault);
+                Assert.False(config.EnableSendCodeOrDefault);
+                Assert.False(config.EnableToolbakerOrDefault);
+                Assert.False(config.AllowLanBindOrDefault);
+                Assert.False(config.EnableChangeHistoryOrDefault);
+                Assert.DoesNotContain(path, config.ConfigLoadError, StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                try { File.Delete(path); } catch { }
+            }
+        }
+
+        [Fact]
+        public void Directory_at_config_path_fails_closed()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "dwg-dir-config-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                var config = DwgMcpConfig.Load(new[] { "--config", dir }, envLookup: _ => null);
+                Assert.True(config.IsConfigCorrupt);
+                Assert.Contains("CONFIG_CORRUPT:", config.ConfigLoadError);
+                Assert.True(config.ReadOnlyOrDefault);
+                Assert.False(config.EnableSendCodeOrDefault);
+                Assert.False(config.EnableToolbakerOrDefault);
+            }
+            finally
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { }
+            }
+        }
+
         private static readonly (string Cli, string Env)[] ResponseOptions =
         {
             ("--response-budget-bytes", DwgMcpConfig.EnvResponseBudgetBytes),

@@ -21,9 +21,16 @@ namespace Bimwright.Dwg.Plugin
             this.waitMilliseconds = waitMilliseconds;
         }
 
-        internal T Invoke<T>(Func<T> action)
+        internal T Invoke<T>(Func<T> action) => Invoke(action, CancellationToken.None);
+
+        internal T Invoke<T>(Func<T> action, CancellationToken cancellationToken)
         {
-            if (Thread.CurrentThread.ManagedThreadId == threadId) return action();
+            if (Thread.CurrentThread.ManagedThreadId == threadId)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return action();
+            }
+            cancellationToken.ThrowIfCancellationRequested();
             var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             int state = 0; // 0 queued, 1 running, 2 cancelled before execution
             pending.Enqueue(() =>
@@ -32,10 +39,24 @@ namespace Bimwright.Dwg.Plugin
                 try { completion.SetResult(action()); }
                 catch (Exception ex) { completion.SetException(ex); }
             });
-            // Cancel only work that has not started. Never report a timeout and
-            // then allow a queued drawing mutation to run later.
-            if (!((IAsyncResult)completion.Task).AsyncWaitHandle.WaitOne(waitMilliseconds) &&
-                Interlocked.CompareExchange(ref state, 2, 0) == 0)
+            // Cancel only work that has not started. Never report a timeout or cancel
+            // and then allow a queued drawing mutation to run later.
+            int signaled;
+            if (cancellationToken.CanBeCanceled)
+            {
+                signaled = WaitHandle.WaitAny(
+                    new[] { ((IAsyncResult)completion.Task).AsyncWaitHandle, cancellationToken.WaitHandle },
+                    waitMilliseconds);
+            }
+            else
+            {
+                signaled = ((IAsyncResult)completion.Task).AsyncWaitHandle.WaitOne(waitMilliseconds)
+                    ? 0
+                    : WaitHandle.WaitTimeout;
+            }
+            if (signaled == 1 && Interlocked.CompareExchange(ref state, 2, 0) == 0)
+                throw new OperationCanceledException(cancellationToken);
+            if (signaled == WaitHandle.WaitTimeout && Interlocked.CompareExchange(ref state, 2, 0) == 0)
                 throw new TimeoutException(BusyMessage);
             return completion.Task.GetAwaiter().GetResult();
         }
