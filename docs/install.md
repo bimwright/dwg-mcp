@@ -28,9 +28,28 @@ What `install.ps1` does:
 - Requires AutoCAD to be closed; caught errors trigger hash-verified recovery of recorded server, plugin, and client-config replacements, reporting retained backup paths if restoration is incomplete.
 - Deploys `%APPDATA%\Autodesk\ApplicationPlugins\Bimwright.Dwg.bundle\` (removing stale bundles with the same ProductCode) and installs the server at the fixed path `%LOCALAPPDATA%\Bimwright\dwg-mcp\server\current\dwg-mcp.exe`.
 - Seeds `%LOCALAPPDATA%\Bimwright\dwg-mcp\dwgmcp.config.json` with `"toolsets": ["all"]` on a fresh install; an existing `toolsets` key is preserved.
-- Wires clients selected by `-Client <names>` (`none` skips edits; omitting `-Client` wires detected clients). Config edits preserve JSONC comments and keep unique `.bak` backups. Existing Codex entries receive command-only repoints so args, env, and other TOML tables survive. Entry name is `dwg-mcp`.
+- Configures only the MCP clients named with `-Client <names>` (`all` = every detected client; omitting `-Client` or `none` changes no client config and reports the detected clients and the server path instead). Claude Desktop uses the `.mcpb` extension, not `-Client`. Config edits preserve JSONC comments and keep unique `.bak` backups. Existing Codex entries receive command-only repoints so args, env, and other TOML tables survive. Entry name is `dwg-mcp`.
 
-Restart AutoCAD and wired MCP clients after installation.
+Restart AutoCAD and configured MCP clients after installation.
+
+### For agents: `-Inspect`, `-ResultPath` and exit codes
+
+`install.ps1 -Inspect -ResultPath plan.json` reports the AutoCAD years found, the years in the package, what is installed now, the MCP clients found and the install plan, and changes nothing. Every run with `-ResultPath <file>` writes a JSON result (schema `bimwright.install/v1`) with per-plug-in, server and client outcomes and `next_steps`. The exit code says what happened:
+
+| Code | Meaning |
+|---|---|
+| 0 | Done (also `-Inspect` and `-WhatIf`) |
+| 1 | Unexpected error, or a parameter PowerShell could not bind (no result file); run `-Inspect` |
+| 2 | Invalid arguments, or `uninstall-all.ps1` without `-Yes`; nothing changed |
+| 10 | AutoCAD is running; close it, nothing changed |
+| 11 | Blocked by the machine (machine-wide copy, foreign folder, two data roots); nothing changed |
+| 20 | The setup ZIP is damaged or incomplete; nothing changed |
+| 30 | No AutoCAD year to install, or `-Years` names a year this package does not ship; nothing changed |
+| 40 | Partly done; see the result file |
+| 50 | Failed and rolled back; nothing changed |
+| 60 | Failed and the rollback was incomplete; see the result file |
+
+The same flow for agents is in `AGENTS.md` inside the Setup ZIP.
 
 ## Upgrade
 
@@ -44,7 +63,7 @@ The server path stays `%LOCALAPPDATA%\Bimwright\dwg-mcp\server\current\dwg-mcp.e
 
 Run `uninstall.ps1` from the Setup ZIP to remove the AutoCAD bundle, server copies, discovery files, and caches under `%LOCALAPPDATA%\Bimwright\dwg-mcp\`. User settings, config, logs, and captures are preserved unless you pass `-Purge`.
 
-`uninstall.ps1` does not edit MCP client configs. Remove the `dwg-mcp` entry yourself, or run `install.ps1 -Uninstall -Client <names>` first.
+`uninstall.ps1` (same as `uninstall-all.ps1`) also removes the `dwg-mcp` entry from every MCP client that has one, Claude Desktop included; other entries stay. It asks for nothing: without `-Yes` it prints the plan and changes nothing. `install.ps1 -Uninstall` removes only the plug-in and keeps the server, so client entries keep working; `-Uninstall -Years 2024` removes only that year.
 
 ## NuGet (Gateway Only)
 

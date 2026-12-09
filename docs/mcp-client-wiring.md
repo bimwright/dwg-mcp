@@ -47,11 +47,12 @@ Use this entry in `.mcp.json`, Claude Desktop (`claude_desktop_config.json`), An
 
 ## Installer `-Client` Wiring
 
-When running `install.ps1`, pass `-Client <names>` to preview (`-WhatIf`) and wire supported clients automatically, or `-Client none` to keep client configs untouched. Check the `Client :` summary lines in installer output.
+`install.ps1` changes a client config only when you name the client: `-Client <names>`, or `-Client all` for every detected client. Without `-Client` it changes no client config and reports the detected clients and the server path. Preview with `-WhatIf`; check the `Client :` summary lines or the `clients` list in the `-ResultPath` result.
 
-- Routes without a verified CLI recovery path (currently Grok) stop before replacement.
+- Grok is configured with `grok mcp add --scope user`; its `~/.grok/config.toml` is backed up and restored if the install fails. A detected client that cannot be configured is skipped and reported, and does not stop the install.
+- A project or local entry that may shadow the user entry is reported (`PROJECT_ENTRY_SHADOWS`) and never removed.
 - Existing Codex TOML entries receive command-only repoints so args, env, and unrelated tables stay intact.
-- For Claude Desktop, choose either direct config wiring or the optional `.mcpb` extension (see [docs/install.md](install.md)), not both.
+- Claude Desktop uses the optional `.mcpb` extension (see [docs/install.md](install.md)); `-Client claude-desktop` is refused.
 
 ## Session Target and Document Confirmation
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Installer (BW-INSTALL-001)
+
+- **Behavior change:** `install.ps1` no longer configures every detected MCP client by default. Without `-Client` it changes no client config and reports the detected clients and the server path; `-Client <names>` or `-Client all` configures them. `-Client claude-desktop` is refused (use the `.mcpb` extension).
+- Fix the install failing on any PC with Grok installed: the default client wiring reached `grok`, which had no config recovery path, and stopped the whole install with "Client grok has no verified config recovery path" (since 2.1.1). Grok is now configured with `grok mcp add --scope user` and `~/.grok/config.toml` is backed up and restored on failure; `-Client all` skips and reports a detected client it cannot configure instead of failing.
+- New `-Inspect` (report the machine state and the install plan, change nothing) and `-ResultPath <file>` (JSON result, schema `bimwright.install/v1`) on `install.ps1` and `uninstall-all.ps1`, with fixed exit codes: 0 ok, 1 error, 2 invalid arguments, 10 AutoCAD running, 11 blocked, 20 package invalid, 30 no compatible AutoCAD year, 40 partial, 50 failed and rolled back, 60 needs repair.
+- `-Years` naming a year the package does not ship now stops with exit 30 before any change; an install with no AutoCAD year to install stops with exit 30 instead of installing only the server.
+- `install.ps1 -Uninstall -Years <years>` removes only those years and keeps the others.
+- `uninstall-all.ps1` never prompts: without `-Yes` it prints the plan and exits 2. With `-Yes` it also removes the `dwg-mcp` entry from every MCP client that has one.
+- Claude Code and Grok are configured at user scope only; a project or local entry is reported (`PROJECT_ENTRY_SHADOWS`) and no longer removed.
+- The install writes a receipt (`server\current\manifest.json`) so the next run reports the installed version. The Setup ZIP ships `AGENTS.md` (the install flow for AI agents) and `install-contract.ps1`; `manifest.json` adds `packedYears`/`supportedYears`.
+- New `tests/installer/InstallerContract.Tests.ps1` runs the installer as a real process in an isolated profile on Windows PowerShell 5.1 and PowerShell 7.
+
 ## 2.5.3 — 2026-12-09
 
 ### Fixes

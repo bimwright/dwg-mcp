@@ -82,8 +82,10 @@ Check the current version of AutoCAD in this PC and install the BIMwright dwg-mc
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -WhatIf
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Client claude,codex
 ```
+
+`-Client` names the MCP clients to configure; without it no client config changes.
 
 3. **Or install from source:** clone this repository, build, and run the local install script for your AutoCAD year:
 
