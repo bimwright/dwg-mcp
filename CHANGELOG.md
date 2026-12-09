@@ -2,6 +2,10 @@
 
 ## 2.5.3 — 2026-12-06
 
+### Fixes
+
+- Fix `dwg_send_code` failing on AutoCAD 2022–2024 with "The type initializer for 'PerTypeValues`1' threw an exception", even with `compile_only` (issue #37). The plug-in ships `System.Runtime.CompilerServices.Unsafe` 6.0.0.0 while `System.Memory` asks for 4.0.4.1, and AutoCAD has no binding redirect for it, so the script engine loaded only where AutoCAD itself provides 4.0.4.1 (AutoCAD 2024 does). The .NET Framework plug-ins now load their own copy of the script engine's dependencies when such a bind fails, if it is the same assembly at the requested version or newer. AutoCAD 2025–2027 were not affected. A script engine failure now reports the whole exception chain, including the assembly that could not be loaded, and a failure while loading the engine no longer escapes as a bare error message.
+
 ### Security and transport hardening
 
 - **Path policy hardening (`ExportPathPolicy`, `dwg_inspect_lisp`, `dwg_attach_image`, `dwg_insert_block`, `BoundedLogFile`):** reject UNC (`\\server\share`), device/extended (`\\?\`, `\\.\`), wildcard and NTFS Alternate Data Stream paths, reject symlinks and directory junctions (including direct junction paths in `BoundedLogFile.RefuseLink`), resolve 8.3 short names and subst drives, re-reject UNC paths and mapped `DriveType.Network` drives after canonical resolution, and block writes to protected directories (`%LOCALAPPDATA%\Bimwright`, Autodesk ApplicationPlugins, Startup, Windows, Program Files, `.ssh`, and MCP client config directories). Fix repository-root detection in git worktrees (`.git` file) and boundary prefix matching. Validate `dwg_inspect_lisp` read paths (`.lsp`/`.fas`/`.vlx`/`.mnl`), validate `dwg_insert_block` `block_path` (`.dwg`) before probing the filesystem, and refuse ADS/reparse points in `dwg_attach_image`.

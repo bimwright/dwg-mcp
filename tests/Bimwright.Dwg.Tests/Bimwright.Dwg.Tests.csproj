@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\server\Bimwright.Dwg.Server.csproj" />
     <ProjectReference Include="..\..\src\scripting\Bimwright.Dwg.Scripting.csproj" />
     <ProjectReference Include="..\Bimwright.Dwg.Scripting.Probe\Bimwright.Dwg.Scripting.Probe.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Bimwright.Dwg.Scripting.Net48Probe\Bimwright.Dwg.Scripting.Net48Probe.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
   </ItemGroup>
   <!-- Include shared source that doesn't depend on AutoCAD API -->
   <ItemGroup>
@@ -95,6 +96,8 @@
   <ItemGroup>
     <Compile Include="..\..\src\shared\Handlers\SendCodeHandler.cs" LinkBase="Shared\Handlers" />
     <Compile Include="..\..\src\shared\Scripting\SendCodeAssemblyLoader.cs" LinkBase="Shared\Scripting" />
+    <Compile Include="..\..\src\shared\Scripting\ScriptExceptionText.cs" LinkBase="Shared\Scripting" />
+    <Compile Include="..\..\src\shared\Scripting\PrivateDependencyResolver.cs" LinkBase="Shared\Scripting" />
     <Compile Include="..\..\src\shared\Handlers\DrawingProfileHandler.cs" LinkBase="Shared\Handlers" />
     <Compile Include="..\..\src\shared\Handlers\ListLayersHandler.cs" LinkBase="Shared\Handlers" />
     <Compile Include="..\..\src\shared\Cad\CadLayerService.cs" LinkBase="Shared\Cad" />
@@ -126,6 +129,8 @@
   <Target Name="CopyScriptingProbe" AfterTargets="Build">
     <ItemGroup><ScriptingProbeFiles Include="../Bimwright.Dwg.Scripting.Probe/bin/$(Configuration)/net8.0/**/*" /></ItemGroup>
     <Copy SourceFiles="@(ScriptingProbeFiles)" DestinationFiles="@(ScriptingProbeFiles->'$(OutDir)script-probe/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <ItemGroup><Net48ProbeFiles Include="../Bimwright.Dwg.Scripting.Net48Probe/bin/$(Configuration)/net48/**/*" /></ItemGroup>
+    <Copy SourceFiles="@(Net48ProbeFiles)" DestinationFiles="@(Net48ProbeFiles->'$(OutDir)script-probe-net48/%(RecursiveDir)%(Filename)%(Extension)')" />
   </Target>
   <Import Project="..\..\src\shared\Localization\Catalog\Catalog.props" />
 </Project>

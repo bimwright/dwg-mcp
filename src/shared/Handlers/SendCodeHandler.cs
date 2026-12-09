@@ -6,9 +6,7 @@ using Bimwright.Dwg.Plugin;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
-#if ACAD2025_OR_GREATER
 using Bimwright.Dwg.Plugin.Scripting;
-#endif
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
@@ -60,11 +58,20 @@ namespace Bimwright.Dwg.Plugin.Handlers
             }
             catch (ArgumentException ex) { return CommandResult.Fail(ex.Message); }
 
-#if ACAD2025_OR_GREATER
-            var validationError = Runtime.Value.Validate(code);
-#else
-            var validationError = Bimwright.Dwg.Scripting.ScriptEngine.Validate(code);
+#if NETFRAMEWORK
+            PrivateDependencyResolver.Register(Path.GetDirectoryName(typeof(SendCodeHandler).Assembly.Location));
 #endif
+            string validationError;
+            try
+            {
+#if ACAD2025_OR_GREATER
+                validationError = Runtime.Value.Validate(code);
+#else
+                validationError = Bimwright.Dwg.Scripting.ScriptEngine.Validate(code);
+#endif
+            }
+            // The first Roslyn call also loads the compiler: report the whole chain (issue #37).
+            catch (Exception ex) { return CommandResult.Fail(ErrorSanitizer.Sanitize(ScriptExceptionText.Describe(ex))); }
             if (validationError != null) return CommandResult.Fail(validationError);
 
             Globals globals = data == null ? new Globals() : new GlobalsWithData { data = data };
@@ -168,11 +175,10 @@ namespace Bimwright.Dwg.Plugin.Handlers
             catch (OperationCanceledException) { return CommandResult.Fail("execution cancelled after 30s"); }
             catch (Exception ex)
             {
-                var inner = ex is AggregateException && ex.InnerException != null ? ex.InnerException : ex;
                 payload = payload ?? new System.Collections.Generic.Dictionary<string, object>();
                 payload["ok"] = false;
                 payload["result"] = null;
-                payload["error"] = ErrorSanitizer.Sanitize(inner.GetType().Name + ": " + inner.Message);
+                payload["error"] = ErrorSanitizer.Sanitize(ScriptExceptionText.Describe(ex));
                 if (taskV1) payload["_task"] = new System.Collections.Generic.Dictionary<string, object> { ["contract"] = ScriptTaskContract.TaskV1, ["status"] = "not_reported" };
             }
             finally { Console.SetOut(originalOut); }
