@@ -230,6 +230,8 @@ namespace Bimwright.Dwg.Tests
                 Assert.False(string.IsNullOrEmpty(client.ServerInstructions));
                 Assert.True(Encoding.UTF8.GetByteCount(client.ServerInstructions) <= 2048);
                 Assert.EndsWith(ServerInstructions.SafetyAndPermissions, client.ServerInstructions, StringComparison.Ordinal);
+                // FB-GW-04: the exact feedback line reaches the client.
+                Assert.Single(client.ServerInstructions.Split('\n'), line => line == ServerInstructionsTests.FeedbackLine);
 
                 var tools = await client.ListToolsAsync(cancellationToken: deadline.Token);
                 Assert.Contains("dwg_probe_client_name", tools.Select(t => t.Name));

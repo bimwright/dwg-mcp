@@ -17,6 +17,9 @@ namespace Bimwright.Dwg.Tests
         private const int MaxToolDescriptionChars = 4096;
         private const int MaxParameterDescriptionBytes = 2048;
 
+        // FB-GW-04: the exact feedback line every instructions composition must carry (literal, not the production constant).
+        internal const string FeedbackLine = "Problems or feedback: https://bimwright.dev/feedback";
+
         private static readonly (string Name, string Description, MethodInfo Method)[] AllToolMethods =
             typeof(QueryTools).Assembly.GetTypes()
                 .Where(type => type.GetCustomAttribute<McpServerToolTypeAttribute>() != null)
@@ -97,6 +100,20 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(0, positions[0]);
             Assert.All(positions, position => Assert.True(position >= 0));
             Assert.Equal(positions.OrderBy(position => position), positions);
+        }
+
+        // FB-GW-04 (BW-FB-001, FB-GW-01): one descriptive feedback line, after the tool index and before the safety block.
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Instructions_carry_exactly_the_feedback_line_before_safety_FB_GW_04(bool reporting)
+        {
+            var text = ServerInstructions.Compose(reporting);
+            Assert.Single(text.Split('\n'), line => line == FeedbackLine);
+            Assert.Equal(text.IndexOf("bimwright.dev", StringComparison.Ordinal), text.LastIndexOf("bimwright.dev", StringComparison.Ordinal));
+            var feedback = text.IndexOf(FeedbackLine, StringComparison.Ordinal);
+            Assert.True(text.IndexOf(ServerInstructions.ToolIndex, StringComparison.Ordinal) < feedback);
+            Assert.True(feedback < text.IndexOf(ServerInstructions.SafetyAndPermissions, StringComparison.Ordinal));
         }
 
         [Fact]

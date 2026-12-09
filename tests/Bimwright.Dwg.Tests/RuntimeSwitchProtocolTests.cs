@@ -83,6 +83,8 @@ namespace Bimwright.Dwg.Tests
                 // INSTR-MAX-2KB, INSTR-SAFETY-BLOCK (FC-SRV-06), INSTR-MOVE-TO-TOOL, TOOL-ALWAYSLOAD on the wire for every flag combo.
                 Assert.True(Encoding.UTF8.GetByteCount(instructions) <= 2048, $"{Encoding.UTF8.GetByteCount(instructions)} bytes for '{flags}'.");
                 Assert.EndsWith(ServerInstructions.SafetyAndPermissions, instructions, StringComparison.Ordinal);
+                // FB-GW-04: the exact feedback line is on the wire for every flag combo.
+                Assert.Single(instructions.Split('\n'), line => line == ServerInstructionsTests.FeedbackLine);
                 Assert.Contains("Use only registered tools", instructions, StringComparison.Ordinal);
                 if (!names.Contains("dwg_switch_target"))
                     Assert.Contains("If switching is unavailable, start reads with --target pid:<PID>", instructions, StringComparison.Ordinal);
@@ -257,6 +259,8 @@ namespace Bimwright.Dwg.Tests
                 Assert.False(string.IsNullOrEmpty(instructions));
                 Assert.True(Encoding.UTF8.GetByteCount(instructions) <= 2048);
                 Assert.EndsWith(ServerInstructions.SafetyAndPermissions, instructions, StringComparison.Ordinal);
+                // FB-GW-04: the exact feedback line is delivered via server/discover too.
+                Assert.Single(instructions.Split('\n'), line => line == ServerInstructionsTests.FeedbackLine);
 
                 var listed = await Request(process, 2, "tools/list", new JObject { ["_meta"] = modernMeta });
                 var wireTools = (JArray)listed["result"]["tools"];
