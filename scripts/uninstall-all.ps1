@@ -64,6 +64,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'install-contract.ps1')
 $script:bwResult = New-BwInstallResult 'dwg-mcp' 'uninstall-all'
 trap { Complete-BwInstallFailure $_ $ResultPath }
+Assert-BwResultPathOutside $PSScriptRoot
 
 $script:handled = @()
 $script:skipped = @()
@@ -114,11 +115,13 @@ function Invoke-Step1-Plugin {
             foreach ($item in @($step.clients)) { Add-BwResultItem 'clients' $item }
             foreach ($item in @($step.warnings)) { Add-BwResultItem 'warnings' $item }
             foreach ($item in @($step.errors)) { Add-BwResultItem 'errors' $item }
+            foreach ($item in @($step.next_steps)) { Add-BwNextStep ([string]$item.code) ([string]$item.detail) }
         }
         if ($code -eq 10) { throw (New-BwInstallError 'host_running' 'HOST_RUNNING' 'AutoCAD running. Close every AutoCAD window, then run uninstall-all.ps1 again; nothing was removed.') }
-        if ($code -ne 0) { throw "install.ps1 -Uninstall exited with code $code" }
+        # 40: the plug-in is gone but a client entry could not be removed.
+        if ($code -ne 0 -and $code -ne 40) { throw "install.ps1 -Uninstall exited with code $code" }
         $script:handled += 'step1-plugin'
-        $script:handled += 'step3-clients'
+        if ($code -eq 40) { $script:failed += 'step3-clients' } else { $script:handled += 'step3-clients' }
     } catch {
         if ((Get-BwErrorOutcome $_.Exception) -eq 'host_running') { throw }
         Write-Warning ("[step1] plugin uninstall failed: {0}" -f $_.Exception.Message)
@@ -276,13 +279,18 @@ $script:dataKept = @()
 $dataRoot = Join-Path $env:LOCALAPPDATA 'Bimwright\dwg-mcp'
 $serverExe = Join-Path $dataRoot 'server\current\dwg-mcp.exe'
 Set-BwResultField 'mcp_entry' ([ordered]@{ command = $serverExe; args = @() })
-if (-not (Confirm-Sweep $planned)) {
-    Write-Host "Not confirmed: nothing was removed. Run again with -Yes to remove the items above, or -WhatIf to preview."
-    Add-BwResultItem 'errors' ([ordered]@{ code = 'CONFIRMATION_REQUIRED'; message = 'Run uninstall-all.ps1 with -Yes to remove dwg-mcp; nothing was removed.' })
-    Complete-BwInstall 'invalid_arguments' $ResultPath
+# Without -Yes the sweep runs as -WhatIf, so the result file carries the plan
+# (IC-PAR-03), and the run ends with exit 2.
+$planOnly = -not (Confirm-Sweep $planned)
+if ($planOnly) {
+    Write-Host "Not confirmed: nothing is removed. Run again with -Yes to remove the items above."
+    $WhatIfPreference = $true
 }
-if (-not $WhatIfPreference -and @(Get-Process -Name acad -ErrorAction SilentlyContinue).Count) {
-    throw (New-BwInstallError 'host_running' 'HOST_RUNNING' 'AutoCAD running. Close every AutoCAD window, then run uninstall-all.ps1 again; nothing was removed.')
+$hostRunning = @(Get-Process -Name acad -ErrorAction SilentlyContinue).Count -gt 0
+Set-BwResultField 'host' ([ordered]@{ app = 'AutoCAD'; process = 'acad'; running = $hostRunning; years_detected = @(); years_selected = @() })
+if ($hostRunning) {
+    Add-BwNextStep 'CLOSE_HOST' 'Close every AutoCAD window, then run uninstall-all.ps1 again.'
+    if (-not $WhatIfPreference) { throw (New-BwInstallError 'host_running' 'HOST_RUNNING' 'AutoCAD running. Close every AutoCAD window, then run uninstall-all.ps1 again; nothing was removed.') }
 }
 
 try {
@@ -316,4 +324,8 @@ Set-BwResultField 'data' ([ordered]@{ root = $dataRoot
     remaining = @($script:dataKept) })
 if ($script:serverInUse.Count) { Add-BwNextStep 'RESTART_CLIENT' 'Close the MCP clients that still run dwg-mcp, then run uninstall-all.ps1 again.' }
 if (-not $WhatIfPreference) { Add-BwNextStep 'RESTART_HOST' 'Restart AutoCAD so it stops loading dwg-mcp.' }
+if ($planOnly) {
+    Add-BwResultItem 'errors' ([ordered]@{ code = 'CONFIRMATION_REQUIRED'; message = 'Run uninstall-all.ps1 with -Yes to remove dwg-mcp; nothing was removed. The planned actions are listed in this result.' })
+    Complete-BwInstall 'invalid_arguments' $ResultPath
+}
 Complete-BwInstall $(if ($script:failed.Count -gt 0) { 'partial' } else { 'ok' }) $ResultPath

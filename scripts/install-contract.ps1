@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# Shared installer contract helpers (BW-INSTALL-001 v1.2). Keep this file
+# Shared installer contract helpers (BW-INSTALL-001 v1.4). Keep this file
 # byte-identical in rvt-mcp, dwg-mcp, nwd-mcp and ipt-mcp.
 #
 # install.ps1 and uninstall-all.ps1 build one result object while they run and
@@ -44,6 +44,18 @@ function New-BwInstallError([string]$Outcome, [string]$Code, [string]$Message) {
     $exception.Data['BwOutcome'] = $Outcome
     $exception.Data['BwCode'] = $Code
     return $exception
+}
+
+# A result file inside the setup folder is an unlisted file there, so the next
+# install would stop with exit 20 (IC-PAR-02). Refuse it with exit 2 and write
+# no file: the trap reads the cleared script-level $ResultPath.
+function Assert-BwResultPathOutside([string]$Root) {
+    if (-not $script:ResultPath -or -not $Root) { return }
+    $full = [IO.Path]::GetFullPath($script:ResultPath)
+    $prefix = [IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
+    if (-not $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return }
+    $script:ResultPath = $null
+    throw (New-BwInstallError 'invalid_arguments' 'RESULT_PATH_IN_SETUP' "-ResultPath $full is inside the setup folder $Root; a file there makes the next install fail its package check. Write the result outside it, for example to %TEMP%. Nothing was changed.")
 }
 
 function Get-BwErrorOutcome($Exception) {

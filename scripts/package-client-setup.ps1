@@ -113,7 +113,7 @@ Copy-Item (Join-Path $RepoRoot 'scripts\install.ps1') (Join-Path $stageRoot 'ins
 Copy-Item (Join-Path $RepoRoot 'scripts\install-contract.ps1') (Join-Path $stageRoot 'install-contract.ps1') -Force
 Copy-Item (Join-Path $RepoRoot 'scripts\plugin-payload.ps1') (Join-Path $stageRoot 'plugin-payload.ps1') -Force
 Copy-Item (Join-Path $RepoRoot 'scripts\setup-validation.ps1') (Join-Path $stageRoot 'setup-validation.ps1') -Force
-Copy-Item (Join-Path $RepoRoot 'scripts\uninstall-all.ps1') (Join-Path $stageRoot 'uninstall.ps1') -Force
+Copy-Item (Join-Path $RepoRoot 'scripts\uninstall.ps1') (Join-Path $stageRoot 'uninstall.ps1') -Force
 Copy-Item (Join-Path $RepoRoot 'scripts\uninstall-all.ps1') (Join-Path $stageRoot 'uninstall-all.ps1') -Force
 Copy-Item (Join-Path $RepoRoot 'README.md') (Join-Path $stageRoot 'README.md') -Force
 Copy-Item (Join-Path $RepoRoot 'scripts\setup-AGENTS.md') (Join-Path $stageRoot 'AGENTS.md') -Force
