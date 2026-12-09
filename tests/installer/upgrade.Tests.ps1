@@ -379,7 +379,7 @@ try {
     Test 'Foreign install roots and unsupported CLI recovery stop before replacement' {
         New-Fixture; Remove-Item -LiteralPath (Join-Path $script:ServerInstallRoot 'dwg-mcp.exe'); Put (Join-Path $script:ServerInstallRoot 'personal.txt') 'keep'
         $before=Tree (Join-Path $script:caseRoot 'profile'); $null=Throws {Invoke-FixtureInstall} 'no recognized'; Assert ((Tree (Join-Path $script:caseRoot 'profile')) -ceq $before) 'Touched foreign server root'
-        New-Fixture; $script:Client=@('grok'); $before=Tree (Join-Path $script:caseRoot 'profile'); $null=Throws {Invoke-FixtureInstall} 'no verified config recovery path'; Assert ((Tree (Join-Path $script:caseRoot 'profile')) -ceq $before) 'Unsupported CLI mutated install'
+        New-Fixture; $script:Client=@('grok'); $before=Tree (Join-Path $script:caseRoot 'profile'); $null=Throws {Invoke-FixtureInstall} 'CLI not on PATH'; Assert ((Tree (Join-Path $script:caseRoot 'profile')) -ceq $before) 'Unsupported CLI mutated install'
     }
     Test 'Codex command-only repoint and rollback preserve TOML args/env/comments/other tables' {
         New-Fixture; $path=Join-Path $script:caseRoot 'codex/config.toml'
