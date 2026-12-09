@@ -336,6 +336,13 @@ function New-InstallParent([string]$Directory) {
     for ($i = $created.Count - 1; $i -ge 0; $i--) { $script:installChanges.Add([pscustomobject]@{Kind='CreatedDir'; Path=$created[$i]; Backup=$null}) }
 }
 
+# Uninstall has no transaction: a locked file must not stop the run half way.
+# Record it; the result reports the year as failed and the run as partial.
+function Remove-UninstallPath([string]$Path) {
+    try { Remove-Item -LiteralPath $Path -Recurse -Force }
+    catch { Add-BwResultItem 'errors' ([ordered]@{ code = 'REMOVE_FAILED'; message = "Could not fully remove ${Path}: $($_.Exception.Message)" }) }
+}
+
 function Move-ToRollback([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
     Assert-SetupPlainPath $full
@@ -1791,7 +1798,7 @@ try {
         $keepYears = @($script:managedBefore | Where-Object { $Years -notcontains $_ })
         foreach ($year in @($script:managedBefore | Where-Object { $Years -contains $_ })) {
             $yearDir = Join-Path $bundleTargetRoot "Contents\$year"
-            if ($PSCmdlet.ShouldProcess($yearDir, 'Remove dwg-mcp plug-in for one AutoCAD year')) { Remove-Item -LiteralPath $yearDir -Recurse -Force }
+            if ($PSCmdlet.ShouldProcess($yearDir, 'Remove dwg-mcp plug-in for one AutoCAD year')) { Remove-UninstallPath $yearDir }
         }
         $bundleManifest = Join-Path $bundleTargetRoot 'PackageContents.xml'
         if ($PSCmdlet.ShouldProcess($bundleManifest, 'Rewrite PackageContents.xml for the remaining years')) {
@@ -1804,7 +1811,7 @@ try {
     } elseif ($Uninstall) {
         $targets = @($bundleTargetRoot) + $duplicates | Where-Object { Test-Path -LiteralPath $_ }
         foreach ($item in $targets) {
-            if ($PSCmdlet.ShouldProcess($item, 'Remove dwg-mcp plugin bundle')) { Remove-Item -LiteralPath $item -Recurse -Force }
+            if ($PSCmdlet.ShouldProcess($item, 'Remove dwg-mcp plugin bundle')) { Remove-UninstallPath $item }
         }
         foreach ($item in $duplicates) { $removedDuplicates += (Split-Path -Leaf $item) }
         if ($targets.Count) {
@@ -1992,7 +1999,11 @@ if ($script:bwResult) {
     if ($Uninstall) {
         foreach ($year in $script:managedBefore) {
             $removed = -not $uninstallYearsOnly -or $Years -contains $year
-            Add-BwResultItem 'plugins' ([ordered]@{ year = $year; path = (Join-Path $bundleTargetRoot "Contents\$year"); action = $(if ($removed) { 'removed' } else { 'unchanged' }); reason = $null })
+            # A year folder still there after the removal is partly removed (IC-UNI-03).
+            $left = $removed -and -not $WhatIfPreference -and (Test-Path -LiteralPath (Join-Path $bundleTargetRoot "Contents\$year"))
+            Add-BwResultItem 'plugins' ([ordered]@{ year = $year; path = (Join-Path $bundleTargetRoot "Contents\$year")
+                action = $(if ($left) { 'failed' } elseif ($removed) { 'removed' } else { 'unchanged' })
+                reason = $(if ($left) { 'some files could not be removed; close the programs using them and run again' } else { $null }) })
         }
         Set-BwResultField 'server' ([ordered]@{ path = $exe; action = 'unchanged'; smoke_test = 'not_run'; running = (Test-BwExecutableRunning $exe); old_copies = @() })
         Set-BwResultField 'data' ([ordered]@{ root = (Join-Path $env:LOCALAPPDATA 'Bimwright\dwg-mcp'); action = 'kept'; remaining = @() })
@@ -2015,6 +2026,8 @@ if ($script:bwResult) {
         $left = @($states | Where-Object { $_.has_entry })
         if ($left.Count) { Add-BwNextStep 'UNCONFIGURE_CLIENT' ("These clients still have a dwg-mcp entry: {0}" -f (($left | ForEach-Object { $_.id }) -join ', ')) }
     }
-    if (@($script:bwResult.clients | Where-Object { $_.action -eq 'failed' }).Count) { $outcome = 'partial' }
+    if (@($script:bwResult.clients | Where-Object { $_.action -eq 'failed' }).Count -or
+        @($script:bwResult.plugins | Where-Object { $_.action -eq 'failed' }).Count -or
+        @($script:bwResult.errors | Where-Object { $_.code -eq 'REMOVE_FAILED' }).Count) { $outcome = 'partial' }
 }
 Complete-BwInstall $outcome $ResultPath
