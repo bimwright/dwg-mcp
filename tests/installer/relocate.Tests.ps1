@@ -22,6 +22,7 @@ if ($env:USERPROFILE -ne $sandboxUserProfile -or $env:APPDATA -ne $sandboxAppDat
 }
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '../..')
 . (Join-Path $repoRoot 'scripts/setup-validation.ps1')
+. (Join-Path $repoRoot 'scripts/install-contract.ps1')
 $installer = Join-Path $repoRoot 'scripts\install.ps1'
 $uninstaller = Join-Path $repoRoot 'scripts\uninstall-all.ps1'
 foreach ($script in @($installer, $uninstaller)) {

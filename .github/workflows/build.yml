@@ -91,6 +91,9 @@ jobs:
       - name: Run installer upgrade and rollback tests
         run: ./tests/installer/upgrade.Tests.ps1 -ResultPath upgrade-tests.json
 
+      - name: Run installer contract tests (BW-INSTALL-001)
+        run: ./tests/installer/InstallerContract.Tests.ps1 -ResultPath installer-contract-tests.json
+
       - name: Upload installer test results
         if: always()
         uses: actions/upload-artifact@v7
@@ -98,6 +101,7 @@ jobs:
           name: installer-tests-${{ matrix.shell }}
           path: |
             installer-tests.json
+            installer-contract-tests.json
             plugin-payload-tests.json
             upgrade-tests.json
           if-no-files-found: warn

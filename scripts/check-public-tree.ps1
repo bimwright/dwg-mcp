@@ -14,6 +14,8 @@ $publicDocs = @(
     'docs/install.md', 'docs/mcp-client-wiring.md', 'docs/tools.md',
     'docs/configuration.md', 'docs/safety.md', 'docs/host-ui.md', 'docs/workflows.md',
     'docs/readme-contract.json',
+    # Ships in the Setup ZIP as AGENTS.md (the install flow for AI agents).
+    'scripts/setup-AGENTS.md',
     'lib/acad24/README.md', 'src/shared/assets/fonts/README.md',
     'src/server/Prompts/review_large_drawing.md', 'src/server/Prompts/translate_text.md'
 )
