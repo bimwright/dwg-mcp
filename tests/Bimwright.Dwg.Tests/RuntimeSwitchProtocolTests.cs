@@ -19,19 +19,19 @@ namespace Bimwright.Dwg.Tests
     public class RuntimeSwitchProtocolTests
     {
         [Theory]
-        [InlineData("", 54, true, true)]
-        [InlineData("--disable-send-code", 53, false, true)]
-        [InlineData("--read-only --enable-send-code", 23, false, false)]
-        [InlineData("--toolsets all", 78, true, true)]
-        [InlineData("--toolsets all --disable-send-code", 77, false, true)]
-        [InlineData("--toolsets all --read-only --enable-send-code", 29, false, false)]
-        [InlineData("--toolsets all --disable-toolbaker", 72, true, true)]
+        [InlineData("", 55, true, true)]
+        [InlineData("--disable-send-code", 54, false, true)]
+        [InlineData("--read-only --enable-send-code", 24, false, false)]
+        [InlineData("--toolsets all", 79, true, true)]
+        [InlineData("--toolsets all --disable-send-code", 78, false, true)]
+        [InlineData("--toolsets all --read-only --enable-send-code", 30, false, false)]
+        [InlineData("--toolsets all --disable-toolbaker", 73, true, true)]
         [InlineData("--toolsets query", 12, false, false)]
-        [InlineData("--toolsets meta", 15, true, true)]
+        [InlineData("--toolsets meta", 16, true, true)]
         [InlineData("--toolsets modify", 21, false, false)]
         [InlineData("--toolsets code", 2, true, true)]
-        [InlineData("--toolsets meta,code", 15, true, true)]
-        [InlineData("--toolsets meta --disable-send-code", 14, false, true)]
+        [InlineData("--toolsets meta,code", 16, true, true)]
+        [InlineData("--toolsets meta --disable-send-code", 15, false, true)]
         [InlineData("--toolsets code --disable-send-code", 1, false, true)]
         [InlineData("--toolsets view --read-only", 3, false, false)]
         [InlineData("--toolsets block --read-only", 2, false, false)]
@@ -83,6 +83,8 @@ namespace Bimwright.Dwg.Tests
                 // INSTR-MAX-2KB, INSTR-SAFETY-BLOCK (FC-SRV-06), INSTR-MOVE-TO-TOOL, TOOL-ALWAYSLOAD on the wire for every flag combo.
                 Assert.True(Encoding.UTF8.GetByteCount(instructions) <= 2048, $"{Encoding.UTF8.GetByteCount(instructions)} bytes for '{flags}'.");
                 Assert.EndsWith(ServerInstructions.SafetyAndPermissions, instructions, StringComparison.Ordinal);
+                // FB-GW-04: the exact feedback line is on the wire for every flag combo.
+                Assert.Single(instructions.Split('\n'), line => line == ServerInstructionsTests.FeedbackLine);
                 Assert.Contains("Use only registered tools", instructions, StringComparison.Ordinal);
                 if (!names.Contains("dwg_switch_target"))
                     Assert.Contains("If switching is unavailable, start reads with --target pid:<PID>", instructions, StringComparison.Ordinal);
@@ -195,6 +197,97 @@ namespace Bimwright.Dwg.Tests
                 await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
                 Assert.Equal(0, process.ExitCode);
                 Assert.Empty(Directory.GetFiles(root, "*.jsonl", SearchOption.AllDirectories));
+            }
+            finally
+            {
+                if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); }
+                await stderr;
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        // SDK-UPGRADE, SDK-OLD-AND-NEW-CLIENT, SDK-TOOLS-SNAPSHOT: server/discover (MCP 2026-07-28) delivers versions,
+        // serverInfo (_meta), tasks/skills extensions, <= 2 KB instructions ending with Safety & permissions, and tools/list metadata.
+        [Theory]
+        [InlineData("", 55)]
+        [InlineData("--read-only", 24)]
+        public async Task Server_discover_negotiates_2026_07_28_and_delivers_tools_over_stdio(string flags, int expectedCount)
+        {
+            var root = Path.Combine(Path.GetTempPath(), "dwg-discover-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var start = new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardInputEncoding = new UTF8Encoding(false),
+                StandardOutputEncoding = Encoding.UTF8
+            };
+            start.ArgumentList.Add(typeof(Program).Assembly.Location);
+            start.ArgumentList.Add("--config");
+            start.ArgumentList.Add(Path.Combine(root, "absent-config.json"));
+            start.ArgumentList.Add("--disable-call-log");
+            foreach (var flag in flags.Split(' ', StringSplitOptions.RemoveEmptyEntries)) start.ArgumentList.Add(flag);
+            foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("BIMWRIGHT_DWG_", StringComparison.OrdinalIgnoreCase)).ToArray())
+                start.Environment.Remove(key);
+            start.Environment["LOCALAPPDATA"] = root;
+            using var process = Process.Start(start);
+            var stderr = process.StandardError.ReadToEndAsync();
+            try
+            {
+                var modernMeta = new JObject
+                {
+                    ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+                    ["io.modelcontextprotocol/clientCapabilities"] = new JObject(),
+                    ["io.modelcontextprotocol/clientInfo"] = new JObject { ["name"] = "dwg-modern-smoke", ["version"] = "1.0.0" }
+                };
+
+                var discover = await Request(process, 1, "server/discover", new JObject { ["_meta"] = modernMeta });
+                var versions = ((JArray)discover["result"]["supportedVersions"]).Values<string>().ToArray();
+                Assert.Contains("2026-07-28", versions);
+                Assert.NotNull(discover["result"]?["capabilities"]?["tools"]);
+                var extensions = discover["result"]?["capabilities"]?["extensions"] as JObject;
+                Assert.NotNull(extensions?["io.modelcontextprotocol/tasks"]);
+                Assert.NotNull(extensions?["io.modelcontextprotocol/skills"]);
+
+                var serverInfo = discover["result"]?["_meta"]?["io.modelcontextprotocol/serverInfo"];
+                Assert.Equal("dwg-mcp", serverInfo?.Value<string>("name"));
+                Assert.Equal(Program.ServerInformationalVersion, serverInfo?.Value<string>("version"));
+
+                var instructions = discover["result"].Value<string>("instructions");
+                Assert.False(string.IsNullOrEmpty(instructions));
+                Assert.True(Encoding.UTF8.GetByteCount(instructions) <= 2048);
+                Assert.EndsWith(ServerInstructions.SafetyAndPermissions, instructions, StringComparison.Ordinal);
+                // FB-GW-04: the exact feedback line is delivered via server/discover too.
+                Assert.Single(instructions.Split('\n'), line => line == ServerInstructionsTests.FeedbackLine);
+
+                var listed = await Request(process, 2, "tools/list", new JObject { ["_meta"] = modernMeta });
+                var wireTools = (JArray)listed["result"]["tools"];
+                var names = wireTools.Select(t => t.Value<string>("name")).ToArray();
+                Assert.Equal(expectedCount, names.Length);
+                Assert.Contains("dwg_health", names);
+                Assert.Contains("dwg_get_workflow", names);
+                // SDK-TOOLS-SNAPSHOT: verify deterministic wire registration order against a second list call.
+                var listedAgain = await Request(process, 3, "tools/list", new JObject { ["_meta"] = modernMeta });
+                var namesAgain = ((JArray)listedAgain["result"]["tools"]).Select(t => t.Value<string>("name")).ToArray();
+                Assert.Equal(names, namesAgain);
+
+                var expectedAlwaysLoad = new[] { "dwg_health", "dwg_list_available_targets", "dwg_report_task_result", "dwg_switch_target" }
+                    .Where(names.Contains).ToArray();
+                foreach (var alwaysLoadKey in new[] { "anthropic/alwaysLoad", "antigravity/alwaysLoad" })
+                {
+                    var actualAlwaysLoad = wireTools
+                        .Where(t => t["_meta"]?[alwaysLoadKey] is { Type: JTokenType.Boolean } flag && flag.Value<bool>())
+                        .Select(t => t.Value<string>("name"))
+                        .OrderBy(n => n, StringComparer.Ordinal)
+                        .ToArray();
+                    Assert.Equal(expectedAlwaysLoad, actualAlwaysLoad);
+                }
+
+                process.StandardInput.Close();
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                Assert.Equal(0, process.ExitCode);
             }
             finally
             {

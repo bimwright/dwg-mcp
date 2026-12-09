@@ -14,7 +14,7 @@
   <a href="https://github.com/bimwright/dwg-mcp/actions/workflows/build.yml"><img src="https://github.com/bimwright/dwg-mcp/actions/workflows/build.yml/badge.svg" alt="build" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="license" /></a>
   <a href="#supported-versions"><img src="https://img.shields.io/badge/AutoCAD-2022--2027-186BFF" alt="AutoCAD 2022-2027" /></a>
-  <a href="#tools"><img src="https://img.shields.io/badge/MCP-78%20tools-6C47FF" alt="MCP 78 tools" /></a>
+  <a href="#tools"><img src="https://img.shields.io/badge/MCP-79%20tools-6C47FF" alt="MCP 79 tools" /></a>
   <a href="https://github.com/bimwright/dwg-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/bimwright/dwg-mcp" alt="latest release" /></a>
   <a href="https://bimwright.dev"><img src="https://img.shields.io/badge/website-bimwright.dev-0B5FFF" alt="website: bimwright.dev" /></a>
 </p>
@@ -32,8 +32,8 @@
 | Host application | Autodesk AutoCAD 2022-2027 (Windows) |
 | Architecture | .NET 10 MCP stdio server + in-process per-year AutoCAD plugin |
 | Local transport | Loopback TCP (2022-2024) and Named Pipe (2025-2027), token-authenticated |
-| Tool surface | 78 typed tools across 10 toolsets (54 bare default), plus C# scripting and ToolBaker |
-| Safety controls | `--read-only` mode (29 read-only tools), PID/document pinning, atomic batching, LISP blocked |
+| Tool surface | 79 typed tools across 10 toolsets (55 bare default), plus C# scripting and ToolBaker |
+| Safety controls | `--read-only` mode (30 read-only tools), PID/document pinning, atomic batching, LISP blocked |
 | MCP protocol | MCP stdio (Tools, Prompts, explicit permission annotations, response budgets) |
 | License | Apache-2.0 |
 
@@ -56,7 +56,7 @@
 
 *Native AutoCAD 2025 ISO A1 sheet (494 native entities: blocks with attributes, hatches, dimensions, native BOM table, and attached logo) generated via `dwg_send_code`, `dwg_attach_image`, and `dwg_capture_view_image`. Click to inspect at full resolution (`3308 x 2337`).*
 
-Verified across all 78 tools on AutoCAD 2025 ([benchmark record](docs/benchmarks/2026-11-23-autocad-2025.md)) and 220 production calls on construction drawings.
+Verified across 78 tools on AutoCAD 2025 ([benchmark record](docs/benchmarks/2026-11-23-autocad-2025.md)) and 220 production calls on construction drawings.
 
 Example prompts you can run immediately:
 
@@ -135,7 +135,7 @@ Release Setup ZIPs pack prebuilt plugins for all 6 AutoCAD years (`2022-2027`), 
 |---|---:|---:|---:|---|
 | `query` | Yes | 12 | 12 | `dwg_health`, `dwg_get_drawing_profile`, `dwg_query_entities`, `dwg_cluster_bands`, `dwg_inspect_lisp` |
 | `modify` | Yes | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_erase_entities` |
-| `meta` (`code`) | Yes | 8 | 15 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
+| `meta` (`code`) | Yes | 9 | 16 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
 | `view` | Yes | 3 | 6 | `dwg_zoom_extents`, `dwg_zoom_to_entity`, `dwg_capture_view_image`, `dwg_inspect_view_region`, `dwg_restore_view` |
 | `toolbaker` | Optional | 3 | 6 | `dwg_list_baked_tools`, `dwg_run_baked_tool`, `dwg_list_bake_suggestions`, `dwg_accept_bake_suggestion` |
 | `annotation` | Optional | 0 | 4 | `dwg_create_text`, `dwg_create_mtext`, `dwg_create_leader`, `dwg_create_table` |
@@ -144,7 +144,7 @@ Release Setup ZIPs pack prebuilt plugins for all 6 AutoCAD years (`2022-2027`), 
 | `export` | Optional | 0 | 1 | `dwg_export_dxf` |
 | `drawing` | Optional | 1 | 4 | `dwg_get_variables`, `dwg_set_system_variable`, `dwg_save_drawing`, `dwg_purge_drawing` |
 
-Bare startup enables 54 tools (23 read-only). `install.ps1` seeds `"toolsets": ["all"]` for all 78 tools (29 read-only under `--read-only`).
+Bare startup enables 55 tools (24 read-only). `install.ps1` seeds `"toolsets": ["all"]` for all 79 tools (30 read-only under `--read-only`).
 Complete tool catalog: [docs/tools.md](docs/tools.md). Benchmark: [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md).
 
 ## Safety and Permissions
@@ -153,7 +153,7 @@ Complete tool catalog: [docs/tools.md](docs/tools.md). Benchmark: [docs/benchmar
 - Explicit PID and active-document confirmation required before writes (`dwg_switch_target`).
 - `--read-only` strips all write and code-execution tools at registration time.
 - Third-party AutoLISP scripts carry a long history of unreviewed side effects and security risks, so `dwg_run_lisp` is always blocked. Use `dwg_inspect_lisp` to inspect legacy `.lsp` logic without running it, and let the agent re-implement workflows deliberately using typed tools or controlled, synchronous C# via `dwg_send_code` (`--disable-send-code`, `MCPDISABLECODE`).
-- Never approve broad `mcp__dwg-mcp__*` wildcards; use the test-verified 29-tool read-only allowlist in [docs/safety.md](docs/safety.md).
+- Never approve broad `mcp__dwg-mcp__*` wildcards; use the test-verified 30-tool read-only allowlist in [docs/safety.md](docs/safety.md).
 - Detailed security, auto mode, response budgets, and opt-in logging: [docs/safety.md](docs/safety.md) | [docs/configuration.md](docs/configuration.md).
 
 ## Documentation
@@ -164,13 +164,15 @@ Complete tool catalog: [docs/tools.md](docs/tools.md). Benchmark: [docs/benchmar
 | [AGENTS.md](AGENTS.md) | Agent installation and operating instructions |
 | [docs/install.md](docs/install.md) | Setup ZIP, upgrades, uninstall, NuGet, Claude Desktop MCPB, build from source |
 | [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Configuration for Claude, Antigravity, Codex, Grok Build, Pi, OpenCode, Devin, Kilo, Hermes, OpenClaw |
-| [docs/tools.md](docs/tools.md) | Full reference for all 78 MCP tools, spatial paging, and path policies |
+| [docs/tools.md](docs/tools.md) | Full reference for all 79 MCP tools, spatial paging, and path policies |
 | [docs/configuration.md](docs/configuration.md) | CLI flags, environment variables, response budgets, output artifacts, call logging |
 | [docs/safety.md](docs/safety.md) | Target pinning, read-only allowlist, permissions, C# scripting, LISP policy, health |
 | [docs/host-ui.md](docs/host-ui.md) | Activity toast, session history, Reports window, per-drawing change history |
 | [docs/workflows.md](docs/workflows.md) | Large drawing audit, safe edits, Unicode text rewriting, and smoke checklist |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | Public 78-tool benchmark on AutoCAD 2025 |
 | [CHANGELOG.md](CHANGELOG.md) | Version history and release notes |
+
+Problems or feedback: https://bimwright.dev/feedback
 
 ## The bimwright Family
 

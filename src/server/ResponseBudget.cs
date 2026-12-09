@@ -23,9 +23,22 @@ internal static class ResponseBudget
     internal static IMcpServerBuilder Register(IMcpServerBuilder mcp, DwgMcpConfig config)
         => mcp.WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, ct) =>
         {
-            var clientName = request.Server?.ClientInfo?.Name;
-            if (!string.IsNullOrWhiteSpace(clientName)) PluginClient.ClientName = clientName;
-            var result = await next(request, ct); // Execute exactly once, including writes.
+            // SDK-CLIENT-NAME / FC-TST-03: SDK 2.4.0 populates ClientInfo per request on 2026-07-28 and from
+            // initialize on legacy clients. Refresh PluginClient.ClientName and bind an AsyncLocal scope so
+            // concurrent MCP Tasks and varying callers never cross-contaminate toast branding.
+            var rawClientName = request.Server?.ClientInfo?.Name;
+            var normalizedClient = string.IsNullOrWhiteSpace(rawClientName) ? null : rawClientName;
+            PluginClient.ClientName = normalizedClient;
+            using var clientScope = PluginClient.BeginClientContext(normalizedClient);
+            CallToolResult result;
+            try
+            {
+                result = await next(request, ct); // Execute exactly once, including writes.
+            }
+            finally
+            {
+                DwgTaskContext.Current = null;
+            }
             ClientSandbox.MarkError(result);
             if (ChangeHistoryResponse.Applies(request.Params?.Name))
                 return ChangeHistoryResponse.FitFinal(result, ChangeHistoryResponse.RequestCap(request.Params, config));

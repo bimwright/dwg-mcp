@@ -26,6 +26,39 @@ namespace Bimwright.Dwg.Server
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
         private static readonly SemaphoreSlim Calls = new SemaphoreSlim(TransportFraming.MaxConnections);
         internal static volatile string ClientName;
+        private static readonly AsyncLocal<ClientContextBox> CurrentClientContext = new AsyncLocal<ClientContextBox>();
+
+        /// <summary>Test seam invoked inside the write gate immediately before dispatching a task-bound command.</summary>
+        internal Action BeforeWriteForTests { get; set; }
+
+        private sealed class ClientContextBox
+        {
+            public readonly string Name;
+            public ClientContextBox(string name) => Name = name;
+        }
+
+        private sealed class ClientContextScope : IDisposable
+        {
+            private readonly ClientContextBox _previous;
+            public ClientContextScope(ClientContextBox previous) => _previous = previous;
+            public void Dispose() => CurrentClientContext.Value = _previous;
+        }
+
+        internal static IDisposable BeginClientContext(string clientName)
+        {
+            var previous = CurrentClientContext.Value;
+            var normalized = string.IsNullOrWhiteSpace(clientName) ? null : clientName;
+            CurrentClientContext.Value = new ClientContextBox(normalized);
+            return new ClientContextScope(previous);
+        }
+
+        internal static string ResolveCurrentClientName()
+        {
+            var box = CurrentClientContext.Value;
+            if (box != null) return box.Name;
+            var fallback = ClientName;
+            return string.IsNullOrWhiteSpace(fallback) ? null : fallback;
+        }
 
         public PluginClient(Func<DiscoveryInfo> discoveryProvider) : this(discoveryProvider, null, null) { }
 
@@ -81,10 +114,13 @@ namespace Bimwright.Dwg.Server
         }
 
         public Task<McpResponse> SendAsync(string cmd, object parameters, string requestId = null)
-            => SendBoundAsync(cmd, parameters, requestId, null);
+            => SendBoundAsync(cmd, parameters, requestId, null, bindTask: true);
 
-        internal async Task<McpResponse> SendBoundAsync(string cmd, object parameters, string requestId, TargetCall pinned)
+        internal async Task<McpResponse> SendBoundAsync(string cmd, object parameters, string requestId, TargetCall pinned, bool bindTask = true)
         {
+            var taskCtx = bindTask ? DwgTaskContext.Current : null;
+            taskCtx?.ThrowIfPreDispatchCancelled();
+
             TimeSpan readTimeout;
             try
             {
@@ -93,7 +129,9 @@ namespace Bimwright.Dwg.Server
             }
             catch (Exception ex) { return Error(requestId, ex.Message); }
             if (!Calls.Wait(0)) return Error(requestId, "plugin connection limit reached; command was not sent.");
-            requestId = string.IsNullOrWhiteSpace(requestId) ? Guid.NewGuid().ToString("N") : requestId;
+            requestId = !string.IsNullOrWhiteSpace(requestId)
+                ? requestId
+                : (taskCtx?.TaskId ?? Guid.NewGuid().ToString("N"));
             try
             {
                 // Capture once before the first await. Discovery never redirects a bound call.
@@ -103,7 +141,7 @@ namespace Bimwright.Dwg.Server
                     if (cmd == "send_code" && ScriptInputContract.IsEnhanced(parameters as JToken ?? (parameters == null ? null : JToken.FromObject(parameters))))
                     {
                         var healthId = Guid.NewGuid().ToString("N");
-                        var health = await SendToAsync(call, "health", new JObject(), healthId, Timeout, true);
+                        var health = await SendToAsync(call, "health", new JObject(), healthId, Timeout, true, bindTask: false);
                         if (health?.Id != healthId || health.Ok != true ||
                             (health.Result as JObject)?.Value<int?>("script_inputs_version") != ScriptInputContract.Version)
                             return Error(requestId, "SCRIPT_INPUTS_UNSUPPORTED: the plugin did not confirm data/compile_only support. No script was sent or executed. Update gateway and plugin together.");
@@ -116,7 +154,7 @@ namespace Bimwright.Dwg.Server
                     if (cmd == "batch_execute" && BatchContract.IsAtomic(parameters as JToken ?? (parameters == null ? null : JToken.FromObject(parameters))))
                     {
                         var healthId = Guid.NewGuid().ToString("N");
-                        var health = await SendToAsync(call, "health", new JObject(), healthId, Timeout, true);
+                        var health = await SendToAsync(call, "health", new JObject(), healthId, Timeout, true, bindTask: false);
                         if (health?.Id != healthId || health.Ok != true ||
                             (health.Result as JObject)?.Value<int?>("atomic_batch_version") != BatchContract.AtomicVersion)
                             return Error(requestId, "ATOMIC_BATCH_UNSUPPORTED: the plugin did not confirm atomic batch support. No command was sent or executed. Update gateway and plugin together.");
@@ -129,7 +167,7 @@ namespace Bimwright.Dwg.Server
                         catch (ArgumentException ex) { return Error(requestId, ex.Message); }
 
                         var healthId = Guid.NewGuid().ToString("N");
-                        var health = await SendToAsync(call, "health", new JObject(), healthId, Timeout, true);
+                        var health = await SendToAsync(call, "health", new JObject(), healthId, Timeout, true, bindTask: false);
                         if (health?.Id != healthId || health.Ok != true
                             || (health.Result as JObject)?.Value<int?>("report_changes_version") != ReportChanges.Version)
                             return Error(requestId, "REPORT_HISTORY_UNSUPPORTED: the plugin did not confirm call reference support. No report was saved.");
@@ -137,8 +175,9 @@ namespace Bimwright.Dwg.Server
                         wire["changes"] = JObject.FromObject(new { calls = changes.Calls, pid = call.Discovery.Pid, process_start_utc = call.Discovery.ProcessStartUtc });
                         parameters = wire;
                     }
+                    taskCtx?.ThrowIfPreDispatchCancelled();
                     var capture = !ServerState.IsReadOnly && ServerState.Config?.EnableChangeHistoryOrDefault == true;
-                    var response = await SendToAsync(call, cmd, parameters, requestId, readTimeout, true, capture);
+                    var response = await SendToAsync(call, cmd, parameters, requestId, readTimeout, true, capture, bindTask: taskCtx != null);
                     ChangeHistoryCapture.Default.Complete(cmd, requestId, capture, response);
                     ReportCallReceipts.Default.Remember(cmd, ReportTools.GatewaySession, response);
                     if (ServerState.IsReadOnly && response?.Ok == false
@@ -146,6 +185,10 @@ namespace Bimwright.Dwg.Server
                             || response.Error?.StartsWith("TARGET_CHANGED:", StringComparison.Ordinal) == true))
                         response.Error += " " + _binding.Recovery(call);
                     return response;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch (InvalidOperationException ex) when (ex.Message.StartsWith("TARGET_", StringComparison.Ordinal)
                     || ex.Message.StartsWith("DOCUMENT_", StringComparison.Ordinal))
@@ -161,10 +204,11 @@ namespace Bimwright.Dwg.Server
         }
 
         private Task<McpResponse> SendToAsync(TargetCall call, string cmd, object parameters, string id, TimeSpan readTimeout, bool validate,
-            bool capture = false)
+            bool capture = false, bool bindTask = false)
         {
             var discovery = call.Discovery;
-            var clientName = ClientName;
+            var clientName = ResolveCurrentClientName();
+            var taskCtx = bindTask ? DwgTaskContext.Current : null;
             var config = ServerState.Config;
             JObject runtime = null;
             if (config != null && (config.ReadOnlyOrDefault || !config.EnableSendCodeOrDefault || !config.EnableToolbakerOrDefault || config.IsConfigCorrupt))
@@ -187,7 +231,17 @@ namespace Bimwright.Dwg.Server
             Func<Func<Task>, Task> write = async action =>
             {
                 await _writeGate.WaitAsync();
-                try { if (validate) _binding.Validate(call); await action(); }
+                try
+                {
+                    if (validate) _binding.Validate(call);
+                    if (taskCtx != null)
+                    {
+                        BeforeWriteForTests?.Invoke();
+                        if (!taskCtx.TryMarkDispatched(cmd, taskCtx.PreDispatchCancellationToken))
+                            throw new OperationCanceledException("Task cancelled before dispatch to AutoCAD.", taskCtx.PreDispatchCancellationToken);
+                    }
+                    await action();
+                }
                 finally { _writeGate.Release(); }
             };
             return string.Equals(discovery.Transport, "pipe", StringComparison.OrdinalIgnoreCase)

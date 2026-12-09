@@ -11,9 +11,9 @@
 
 Every tool except `dwg_send_code` declares explicit `ReadOnly`, `Destructive`, `Idempotent`, and `OpenWorld` hints.
 
-- Full mode (`--toolsets all`): **78 tools**.
-- Default read-only mode (`--read-only`): **23 tools**.
-- Full read-only mode (`--toolsets all --read-only`): **29 read-only tools** listed below.
+- Full mode (`--toolsets all`): **79 tools**.
+- Default read-only mode (`--read-only`): **24 tools**.
+- Full read-only mode (`--toolsets all --read-only`): **30 read-only tools** listed below.
 
 Use exact rules for the tools you intend to allow. Avoid broad `mcp__dwg-mcp__*` wildcards because they also permit drawing/file writes and arbitrary C# execution. `dwg_send_code` carries no annotations and is intentionally excluded from this read-only allowlist; any persistent approval must be an explicit user choice in your MCP client.
 
@@ -33,6 +33,7 @@ mcp__dwg-mcp__dwg_get_entity_properties
 mcp__dwg-mcp__dwg_get_report_history
 mcp__dwg-mcp__dwg_get_selected_texts
 mcp__dwg-mcp__dwg_get_variables
+mcp__dwg-mcp__dwg_get_workflow
 mcp__dwg-mcp__dwg_health
 mcp__dwg-mcp__dwg_inspect_lisp
 mcp__dwg-mcp__dwg_list_available_targets

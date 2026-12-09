@@ -14,7 +14,7 @@
   <a href="https://github.com/bimwright/dwg-mcp/actions/workflows/build.yml"><img src="https://github.com/bimwright/dwg-mcp/actions/workflows/build.yml/badge.svg" alt="build" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="license" /></a>
   <a href="#phiên-bản-hỗ-trợ"><img src="https://img.shields.io/badge/AutoCAD-2022--2027-186BFF" alt="AutoCAD 2022-2027" /></a>
-  <a href="#công-cụ"><img src="https://img.shields.io/badge/MCP-78%20tools-6C47FF" alt="MCP 78 tools" /></a>
+  <a href="#công-cụ"><img src="https://img.shields.io/badge/MCP-79%20tools-6C47FF" alt="MCP 79 tools" /></a>
   <a href="https://github.com/bimwright/dwg-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/bimwright/dwg-mcp" alt="latest release" /></a>
   <a href="https://bimwright.dev"><img src="https://img.shields.io/badge/website-bimwright.dev-0B5FFF" alt="website: bimwright.dev" /></a>
 </p>
@@ -32,8 +32,8 @@
 | Ứng dụng host | Autodesk AutoCAD 2022-2027 (Windows) |
 | Kiến trúc | MCP stdio server .NET 10 + plugin in-process theo từng năm AutoCAD |
 | Kênh cục bộ | Loopback TCP (2022-2024) và Named Pipe (2025-2027), xác thực bằng token |
-| Bề mặt công cụ | 78 công cụ có kiểu rõ ràng trên 10 toolset (54 mặc định), kèm C# scripting và ToolBaker |
-| Kiểm soát an toàn | Chế độ `--read-only` (29 công cụ chỉ đọc), ghim PID/bản vẽ, batch nguyên tử, chặn LISP |
+| Bề mặt công cụ | 79 công cụ có kiểu rõ ràng trên 10 toolset (55 mặc định), kèm C# scripting và ToolBaker |
+| Kiểm soát an toàn | Chế độ `--read-only` (30 công cụ chỉ đọc), ghim PID/bản vẽ, batch nguyên tử, chặn LISP |
 | Giao thức MCP | MCP stdio (Tools, Prompts, annotation phân quyền rõ ràng, ngân sách phản hồi) |
 | Giấy phép | Apache-2.0 |
 
@@ -56,7 +56,7 @@
 
 *Bản vẽ ISO A1 nguyên bản trên AutoCAD 2025 (494 đối tượng native: block có thuộc tính, hatch, dim, bảng BOM native và logo gắn ảnh) dựng qua `dwg_send_code`, `dwg_attach_image` và `dwg_capture_view_image`. Nhấn vào ảnh để xem độ phân giải gốc (`3308 x 2337`).*
 
-Đã kiểm chuẩn đủ 78 công cụ trên AutoCAD 2025 ([bảng benchmark](docs/benchmarks/2026-11-23-autocad-2025.md)) và 220 lượt chạy thực tế trên bản vẽ thi công.
+Đã kiểm chuẩn 78 công cụ trên AutoCAD 2025 ([bảng benchmark](docs/benchmarks/2026-11-23-autocad-2025.md)) và 220 lượt chạy thực tế trên bản vẽ thi công.
 
 Một vài câu lệnh bạn có thể thử ngay:
 
@@ -133,7 +133,7 @@ Gói Setup ZIP phát hành đóng gói sẵn plugin cho đủ cả 6 phiên bả
 |---|---:|---:|---:|---|
 | `query` | Có | 12 | 12 | `dwg_health`, `dwg_get_drawing_profile`, `dwg_query_entities`, `dwg_cluster_bands`, `dwg_inspect_lisp` |
 | `modify` | Có | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_erase_entities` |
-| `meta` (`code`) | Có | 8 | 15 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
+| `meta` (`code`) | Có | 9 | 16 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
 | `view` | Có | 3 | 6 | `dwg_zoom_extents`, `dwg_zoom_to_entity`, `dwg_capture_view_image`, `dwg_inspect_view_region`, `dwg_restore_view` |
 | `toolbaker` | Tùy chọn | 3 | 6 | `dwg_list_baked_tools`, `dwg_run_baked_tool`, `dwg_list_bake_suggestions`, `dwg_accept_bake_suggestion` |
 | `annotation` | Tùy chọn | 0 | 4 | `dwg_create_text`, `dwg_create_mtext`, `dwg_create_leader`, `dwg_create_table` |
@@ -142,8 +142,8 @@ Gói Setup ZIP phát hành đóng gói sẵn plugin cho đủ cả 6 phiên bả
 | `export` | Tùy chọn | 0 | 1 | `dwg_export_dxf` |
 | `drawing` | Tùy chọn | 1 | 4 | `dwg_get_variables`, `dwg_set_system_variable`, `dwg_save_drawing`, `dwg_purge_drawing` |
 
-Chạy mặc định bật 54 công cụ (23 công cụ chỉ đọc). `install.ps1` cài sẵn `"toolsets": ["all"]` với đủ 78 công cụ (29 công cụ chỉ đọc khi bật `--read-only`).
-Danh mục đầy đủ 78 công cụ: [docs/tools.md](docs/tools.md). Benchmark: [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md).
+Chạy mặc định bật 55 công cụ (24 công cụ chỉ đọc). `install.ps1` cài sẵn `"toolsets": ["all"]` với đủ 79 công cụ (30 công cụ chỉ đọc khi bật `--read-only`).
+Danh mục đầy đủ 79 công cụ: [docs/tools.md](docs/tools.md). Benchmark: [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md).
 
 ## An toàn và phân quyền
 
@@ -151,7 +151,7 @@ Danh mục đầy đủ 78 công cụ: [docs/tools.md](docs/tools.md). Benchmark
 - Bắt buộc xác nhận PID và bản vẽ đang mở trước khi ghi (`dwg_switch_target`).
 - Cờ `--read-only` gỡ bỏ toàn bộ công cụ ghi và thực thi mã ngay lúc đăng ký.
 - Các script AutoLISP do bên thứ ba tự viết trong quá khứ tiềm ẩn nhiều rủi ro bảo mật và tác dụng phụ khó kiểm soát, nên `dwg_run_lisp` luôn bị chặn hoàn toàn. Hãy dùng `dwg_inspect_lisp` để đọc tĩnh logic `.lsp` cũ mà không thực thi, rồi để AI agent viết lại có chủ đích bằng công cụ có kiểu hoặc C# đồng bộ có kiểm soát qua `dwg_send_code` (`--disable-send-code`, `MCPDISABLECODE`).
-- Không duyệt wildcard rộng `mcp__dwg-mcp__*`; hãy dùng đúng danh sách 29 công cụ chỉ đọc đã có test đối chiếu tại [docs/safety.md](docs/safety.md).
+- Không duyệt wildcard rộng `mcp__dwg-mcp__*`; hãy dùng đúng danh sách 30 công cụ chỉ đọc đã có test đối chiếu tại [docs/safety.md](docs/safety.md).
 - Chính sách chi tiết, auto mode, ngân sách phản hồi và nhật ký opt-in: [docs/safety.md](docs/safety.md) | [docs/configuration.md](docs/configuration.md).
 
 ## Tài liệu chi tiết
@@ -162,13 +162,15 @@ Danh mục đầy đủ 78 công cụ: [docs/tools.md](docs/tools.md). Benchmark
 | [AGENTS.md](AGENTS.md) | Hướng dẫn cài đặt và vận hành dành cho AI agent |
 | [docs/install.md](docs/install.md) | Setup ZIP, nâng cấp, gỡ cài, NuGet, Claude Desktop MCPB, build từ nguồn |
 | [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Cấu hình cho Claude, Antigravity, Codex, Grok Build, Pi, OpenCode, Devin, Kilo, Hermes, OpenClaw |
-| [docs/tools.md](docs/tools.md) | Danh mục đầy đủ 78 công cụ MCP, phân trang không gian và chính sách đường dẫn |
+| [docs/tools.md](docs/tools.md) | Danh mục đầy đủ 79 công cụ MCP, phân trang không gian và chính sách đường dẫn |
 | [docs/configuration.md](docs/configuration.md) | Cờ CLI, biến môi trường, ngân sách phản hồi, output artifact, nhật ký lời gọi |
 | [docs/safety.md](docs/safety.md) | Ghim target, danh sách allowlist chỉ đọc, phân quyền, C# scripting, LISP, health |
 | [docs/host-ui.md](docs/host-ui.md) | Activity toast, lịch sử phiên, cửa sổ Reports, lịch sử thay đổi theo bản vẽ |
 | [docs/workflows.md](docs/workflows.md) | Quy trình rà soát bản vẽ lớn, chỉnh sửa an toàn, chuẩn hóa text Unicode và smoke test |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | Benchmark công khai đủ 78 công cụ trên AutoCAD 2025 |
 | [CHANGELOG.md](CHANGELOG.md) | Lịch sử phiên bản và ghi chú phát hành |
+
+Sự cố hoặc góp ý: https://bimwright.dev/feedback
 
 ## Hệ sinh thái bimwright
 

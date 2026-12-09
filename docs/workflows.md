@@ -1,5 +1,7 @@
 # Workflows and Smoke Checklist
 
+Sections 1-3 are also bundled as MCP Skills (`dwg-review-large-drawing`, `dwg-safe-edit`, `dwg-translate-text`). A client without MCP Skills can read them with `dwg_get_workflow`.
+
 ## 1. Large Drawing Audit and Bounded Inspection
 
 Use the built-in MCP prompt `dwg_review_large_drawing`, or run these steps directly:

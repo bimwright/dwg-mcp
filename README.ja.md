@@ -14,7 +14,7 @@
   <a href="https://github.com/bimwright/dwg-mcp/actions/workflows/build.yml"><img src="https://github.com/bimwright/dwg-mcp/actions/workflows/build.yml/badge.svg" alt="build" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="license" /></a>
   <a href="#対応バージョン"><img src="https://img.shields.io/badge/AutoCAD-2022--2027-186BFF" alt="AutoCAD 2022-2027" /></a>
-  <a href="#ツール"><img src="https://img.shields.io/badge/MCP-78%20tools-6C47FF" alt="MCP 78 tools" /></a>
+  <a href="#ツール"><img src="https://img.shields.io/badge/MCP-79%20tools-6C47FF" alt="MCP 79 tools" /></a>
   <a href="https://github.com/bimwright/dwg-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/bimwright/dwg-mcp" alt="latest release" /></a>
   <a href="https://bimwright.dev"><img src="https://img.shields.io/badge/website-bimwright.dev-0B5FFF" alt="website: bimwright.dev" /></a>
 </p>
@@ -32,8 +32,8 @@
 | ホスト製品 | Autodesk AutoCAD 2022-2027 (Windows) |
 | アーキテクチャ | .NET 10 MCP stdio サーバー + 年次別インプロセス AutoCAD プラグイン |
 | ローカル通信 | ループバック TCP (2022-2024) / 名前付きパイプ (2025-2027)、トークン認証付き |
-| ツール構成 | 10 ツールセット計 78 ツール (素起動時 54 ツール)、C# スクリプトと ToolBaker 対応 |
-| 安全制御 | `--read-only` (29 読取専用ツール)、PID・図面固定、アトミックバッチ、LISP 実行禁止 |
+| ツール構成 | 10 ツールセット計 79 ツール (素起動時 55 ツール)、C# スクリプトと ToolBaker 対応 |
+| 安全制御 | `--read-only` (30 読取専用ツール)、PID・図面固定、アトミックバッチ、LISP 実行禁止 |
 | MCP プロトコル | MCP stdio (ツール、プロンプト、明示的な権限アノテーション、レスポンス予算制御) |
 | ライセンス | Apache-2.0 |
 
@@ -56,7 +56,7 @@
 
 *AutoCAD 2025 ネイティブ ISO A1 図面 (494 ネイティブエンティティ: 属性付きブロック、ハッチング、寸法、ネイティブ BOM 表、ロゴ画像) を `dwg_send_code`、`dwg_attach_image`、`dwg_capture_view_image` で作成。クリックでフル解像度 (`3308 x 2337`) を表示します。*
 
-AutoCAD 2025 で全 78 ツールのベンチマークを検証済み ([ベンチマーク記録](docs/benchmarks/2026-11-23-autocad-2025.md))、実務図面で 220 回の実行実績があります。
+AutoCAD 2025 で 78 ツールのベンチマークを検証済み ([ベンチマーク記録](docs/benchmarks/2026-11-23-autocad-2025.md))、実務図面で 220 回の実行実績があります。
 
 すぐ試せるプロンプト例:
 
@@ -133,7 +133,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 |---|---:|---:|---:|---|
 | `query` | はい | 12 | 12 | `dwg_health`, `dwg_get_drawing_profile`, `dwg_query_entities`, `dwg_cluster_bands`, `dwg_inspect_lisp` |
 | `modify` | はい | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_erase_entities` |
-| `meta` (`code`) | はい | 8 | 15 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
+| `meta` (`code`) | はい | 9 | 16 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
 | `view` | はい | 3 | 6 | `dwg_zoom_extents`, `dwg_zoom_to_entity`, `dwg_capture_view_image`, `dwg_inspect_view_region`, `dwg_restore_view` |
 | `toolbaker` | 任意 | 3 | 6 | `dwg_list_baked_tools`, `dwg_run_baked_tool`, `dwg_list_bake_suggestions`, `dwg_accept_bake_suggestion` |
 | `annotation` | 任意 | 0 | 4 | `dwg_create_text`, `dwg_create_mtext`, `dwg_create_leader`, `dwg_create_table` |
@@ -142,7 +142,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | `export` | 任意 | 0 | 1 | `dwg_export_dxf` |
 | `drawing` | 任意 | 1 | 4 | `dwg_get_variables`, `dwg_set_system_variable`, `dwg_save_drawing`, `dwg_purge_drawing` |
 
-素起動時は 54 ツール (読取専用 23 ツール)。`install.ps1` は `"toolsets": ["all"]` を設定し全 78 ツールを有効化します (`--read-only` では 29 ツール)。
+素起動時は 55 ツール (読取専用 24 ツール)。`install.ps1` は `"toolsets": ["all"]` を設定し全 79 ツールを有効化します (`--read-only` では 30 ツール)。
 全ツール一覧: [docs/tools.md](docs/tools.md)。ベンチマーク: [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md)。
 
 ## セキュリティと権限
@@ -151,7 +151,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 - 書き込み前に `dwg_switch_target` で PID とアクティブ図面の明示確認が必要です。
 - `--read-only` は登録時に全書き込み・スクリプト実行ツールを除外します。
 - 過去に第三者が作成した AutoLISP スクリプトには未検証の副作用やセキュリティリスクが多く存在するため、`dwg_run_lisp` は常時ブロックされます。旧 `.lsp` は `dwg_inspect_lisp` で実行せずに静的解析し、型付きツールまたは制御された同期 C# (`dwg_send_code`、`--disable-send-code` と `MCPDISABLECODE` で無効化可能) で AI エージェントが意図的に再実装する方針です。
-- 広範なワイルドカード `mcp__dwg-mcp__*` は許可せず、[docs/safety.md](docs/safety.md) のテスト検証済み 29 ツール読取専用許可リストを使用してください。
+- 広範なワイルドカード `mcp__dwg-mcp__*` は許可せず、[docs/safety.md](docs/safety.md) のテスト検証済み 30 ツール読取専用許可リストを使用してください。
 - 詳細ポリシー、自動モード、レスポンス予算、任意ログ: [docs/safety.md](docs/safety.md) | [docs/configuration.md](docs/configuration.md)。
 
 ## ドキュメント
@@ -162,13 +162,15 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | [AGENTS.md](AGENTS.md) | AI エージェント向け導入・運用ガイド |
 | [docs/install.md](docs/install.md) | Setup ZIP、更新、削除、NuGet、Claude Desktop MCPB、ソースビルド |
 | [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Claude、Antigravity、Codex、Grok Build、Pi、OpenCode、Devin、Kilo、Hermes、OpenClaw 設定 |
-| [docs/tools.md](docs/tools.md) | 全 78 ツール仕様、空間ページング、出力パスポリシー |
+| [docs/tools.md](docs/tools.md) | 全 79 ツール仕様、空間ページング、出力パスポリシー |
 | [docs/configuration.md](docs/configuration.md) | CLI オプション、環境変数、レスポンス予算、出力アーティファクト、ログ |
 | [docs/safety.md](docs/safety.md) | ターゲット固定、読取専用許可リスト、権限、C# スクリプト、LISP 制限、ヘルス確認 |
 | [docs/host-ui.md](docs/host-ui.md) | トースト通知、セッション履歴、レポート画面、図面別変更履歴 |
 | [docs/workflows.md](docs/workflows.md) | 大規模図面監査、安全編集、Unicode テキスト整形、スモークチェック |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | AutoCAD 2025 全 78 ツール公開ベンチマーク |
 | [CHANGELOG.md](CHANGELOG.md) | バージョン履歴とリリースノート |
+
+問題・フィードバック：<https://bimwright.dev/feedback>
 
 ## bimwright ファミリー
 

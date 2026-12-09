@@ -14,7 +14,7 @@
   <a href="https://github.com/bimwright/dwg-mcp/actions/workflows/build.yml"><img src="https://github.com/bimwright/dwg-mcp/actions/workflows/build.yml/badge.svg" alt="build" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="license" /></a>
   <a href="#支持版本"><img src="https://img.shields.io/badge/AutoCAD-2022--2027-186BFF" alt="AutoCAD 2022-2027" /></a>
-  <a href="#工具"><img src="https://img.shields.io/badge/MCP-78%20tools-6C47FF" alt="MCP 78 tools" /></a>
+  <a href="#工具"><img src="https://img.shields.io/badge/MCP-79%20tools-6C47FF" alt="MCP 79 tools" /></a>
   <a href="https://github.com/bimwright/dwg-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/bimwright/dwg-mcp" alt="latest release" /></a>
   <a href="https://bimwright.dev"><img src="https://img.shields.io/badge/website-bimwright.dev-0B5FFF" alt="website: bimwright.dev" /></a>
 </p>
@@ -32,8 +32,8 @@
 | 宿主应用 | Autodesk AutoCAD 2022-2027 (Windows) |
 | 架构 | .NET 10 MCP stdio 服务端 + 按年份编译的进程内 AutoCAD 插件 |
 | 本地传输 | 本地回环 TCP (2022-2024) 与命名管道 (2025-2027)，带会话令牌认证 |
-| 工具规模 | 10 个工具集共 78 个类型化工具 (裸启动默认 54 个)，附带 C# 脚本与 ToolBaker |
-| 安全控制 | `--read-only` 模式 (29 个只读工具)、PID 与文档锁定、原子批处理、禁用 LISP |
+| 工具规模 | 10 个工具集共 79 个类型化工具 (裸启动默认 55 个)，附带 C# 脚本与 ToolBaker |
+| 安全控制 | `--read-only` 模式 (30 个只读工具)、PID 与文档锁定、原子批处理、禁用 LISP |
 | MCP 协议 | MCP stdio (工具、提示词、显式权限注解、响应大小预算) |
 | 许可证 | Apache-2.0 |
 
@@ -56,7 +56,7 @@
 
 *AutoCAD 2025 原生 ISO A1 工程图 (494 个原生实体：属性块、填充、标注、原生 BOM 表格与光栅徽标)，通过 `dwg_send_code`、`dwg_attach_image` 与 `dwg_capture_view_image` 生成。点击查看全分辨率原图 (`3308 x 2337`)。*
 
-已在 AutoCAD 2025 完成全部 78 个工具基准测试 ([基准报告](docs/benchmarks/2026-11-23-autocad-2025.md)) 并在实际施工图中累计 220 次生产调用。
+已在 AutoCAD 2025 完成 78 个工具基准测试 ([基准报告](docs/benchmarks/2026-11-23-autocad-2025.md)) 并在实际施工图中累计 220 次生产调用。
 
 可直接尝试的示例指令：
 
@@ -133,7 +133,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 |---|---:|---:|---:|---|
 | `query` | 是 | 12 | 12 | `dwg_health`, `dwg_get_drawing_profile`, `dwg_query_entities`, `dwg_cluster_bands`, `dwg_inspect_lisp` |
 | `modify` | 是 | 0 | 21 | `dwg_create_layer`, `dwg_create_line`, `dwg_create_polyline`, `dwg_move_entities`, `dwg_erase_entities` |
-| `meta` (`code`) | 是 | 8 | 15 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
+| `meta` (`code`) | 是 | 9 | 16 | `dwg_switch_target`, `dwg_open_drawing`, `dwg_survey_change_impact`, `dwg_batch_execute`, `dwg_send_code` |
 | `view` | 是 | 3 | 6 | `dwg_zoom_extents`, `dwg_zoom_to_entity`, `dwg_capture_view_image`, `dwg_inspect_view_region`, `dwg_restore_view` |
 | `toolbaker` | 可选 | 3 | 6 | `dwg_list_baked_tools`, `dwg_run_baked_tool`, `dwg_list_bake_suggestions`, `dwg_accept_bake_suggestion` |
 | `annotation` | 可选 | 0 | 4 | `dwg_create_text`, `dwg_create_mtext`, `dwg_create_leader`, `dwg_create_table` |
@@ -142,7 +142,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | `export` | 可选 | 0 | 1 | `dwg_export_dxf` |
 | `drawing` | 可选 | 1 | 4 | `dwg_get_variables`, `dwg_set_system_variable`, `dwg_save_drawing`, `dwg_purge_drawing` |
 
-裸启动默认启用 54 个工具 (只读模式 23 个)。`install.ps1` 会写入 `"toolsets": ["all"]` 启用全部 78 个工具 (`--read-only` 下为 29 个只读工具)。
+裸启动默认启用 55 个工具 (只读模式 24 个)。`install.ps1` 会写入 `"toolsets": ["all"]` 启用全部 79 个工具 (`--read-only` 下为 30 个只读工具)。
 完整工具目录：[docs/tools.md](docs/tools.md)。基准测试：[docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md)。
 
 ## 安全与权限
@@ -151,7 +151,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 - 写入前必须通过 `dwg_switch_target` 显式确认 PID 与当前活动文档。
 - `--read-only` 在工具注册阶段彻底移除全部写入与代码执行工具。
 - 第三方与历史遗留 AutoLISP 脚本长期存在未审计副作用与安全风险，因此 `dwg_run_lisp` 始终完全禁用。请使用 `dwg_inspect_lisp` 静态分析旧 `.lsp` 逻辑而不执行，由 AI Agent 使用类型化工具或受控同步 C# (`dwg_send_code`，支持 `--disable-send-code` 与 `MCPDISABLECODE`) 有意识地重写所需流程。
-- 请勿放行宽泛通配符 `mcp__dwg-mcp__*`，请使用 [docs/safety.md](docs/safety.md) 中经过测试校验的 29 个只读白名单。
+- 请勿放行宽泛通配符 `mcp__dwg-mcp__*`，请使用 [docs/safety.md](docs/safety.md) 中经过测试校验的 30 个只读白名单。
 - 详细安全策略、自动模式、响应预算与可选日志：[docs/safety.md](docs/safety.md) | [docs/configuration.md](docs/configuration.md)。
 
 ## 文档索引
@@ -162,13 +162,15 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | [AGENTS.md](AGENTS.md) | 面向 AI Agent 的安装与操作指南 |
 | [docs/install.md](docs/install.md) | Setup ZIP、升级、卸载、NuGet、Claude Desktop MCPB 与源码编译 |
 | [docs/mcp-client-wiring.md](docs/mcp-client-wiring.md) | Claude、Antigravity、Codex、Grok Build、Pi、OpenCode、Devin、Kilo、Hermes、OpenClaw 配置 |
-| [docs/tools.md](docs/tools.md) | 全部 78 个 MCP 工具参考、空间分页与输出路径策略 |
+| [docs/tools.md](docs/tools.md) | 全部 79 个 MCP 工具参考、空间分页与输出路径策略 |
 | [docs/configuration.md](docs/configuration.md) | CLI 参数、环境变量、响应预算、输出工件与调用日志 |
 | [docs/safety.md](docs/safety.md) | 目标锁定、只读白名单、权限策略、C# 脚本、LISP 限制与健康检查 |
 | [docs/host-ui.md](docs/host-ui.md) | 活动浮窗、会话历史、报告窗口与按图纸变更历史 |
 | [docs/workflows.md](docs/workflows.md) | 大图纸审计、安全编辑、Unicode 文本规范与冒烟检查清单 |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | AutoCAD 2025 全部 78 个工具公开基准 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本历史与发布说明 |
+
+问题或反馈：<https://bimwright.dev/feedback>
 
 ## bimwright 家族
 

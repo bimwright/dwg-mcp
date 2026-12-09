@@ -28,7 +28,7 @@ namespace Bimwright.Dwg.Tests
         [Fact]
         public void Every_non_code_tool_sets_all_four_hints_explicitly()
         {
-            Assert.Equal(78, Methods.Length);
+            Assert.Equal(79, Methods.Length);
             foreach (var method in Methods)
             {
                 var attribute = method.CustomAttributes.Single(a => a.AttributeType == typeof(McpServerToolAttribute));
@@ -260,8 +260,9 @@ namespace Bimwright.Dwg.Tests
         {
             var catalog = ToolCatalogBuilder.Build(new[] { typeof(ViewTools), typeof(CodeTools), typeof(MetaTools) }, readOnly: true);
             var names = catalog["tools"].Select(tool => tool.Value<string>("name")).ToArray();
-            Assert.Equal(7, names.Length);
+            Assert.Equal(8, names.Length);
             Assert.DoesNotContain("dwg_switch_target", names);
+            Assert.Contains("dwg_get_workflow", names);
             Assert.Contains("dwg_list_recent_drawings", names);
             Assert.Contains("dwg_list_open_documents", names);
             Assert.DoesNotContain("dwg_activate_document", names);

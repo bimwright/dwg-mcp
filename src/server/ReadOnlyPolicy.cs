@@ -20,7 +20,7 @@ namespace Bimwright.Dwg.Server
             => (config?.ReadOnlyOrDefault ?? false) && Normalize(command) != "history_drawing_key" && !ReadCommands.Contains(Normalize(command));
 
         internal static bool IsReadOnlyCommand(string command)
-            => ReadCommands.Contains(Normalize(command));
+            => !string.IsNullOrWhiteSpace(command) && ReadCommands.Contains(Normalize(command));
 
         internal static IEnumerable<MethodInfo> ExposedMethods(Type type, bool readOnly)
             => SendCodePolicy.ExposedMethods(type, true)

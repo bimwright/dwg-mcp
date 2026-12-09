@@ -17,6 +17,9 @@ namespace Bimwright.Dwg.Tests
         private const int MaxToolDescriptionChars = 4096;
         private const int MaxParameterDescriptionBytes = 2048;
 
+        // FB-GW-04: the exact feedback line every instructions composition must carry (literal, not the production constant).
+        internal const string FeedbackLine = "Problems or feedback: https://bimwright.dev/feedback";
+
         private static readonly (string Name, string Description, MethodInfo Method)[] AllToolMethods =
             typeof(QueryTools).Assembly.GetTypes()
                 .Where(type => type.GetCustomAttribute<McpServerToolTypeAttribute>() != null)
@@ -99,6 +102,20 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(positions.OrderBy(position => position), positions);
         }
 
+        // FB-GW-04 (BW-FB-001, FB-GW-01): one descriptive feedback line, after the tool index and before the safety block.
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Instructions_carry_exactly_the_feedback_line_before_safety_FB_GW_04(bool reporting)
+        {
+            var text = ServerInstructions.Compose(reporting);
+            Assert.Single(text.Split('\n'), line => line == FeedbackLine);
+            Assert.Equal(text.IndexOf("bimwright.dev", StringComparison.Ordinal), text.LastIndexOf("bimwright.dev", StringComparison.Ordinal));
+            var feedback = text.IndexOf(FeedbackLine, StringComparison.Ordinal);
+            Assert.True(text.IndexOf(ServerInstructions.ToolIndex, StringComparison.Ordinal) < feedback);
+            Assert.True(feedback < text.IndexOf(ServerInstructions.SafetyAndPermissions, StringComparison.Ordinal));
+        }
+
         [Fact]
         public void Instructions_point_to_survey_before_modifying_INSTR_SURVEY_HINT()
         {
@@ -144,7 +161,7 @@ namespace Bimwright.Dwg.Tests
         [Fact]
         public void Every_tool_description_fits_in_4096_characters_INSTR_MOVE_TO_TOOL()
         {
-            Assert.Equal(78, AllToolMethods.Length);
+            Assert.Equal(79, AllToolMethods.Length);
             Assert.All(AllToolMethods, tool =>
             {
                 Assert.False(string.IsNullOrWhiteSpace(tool.Description), $"{tool.Name} has an empty description.");

@@ -63,6 +63,7 @@ namespace Bimwright.Dwg.Tests
                 "dwg_get_report_history",
                 "dwg_get_selected_texts",
                 "dwg_get_variables",
+                "dwg_get_workflow",
                 "dwg_health",
                 "dwg_insert_block",
                 "dwg_inspect_lisp",

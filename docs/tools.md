@@ -1,6 +1,8 @@
-# Tool Reference (78 Tools)
+# Tool Reference (79 Tools)
 
-Version 2.5.3 exposes **54 tools** at bare default startup (`query`, `modify`, `meta`, `view`) and **78 tools** when all toolsets are enabled (`--toolsets all`, seeded automatically by `install.ps1`). Under `--read-only`, bare default exposes **23 tools** and `--toolsets all --read-only` exposes **29 tools**.
+Version 2.5.3 exposes **55 tools** at bare default startup (`query`, `modify`, `meta`, `view`) and **79 tools** when all toolsets are enabled (`--toolsets all`, seeded automatically by `install.ps1`). Under `--read-only`, bare default exposes **24 tools** and `--toolsets all --read-only` exposes **30 tools**.
+
+MCP `2026-07-28` clients can run `dwg_get_drawing_profile`, `dwg_cluster_bands`, `dwg_translate_and_rewrite`, `dwg_collapse_and_rewrite`, `dwg_open_drawing`, `dwg_export_dxf` and `dwg_batch_execute` as MCP Tasks; other clients call them synchronously.
 
 General CAD tools operate on the active document in the confirmed AutoCAD instance and identify entities by hexadecimal AutoCAD handles (for example `7F5AD`).
 
@@ -47,7 +49,7 @@ General CAD tools operate on the active document in the confirmed AutoCAD instan
 | `dwg_apply_unicode_style` | No | Ensure `Bimwright_Unicode` style exists and apply to target text entities |
 | `dwg_collapse_and_rewrite` | No | Low-level text rewrite primitive with explicit geometric control |
 
-## 3. Meta and Code Toolset (15 tools, default-on, 8 read-only)
+## 3. Meta and Code Toolset (16 tools, default-on, 9 read-only)
 
 `code` is a legacy opt-in alias for `dwg_send_code` and `dwg_run_lisp`, which are already included in `meta` by default.
 
@@ -64,6 +66,7 @@ General CAD tools operate on the active document in the confirmed AutoCAD instan
 | `dwg_get_report_history` | Yes | Read saved agent task reports from disk, including after AutoCAD closes |
 | `dwg_record_change` | No | Attach a user-supplied goal and reason to 1-100 stored `call_ids` in per-drawing SQLite history |
 | `dwg_get_change_records` | Yes | Query per-drawing change history newest first by handle and UTC range |
+| `dwg_get_workflow` | Yes | Read a bundled workflow (`dwg-translate-text`, `dwg-review-large-drawing`, `dwg-safe-edit`); without a name, list them. For clients without MCP Skills |
 | `dwg_survey_change_impact` | Yes | Inspect 1-50 hex handles for owner, layer state, and block definition relationships before editing |
 | `dwg_batch_execute` | No | Run sequential batches or opt in to single-transaction rollback via `atomic=true` |
 | `dwg_send_code` | No | Execute synchronous Roslyn C# on the AutoCAD .NET API (`data`, `compile_only`, `result_contract="task_v1"`) |

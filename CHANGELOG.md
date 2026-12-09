@@ -18,6 +18,14 @@
 - The install writes a receipt (`server\current\manifest.json`) so the next run reports the installed version. The Setup ZIP ships `AGENTS.md` (the install flow for AI agents) and `install-contract.ps1`; `manifest.json` adds `packedYears`/`supportedYears`.
 - New `tests/installer/InstallerContract.Tests.ps1` runs the installer as a real process in an isolated profile on Windows PowerShell 5.1 and PowerShell 7.
 
+### MCP 2026-07-28 (SDK, Tasks, Skills)
+
+- Update `ModelContextProtocol` from `1.4.2` to `2.4.1`. The server now negotiates MCP `2026-07-28` (`server/discover`) while still accepting older clients (`initialize`), and refreshes per-request client identity via `AsyncLocal` (`SDK-CLIENT-NAME`).
+- Add opt-in MCP Tasks (`ModelContextProtocol.Extensions.Tasks` `2.4.1`, SEP-2663) for 7 long-running AutoCAD tools (`dwg_get_drawing_profile`, `dwg_cluster_bands`, `dwg_translate_and_rewrite`, `dwg_collapse_and_rewrite`, `dwg_open_drawing`, `dwg_export_dxf`, `dwg_batch_execute`) with 1:1 `taskId`/`requestId` wire binding, 1-hour result retention, 10 s poll interval, honest pre/post-dispatch cancellation (`FC-BUSY-04`), and synchronous fallback for clients without task opt-in or on `2025-11-25`.
+- Add bundled MCP Skills (`ModelContextProtocol.Extensions.Skills` `2.4.1`, SEP-2640) backed by a single-source `WorkflowCatalog` (`dwg-translate-text`, `dwg-review-large-drawing`, `dwg-safe-edit`), keep `dwg_translate_text` and `dwg_review_large_drawing` prompts as thin wrappers, and add read-only `dwg_get_workflow` (`meta` toolset; 55 tools default / 79 with `--toolsets all`, 24 default read-only / 30 with `--toolsets all --read-only`).
+- Add bounded passive MCP feature logging (`[McpSession]`, `[Prompts]`, `[Skills]`, `[Workflows]`, `[Tasks]`) via `DiagnosticLog` to `dwg-mcp.log` (never creates `*.jsonl` call logs when `--disable-call-log` is set).
+- The server instructions and the READMEs link the feedback page (https://bimwright.dev/feedback). The link is descriptive only; nothing is sent.
+
 ## 2.5.3 — 2026-12-09
 
 ### Fixes
