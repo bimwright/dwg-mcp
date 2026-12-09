@@ -116,6 +116,10 @@ namespace Bimwright.Dwg.Tests
         [Theory]
         [InlineData("System.Net.Http.HttpClient")]
         [InlineData("System.Reflection.Assembly.Load")]
+        [InlineData("System.Linq.Expressions.Expression")]
+        [InlineData("Expression.Call(null, method)")]
+        [InlineData("IQueryProvider provider = null;")]
+        [InlineData("items.AsQueryable()")]
         [InlineData("Bimwright.Dwg.Plugin.ToolBaker.ToolCompiler")]
         public void BakeCompilerPolicy_RejectsForbiddenBakeEscapes(string source)
         {

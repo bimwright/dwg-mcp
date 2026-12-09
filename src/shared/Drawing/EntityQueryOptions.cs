@@ -45,15 +45,17 @@ namespace Bimwright.Dwg.Plugin
 
         public static bool RequiresDirectCall(string command, JToken parameters)
         {
-            if (command == "cluster_bands") return true;
-            if (command == "get_selected_texts") return TextReadOptions.IsExtended(parameters);
-            if (command == "get_drawing_profile")
+            var normalized = command?.Trim();
+            if (string.Equals(normalized, "cluster_bands", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(normalized, "get_selected_texts", StringComparison.OrdinalIgnoreCase)) return TextReadOptions.IsExtended(parameters);
+            if (string.Equals(normalized, "get_drawing_profile", StringComparison.OrdinalIgnoreCase))
             {
                 var space = (parameters as JObject)?["space"];
                 return space != null && space.Type != JTokenType.Null
                     && (space.Type != JTokenType.String || !string.Equals(space.Value<string>(), "all", StringComparison.OrdinalIgnoreCase));
             }
-            if (command != "query_entities" && command != "count_entities") return false;
+            if (!string.Equals(normalized, "query_entities", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(normalized, "count_entities", StringComparison.OrdinalIgnoreCase)) return false;
             if (IsExtended(parameters)) return true;
             var paged = (parameters as JObject)?["paged"];
             return paged != null && paged.Type != JTokenType.Null && paged.Type != JTokenType.Boolean;

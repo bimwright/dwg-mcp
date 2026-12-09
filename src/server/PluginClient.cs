@@ -2,9 +2,12 @@ using System;
 using System.IO;
 using System.IO.Pipes;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Bimwright.Dwg.Plugin;
@@ -18,6 +21,7 @@ namespace Bimwright.Dwg.Server
         private readonly Func<DiscoveryInfo> _discoveryProvider;
         private readonly Func<string, DiscoveryInfo> _select;
         private readonly TargetBinding _binding;
+        private readonly bool _verifyPipeServerPid;
         private readonly SemaphoreSlim _writeGate = new SemaphoreSlim(1, 1);
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
         private static readonly SemaphoreSlim Calls = new SemaphoreSlim(TransportFraming.MaxConnections);
@@ -30,6 +34,7 @@ namespace Bimwright.Dwg.Server
             _discoveryProvider = discoveryProvider;
             _select = select ?? (_ => discoveryProvider());
             _binding = new TargetBinding(processStart);
+            _verifyPipeServerPid = processStart == null;
         }
 
         public static PluginClient FromDiscoveryFile()
@@ -50,7 +55,16 @@ namespace Bimwright.Dwg.Server
             if (verify)
             {
                 var id = Guid.NewGuid().ToString("N");
-                var response = await SendToAsync(candidate, "health", new JObject(), id, TimeSpan.FromSeconds(20), false);
+                McpResponse response;
+                try
+                {
+                    response = await SendToAsync(candidate, "health", new JObject(), id, TimeSpan.FromSeconds(20), false);
+                }
+                catch (Exception ex) when (ex is IOException || ex is SocketException || ex is JsonException || ex is TimeoutException)
+                {
+                    throw new InvalidOperationException(
+                        "TARGET_VERIFICATION_FAILED: could not reach target for health verification (" + ErrorSanitizer.Sanitize(ex.Message) + "). Previous binding was preserved.");
+                }
                 var health = response?.Result as JObject;
                 stamp = health?["target"] as JObject;
                 if (response?.Id == id && (response.Ok && health?.Value<bool?>("ok") == true && stamp?.Value<int?>("protocol") != 1
@@ -140,7 +154,7 @@ namespace Bimwright.Dwg.Server
                 }
                 catch (Exception ex)
                 {
-                    return Error(requestId, $"plugin communication error: {ex.Message}");
+                    return Error(requestId, $"plugin communication error: {ErrorSanitizer.Sanitize(ex.Message)}");
                 }
             }
             finally { Calls.Release(); }
@@ -151,11 +165,24 @@ namespace Bimwright.Dwg.Server
         {
             var discovery = call.Discovery;
             var clientName = ClientName;
+            var config = ServerState.Config;
+            JObject runtime = null;
+            if (config != null && (config.ReadOnlyOrDefault || !config.EnableSendCodeOrDefault || !config.EnableToolbakerOrDefault || config.IsConfigCorrupt))
+            {
+                runtime = new JObject
+                {
+                    ["read_only"] = config.ReadOnlyOrDefault,
+                    ["enable_send_code"] = config.EnableSendCodeOrDefault && !config.ReadOnlyOrDefault,
+                    ["enable_toolbaker"] = config.EnableToolbakerOrDefault && !config.IsConfigCorrupt,
+                    ["config_corrupt"] = config.IsConfigCorrupt
+                };
+            }
             var json = JsonConvert.SerializeObject(new McpRequest
             {
                 Id = id, Cmd = cmd, Params = parameters, Auth = discovery.Token, Target = call.Context,
                 ChangeCaptureVersion = capture && ChangeCaptureContract.Tracks(cmd) ? ChangeCaptureContract.Version : null,
-                ClientName = string.IsNullOrWhiteSpace(clientName) ? null : clientName
+                ClientName = string.IsNullOrWhiteSpace(clientName) ? null : clientName,
+                Runtime = runtime
             });
             Func<Func<Task>, Task> write = async action =>
             {
@@ -164,7 +191,7 @@ namespace Bimwright.Dwg.Server
                 finally { _writeGate.Release(); }
             };
             return string.Equals(discovery.Transport, "pipe", StringComparison.OrdinalIgnoreCase)
-                ? SendPipeAsync(discovery, id, json, readTimeout, cmd, write)
+                ? SendPipeAsync(discovery, id, json, readTimeout, cmd, write, _verifyPipeServerPid)
                 : SendTcpAsync(discovery, id, json, readTimeout, cmd, write);
         }
 
@@ -181,18 +208,49 @@ namespace Bimwright.Dwg.Server
             return await SendStreamAsync(stream, requestId, json, readTimeout, command, write);
         }
 
-        private static async Task<McpResponse> SendPipeAsync(DiscoveryInfo discovery, string requestId, string json, TimeSpan readTimeout, string command, Func<Func<Task>, Task> write)
-        {
-            using var pipe = new NamedPipeClientStream(
-                ".",
-                discovery.PipeName,
-                PipeDirection.InOut,
-                PipeOptions.Asynchronous);
-            var connectTask = pipe.ConnectAsync((int)Timeout.TotalMilliseconds);
-            if (await Task.WhenAny(connectTask, Task.Delay(Timeout)) != connectTask)
-                return Error(requestId, "plugin pipe connect timeout");
-            await connectTask;
+        internal const PipeOptions ClientPipeOptions = PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
 
+        internal static NamedPipeClientStream CreatePipeClient(string pipeName) =>
+            new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, ClientPipeOptions, TokenImpersonationLevel.Identification);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint serverProcessId);
+
+        internal static bool VerifyPipeServerPid(NamedPipeClientStream pipe, int expectedPid, out uint actualPid)
+        {
+            actualPid = 0;
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return true;
+            if (pipe == null || expectedPid <= 0)
+                return false;
+            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out actualPid))
+                return false;
+            return actualPid == (uint)expectedPid;
+        }
+
+        internal static string FormatPipeAccessDeniedError(string pipeName) =>
+            $"TARGET_UNAVAILABLE: refused pipe '{pipeName}' due to owner or UAC elevation mismatch. Run AutoCAD and the MCP client under the same Windows user and elevation level.";
+
+        internal static string FormatPipePidMismatchError(string pipeName, int expectedPid, uint actualPid) =>
+            $"TARGET_UNAVAILABLE: refused pipe '{pipeName}' because server PID {actualPid} does not match expected target PID {expectedPid}.";
+
+        internal static async Task<McpResponse> SendPipeAsync(DiscoveryInfo discovery, string requestId, string json, TimeSpan readTimeout, string command, Func<Func<Task>, Task> write, bool verifyServerPid = true)
+        {
+            using var pipe = CreatePipeClient(discovery.PipeName);
+            try
+            {
+                var connectTask = pipe.ConnectAsync((int)Timeout.TotalMilliseconds);
+                if (await Task.WhenAny(connectTask, Task.Delay(Timeout)) != connectTask)
+                    return Error(requestId, "plugin pipe connect timeout");
+                await connectTask;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return Error(requestId, FormatPipeAccessDeniedError(discovery.PipeName));
+            }
+
+            if (verifyServerPid && discovery.Pid > 0 && !VerifyPipeServerPid(pipe, discovery.Pid, out var actualPid))
+                return Error(requestId, FormatPipePidMismatchError(discovery.PipeName, discovery.Pid, actualPid));
 
             return await SendStreamAsync(pipe, requestId, json, readTimeout, command, write);
         }
@@ -215,10 +273,30 @@ namespace Bimwright.Dwg.Server
                     : "plugin read timeout; host work may still be running. Inspect its outcome before retrying writes.");
             }
             if (line == null) return Error(requestId, "plugin closed connection");
-            var envelope = JObject.Parse(line);
-            var response = envelope.ToObject<McpResponse>();
-            response.ChangeCapture = envelope["_change_capture"] as JObject;
-            return response;
+            try
+            {
+                using var sr = new StringReader(line);
+                using var jr = new JsonTextReader(sr) { MaxDepth = 72 };
+                var token = JToken.ReadFrom(jr);
+                while (jr.Read())
+                {
+                    if (jr.TokenType != JsonToken.Comment)
+                        return Error(requestId, "unparseable response: unexpected trailing content after JSON envelope");
+                }
+                if (token is not JObject envelope)
+                    return Error(requestId, "unparseable response: expected a JSON object");
+                using var tr = new JTokenReader(envelope) { MaxDepth = 72 };
+                var serializer = new JsonSerializer { MaxDepth = 72 };
+                var response = serializer.Deserialize<McpResponse>(tr);
+                if (response == null)
+                    return Error(requestId, "unparseable response: empty response envelope");
+                response.ChangeCapture = envelope["_change_capture"] as JObject;
+                return response;
+            }
+            catch (JsonException ex)
+            {
+                return Error(requestId, "unparseable response: " + ErrorSanitizer.Sanitize(ex.Message));
+            }
         }
 
         private static McpResponse Error(string id, string message) =>

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Bimwright.Dwg.Server.Tools;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
@@ -66,6 +67,36 @@ namespace Bimwright.Dwg.Server
                     && registration.Toolsets.Any(enabled.Contains))
                     toolTypes.Add(registration.ToolType);
             return toolTypes;
+        }
+
+        internal static HashSet<string> ResolveActiveToolNames(DwgMcpConfig config)
+        {
+            config = config ?? new DwgMcpConfig();
+            var enabled = ToolsetFilter.Resolve(config);
+            var readOnly = config.ReadOnlyOrDefault;
+            var sendCodeEnabled = config.EnableSendCodeOrDefault && !readOnly;
+            var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var toolType in ResolveToolTypesForRegistration(enabled, readOnly))
+            {
+                IEnumerable<MethodInfo> methods;
+                if (toolType == typeof(CodeTools))
+                    methods = SendCodePolicy.ExposedMethods(toolType, sendCodeEnabled);
+                else if (toolType == typeof(MetaTools) || toolType == typeof(ReportTools)
+                    || toolType == typeof(ViewTools) || toolType == typeof(ChangeHistoryTools))
+                    methods = ReadOnlyPolicy.ExposedMethods(toolType, readOnly);
+                else
+                    methods = SendCodePolicy.ExposedMethods(toolType, true);
+
+                foreach (var method in methods)
+                {
+                    var name = method.GetCustomAttribute<McpServerToolAttribute>()?.Name;
+                    if (!string.IsNullOrWhiteSpace(name))
+                        active.Add(name);
+                }
+            }
+
+            return active;
         }
 
         private static IMcpServerBuilder RegisterToolType(IMcpServerBuilder mcp, Type toolType)

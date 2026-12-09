@@ -209,6 +209,8 @@ namespace Bimwright.Dwg.Tests
                 using (var process = Process.Start(start)) { process.WaitForExit(); Assert.Equal(0, process.ExitCode); }
                 try
                 {
+                    Assert.Throws<IOException>(() => BoundedLogFile.RefuseLink(link));
+                    Assert.Throws<IOException>(() => BoundedLogFile.RefuseLink(link + Path.DirectorySeparatorChar));
                     Assert.Throws<IOException>(() => BoundedLogFile.Append(Path.Combine(link, "calls.jsonl"), "blocked"));
                     Assert.Throws<IOException>(() => BoundedLogFile.MaintainGroup(link, "calls"));
                     Assert.Empty(Directory.GetFiles(target));

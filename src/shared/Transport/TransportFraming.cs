@@ -17,10 +17,10 @@ namespace Bimwright.Dwg.Plugin
         internal static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(30);
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
-        internal static async Task<string> ReadAsync(BoundedLineReader reader, int maxBytes, TimeSpan timeout)
+        internal static async Task<string> ReadAsync(BoundedLineReader reader, int maxBytes, TimeSpan timeout, Action onTimeout = null)
         {
             using (var deadline = new CancellationTokenSource(timeout))
-            using (deadline.Token.Register(reader.Close))
+            using (deadline.Token.Register(onTimeout ?? reader.Close))
             {
                 try { return await reader.ReadAsync(maxBytes, deadline.Token).ConfigureAwait(false); }
                 catch (Exception) when (deadline.IsCancellationRequested)
@@ -28,12 +28,12 @@ namespace Bimwright.Dwg.Plugin
             }
         }
 
-        internal static async Task WriteAsync(Stream stream, string frame, int maxBytes, TimeSpan timeout)
+        internal static async Task WriteAsync(Stream stream, string frame, int maxBytes, TimeSpan timeout, Action onTimeout = null)
         {
             if (Utf8.GetByteCount(frame) > maxBytes) throw new InvalidDataException("Transport frame exceeded its byte limit.");
             var bytes = Utf8.GetBytes(frame + "\n");
             using (var deadline = new CancellationTokenSource(timeout))
-            using (deadline.Token.Register(() => { try { stream.Dispose(); } catch { } }))
+            using (deadline.Token.Register(onTimeout ?? (() => { try { stream.Dispose(); } catch { } })))
             {
                 try
                 {

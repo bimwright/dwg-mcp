@@ -137,6 +137,82 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal("legacy-token", info.Token);
         }
 
+        [Fact]
+        public void TryReadLegacy_PreservesElevatedPortAcad24OnWin32AccessDenied()
+        {
+            using var temp = new TempDiscoveryRoot();
+            var legacyPath = Path.Combine(temp.Root, "portAcad24.txt");
+            File.WriteAllText(legacyPath, "2424\nelevated-token\n" + Process.GetCurrentProcess().Id + "\n");
+
+            var previous = AuthToken.ProcessStartLookupOverride.Value;
+            try
+            {
+                // Simulates an unelevated gateway querying StartTime on an elevated AutoCAD 2024 process.
+                AuthToken.ProcessStartLookupOverride.Value = _ => throw new System.ComponentModel.Win32Exception(5, "Access is denied.");
+
+                AuthToken.CleanupLegacyDiscoveryFiles(temp.Root);
+                Assert.True(File.Exists(legacyPath), "Elevated portAcad24.txt must not be deleted on Win32Exception.");
+
+                var available = AuthToken.ListAvailable(temp.Root);
+                Assert.Empty(available);
+                Assert.True(File.Exists(legacyPath), "ListAvailable must preserve elevated portAcad24.txt on Win32Exception.");
+            }
+            finally
+            {
+                AuthToken.ProcessStartLookupOverride.Value = previous;
+            }
+        }
+
+        [Fact]
+        public async System.Threading.Tasks.Task Concurrent_16_Readers_And_Continuous_Writer_Drop_Zero_Targets()
+        {
+            using var temp = new TempDiscoveryRoot();
+            var token = Bimwright.Dwg.Plugin.TransportAuth.GenerateToken();
+            var publisher = new Bimwright.Dwg.Plugin.TransportDiscovery("2027", token, temp.Root);
+            publisher.Publish("pipe", null, "dwg-stress-pipe");
+            try
+            {
+                using var stopWriter = new System.Threading.CancellationTokenSource();
+                // Use dedicated OS threads (LongRunning) so synchronous mutex/file loops never
+                // starve the shared .NET ThreadPool on low-core CI runners.
+                var writerTask = System.Threading.Tasks.Task.Factory.StartNew(() =>
+                {
+                    var i = 0;
+                    while (!stopWriter.IsCancellationRequested)
+                    {
+                        publisher.Publish("pipe", null, "dwg-stress-pipe-" + (i++));
+                    }
+                }, System.Threading.CancellationToken.None, System.Threading.Tasks.TaskCreationOptions.LongRunning, System.Threading.Tasks.TaskScheduler.Default);
+
+                try
+                {
+                    var readerTasks = Enumerable.Range(0, 16).Select(_ => System.Threading.Tasks.Task.Factory.StartNew(() =>
+                    {
+                        var dropped = 0;
+                        for (var iter = 0; iter < 40; iter++)
+                        {
+                            var found = AuthToken.ListAvailable(temp.Root);
+                            if (found.Count != 1 || found[0].Target != "2027")
+                                dropped++;
+                        }
+                        return dropped;
+                    }, System.Threading.CancellationToken.None, System.Threading.Tasks.TaskCreationOptions.LongRunning, System.Threading.Tasks.TaskScheduler.Default)).ToArray();
+
+                    var results = await System.Threading.Tasks.Task.WhenAll(readerTasks);
+                    Assert.Equal(0, results.Sum());
+                }
+                finally
+                {
+                    stopWriter.Cancel();
+                    await writerTask;
+                }
+            }
+            finally
+            {
+                publisher.Close();
+            }
+        }
+
         private sealed class TempDiscoveryRoot : IDisposable
         {
             public string Root { get; } = Path.Combine(Path.GetTempPath(), "dwg-discovery-" + Guid.NewGuid().ToString("N"));

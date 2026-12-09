@@ -126,7 +126,8 @@ namespace Bimwright.Dwg.Plugin.Handlers
             var allowRepo = obj["allow_repo_output"]?.Value<bool>() ?? false;
             var expectedFingerprint = obj["expected_document_fingerprint"]?.Value<string>();
 
-            if (string.IsNullOrWhiteSpace(outputPath))
+            var isDefaultCapture = string.IsNullOrWhiteSpace(outputPath);
+            if (isDefaultCapture)
             {
                 outputPath = CaptureViewService.BuildDefaultOutputPath(imageFormat, out var pathError);
                 if (outputPath == null)
@@ -136,7 +137,8 @@ namespace Bimwright.Dwg.Plugin.Handlers
             }
 
             var normalizedPath = ExportPathPolicy.ValidateAndNormalize(
-                outputPath, ".image", overwrite, allowRepo, out var error);
+                outputPath, ".image", overwrite, allowRepo, out var error,
+                allowedExactPaths: isDefaultCapture ? new[] { outputPath } : null);
             if (normalizedPath == null)
             {
                 return CommandResult.Fail(error);

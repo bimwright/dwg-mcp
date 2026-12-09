@@ -180,5 +180,59 @@ namespace Bimwright.Dwg.Tests
             var rep = LispSecurityScanner.ScanText("(setq l (read-line f))");
             Assert.Equal("clean", rep.Verdict);
         }
+
+        [Theory]
+        [InlineData(@"\\attacker.example\share\evil.lsp")]
+        [InlineData("//attacker.example/share/evil.lsp")]
+        [InlineData(@"\\?\UNC\attacker.example\share\evil.lsp")]
+        [InlineData(@"\\.\C:\evil.lsp")]
+        [InlineData(@"C:\temp\evil.lsp:stream")]
+        [InlineData(@"C:\temp\secret.txt")]
+        [InlineData("relative\\evil.lsp")]
+        public async Task Inspect_lisp_rejects_unc_device_ads_and_non_lisp_file_paths(string path)
+        {
+            var rep = LispSecurityScanner.ScanFile(path, out var err);
+            Assert.Null(rep);
+            Assert.NotNull(err);
+
+            var response = JObject.Parse(await QueryTools.InspectLisp(file: path));
+            Assert.False((bool)response["ok"]);
+            Assert.False(string.IsNullOrWhiteSpace((string)response["error"]));
+        }
+
+        [Fact]
+        public void Inspect_lisp_rejects_directory_junction_paths()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            var root = Path.Combine(Path.GetTempPath(), "dwg-lisp-junction-" + Guid.NewGuid().ToString("N"));
+            var target = Path.Combine(root, "real");
+            var link = Path.Combine(root, "link");
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(target, "safe.lsp"), "(princ)");
+            try
+            {
+                using (var proc = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }))
+                {
+                    Assert.NotNull(proc);
+                    Assert.True(proc.WaitForExit(5000));
+                    Assert.Equal(0, proc.ExitCode);
+                }
+
+                var rep = LispSecurityScanner.ScanFile(Path.Combine(link, "safe.lsp"), out var err);
+                Assert.Null(rep);
+                Assert.Contains("junction", err, StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                try { if (Directory.Exists(link)) Directory.Delete(link); } catch { }
+                try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+            }
+        }
     }
 }

@@ -100,6 +100,13 @@ namespace Bimwright.Dwg.Server.Tools
             var root = AuthToken.DefaultRoot;
             var sandbox = ClientSandbox.Detect(root);
             if (sandbox.Detected) health["sandbox"] = ClientSandbox.Report(sandbox, AuthToken.JsonDiscoveryDir(root));
+            if (ServerState.Config is { IsConfigCorrupt: true } corruptConfig)
+                health["config"] = new JObject
+                {
+                    ["corrupt"] = true,
+                    ["code"] = "CONFIG_CORRUPT",
+                    ["message"] = corruptConfig.ConfigLoadError
+                };
             var plugin = connected ? health["setup_plugin"] as JObject : null;
             health["update"] = check_updates
                 ? await updates.CheckAsync(gateway, plugin, cancellationToken)
@@ -118,7 +125,7 @@ namespace Bimwright.Dwg.Server.Tools
 
         private static string TargetFailureCode(string message, string fallback)
         {
-            foreach (var code in new[] { "AMBIGUOUS_TARGET", "TARGET_CHANGED", "TARGET_LOST", "TARGET_UNCONFIRMED", "DOCUMENT_CHANGED", "DOCUMENT_UNCONFIRMED", "PAIRING_REQUIRED", ClientSandbox.Code })
+            foreach (var code in new[] { "AMBIGUOUS_TARGET", "TARGET_CHANGED", "TARGET_LOST", "TARGET_UNCONFIRMED", "TARGET_UNAVAILABLE", "DOCUMENT_CHANGED", "DOCUMENT_UNCONFIRMED", "PAIRING_REQUIRED", ClientSandbox.Code })
                 if (message?.StartsWith(code + ":", StringComparison.Ordinal) == true) return code;
             return fallback;
         }

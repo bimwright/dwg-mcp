@@ -147,7 +147,7 @@ Complete tool catalog: [docs/tools.md](docs/tools.md). Benchmark: [docs/benchmar
 
 ## Safety and Permissions
 
-- Local-only loopback transport authenticated by a per-session random GUID token.
+- Local-only loopback transport authenticated by a per-session 32-byte CSPRNG session token.
 - Explicit PID and active-document confirmation required before writes (`dwg_switch_target`).
 - `--read-only` strips all write and code-execution tools at registration time.
 - Third-party AutoLISP scripts carry a long history of unreviewed side effects and security risks, so `dwg_run_lisp` is always blocked. Use `dwg_inspect_lisp` to inspect legacy `.lsp` logic without running it, and let the agent re-implement workflows deliberately using typed tools or controlled, synchronous C# via `dwg_send_code` (`--disable-send-code`, `MCPDISABLECODE`).

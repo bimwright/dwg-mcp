@@ -17,14 +17,20 @@ namespace Bimwright.Dwg.Plugin
         public const int RecordRetentionDays = 30;
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
 
-        public static T WithLock<T>(string path, Func<T> action, int timeoutMilliseconds = 2000)
+        internal static string MutexName(string path)
         {
             var full = Path.GetFullPath(path);
             if (Path.DirectorySeparatorChar == '\\') full = full.ToUpperInvariant();
-            string identity;
             using (var sha = SHA256.Create())
-                identity = BitConverter.ToString(sha.ComputeHash(Utf8.GetBytes(full))).Replace("-", "");
-            using (var mutex = new Mutex(false, (Path.DirectorySeparatorChar == '\\' ? @"Global\" : "") + "Bimwright.Dwg.Log." + identity))
+            {
+                var identity = BitConverter.ToString(sha.ComputeHash(Utf8.GetBytes(full))).Replace("-", "");
+                return (Path.DirectorySeparatorChar == '\\' ? @"Local\" : "") + "Bimwright.Dwg.Log." + identity;
+            }
+        }
+
+        public static T WithLock<T>(string path, Func<T> action, int timeoutMilliseconds = 2000)
+        {
+            using (var mutex = new Mutex(false, MutexName(path)))
             {
                 var acquired = false;
                 try
@@ -126,9 +132,15 @@ namespace Bimwright.Dwg.Plugin
 
         public static void RefuseLink(string path)
         {
-            if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            var full = Path.GetFullPath(path);
+            var root = Path.GetPathRoot(full) ?? string.Empty;
+            var trimmed = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (trimmed.Length >= root.Length && trimmed.Length > 0) full = trimmed;
+            if (File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("Log maintenance refuses linked files.");
-            for (var dir = Path.GetDirectoryName(Path.GetFullPath(path)); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
+            if (Directory.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Log maintenance refuses linked directories.");
+            for (var dir = Path.GetDirectoryName(full); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
                 if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
                     throw new IOException("Log maintenance refuses linked directories.");
         }

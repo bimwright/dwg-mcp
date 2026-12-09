@@ -4,6 +4,7 @@ using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using Bimwright.Dwg.Plugin.Cad;
+using Bimwright.Dwg.Plugin.Export;
 using Newtonsoft.Json.Linq;
 
 namespace Bimwright.Dwg.Plugin.Handlers
@@ -25,6 +26,9 @@ namespace Bimwright.Dwg.Plugin.Handlers
             var path = Path.GetFullPath(rawPath);
             if (!ImageAttachInput.TryValidateDrive(new DriveInfo(Path.GetPathRoot(path)).DriveType, out var driveError))
                 return CommandResult.Fail(driveError);
+            var reparseError = ExportPathPolicy.ValidateNoAdsOrReparsePoint(path, "path");
+            if (reparseError != null)
+                return CommandResult.Fail(reparseError);
             if (!File.Exists(path))
                 return CommandResult.Fail("image file not found on the AutoCAD machine: " + path);
 

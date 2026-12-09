@@ -42,6 +42,7 @@
     <Compile Include="..\..\src\shared\Infrastructure\SchemaValidator.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Infrastructure\ResponseSizeGuard.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Infrastructure\BatchExecutor.cs" LinkBase="Shared\Infrastructure" />
+    <Compile Include="..\..\src\shared\Infrastructure\PluginRuntimePolicy.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Handlers\BatchExecuteHandler.cs" LinkBase="Shared\Handlers" />
     <Compile Include="..\..\src\shared\Infrastructure\DocumentChangeCapture.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Cad\ImageAttachInput.cs" LinkBase="Shared\Cad" />
@@ -63,7 +64,6 @@
     <Compile Include="..\..\src\shared\Annotation\AnnotationRequestValidation.cs" LinkBase="Shared\Annotation" />
     <Compile Include="..\..\src\shared\Dimensions\DimensionRequestValidator.cs" LinkBase="Shared\Dimensions" />
     <Compile Include="..\..\src\shared\Security\McpResponsePrivacy.cs" LinkBase="Shared\Security" />
-    <Compile Include="..\..\src\shared\Export\ExportPathPolicy.cs" LinkBase="Shared\Export" />
     <Compile Include="..\..\src\shared\View\CaptureViewMath.cs" LinkBase="Shared\View" />
     <Compile Include="..\..\src\shared\View\CaptureViewContract.cs" LinkBase="Shared\View" />
     <Compile Include="..\..\src\shared\View\ViewReadingContract.cs" LinkBase="Shared\View" />
@@ -81,13 +81,13 @@
     <Compile Include="..\..\src\shared\Views\Toast\ToolActivityClassifier.cs" LinkBase="Shared\Views\Toast" />
     <Compile Include="..\..\src\shared\Views\Toast\ActivityHistory.cs" LinkBase="Shared\Views\Toast" />
     <Compile Include="..\..\src\shared\Views\Toast\ActivityHistoryDetails.cs" LinkBase="Shared\Views\Toast" />
-    <Compile Include="..\..\src\shared\Security\PathAllowlist.cs" LinkBase="Shared\Security" />
     <Compile Include="..\..\src\shared\Localization\*.cs" LinkBase="Shared\Localization" />
     <Compile Include="..\..\src\shared\Config\PluginSettings.cs" LinkBase="Shared\Config" />
     <Compile Include="..\..\src\shared\ToolCatalog\ToolCatalogStore.cs" LinkBase="Shared\ToolCatalog" />
     <Compile Include="..\..\src\shared\Infrastructure\PluginLog.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Infrastructure\ReleaseNoticeCheck.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Transport\ITransportServer.cs" LinkBase="Shared\Transport" />
+    <Compile Include="..\..\src\shared\Transport\TransportAuth.cs" LinkBase="Shared\Transport" />
     <Compile Include="..\..\src\shared\Transport\PipeTransportServer.cs" LinkBase="Shared\Transport" />
     <Compile Include="..\..\src\shared\Transport\TcpTransportServer.cs" LinkBase="Shared\Transport" />
   </ItemGroup>
@@ -95,6 +95,7 @@
        These tests never load Autodesk assemblies or connect to a running host. -->
   <ItemGroup>
     <Compile Include="..\..\src\shared\Handlers\SendCodeHandler.cs" LinkBase="Shared\Handlers" />
+    <Compile Include="..\..\src\shared\Scripting\SendCodeAssemblyLoader.cs" LinkBase="Shared\Scripting" />
     <Compile Include="..\..\src\shared\Scripting\ScriptExceptionText.cs" LinkBase="Shared\Scripting" />
     <Compile Include="..\..\src\shared\Scripting\PrivateDependencyResolver.cs" LinkBase="Shared\Scripting" />
     <Compile Include="..\..\src\shared\Handlers\DrawingProfileHandler.cs" LinkBase="Shared\Handlers" />
@@ -121,6 +122,7 @@
     <Compile Include="..\..\src\shared\Infrastructure\IAcadSessionCommand.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Infrastructure\DocumentInvoker.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Infrastructure\DocumentTargetGuard.cs" LinkBase="Shared\Infrastructure" />
+    <Compile Include="..\..\src\shared\Infrastructure\CommandDispatcher.Core.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Infrastructure\PluginTarget.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Handlers\Drawing\SessionDrawingHandlers.cs" LinkBase="Shared\Handlers\Drawing" />
   </ItemGroup>

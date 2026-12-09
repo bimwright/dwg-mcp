@@ -14,7 +14,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>bimwright-dwg</ToolCommandName>
     <PackageId>Bimwright.Dwg.Server</PackageId>
-    <Version>2.5.2</Version>
+    <Version>2.5.3</Version>
     <IncludeSourceRevisionInInformationalVersion>true</IncludeSourceRevisionInInformationalVersion>
     <Authors>Khoa Le</Authors>
     <Description>MCP gateway for Autodesk AutoCAD 2022-2027: DWG entities, layers, blocks, dimensions, views, DXF export, text rewriting, ToolBaker, and C# scripting.</Description>
@@ -79,6 +79,8 @@
     <Compile Include="..\shared\Security\ErrorSanitizer.cs" LinkBase="Shared\Security" />
     <Compile Include="..\shared\Security\BakeRedactor.cs" LinkBase="Shared\Security" />
     <Compile Include="..\shared\Security\LispExecutionPolicy.cs" LinkBase="Shared\Security" />
+    <Compile Include="..\shared\Security\PathAllowlist.cs" LinkBase="Shared\Security" />
+    <Compile Include="..\shared\Export\ExportPathPolicy.cs" LinkBase="Shared\Export" />
   </ItemGroup>
 
 </Project>

@@ -11,6 +11,7 @@ using Xunit;
 
 namespace Bimwright.Dwg.Tests
 {
+    [Collection("Script handlers")]
     public class HealthToolsTests
     {
         private static JObject Gateway(string version = "2.1.0+development") => new JObject
@@ -116,6 +117,31 @@ namespace Bimwright.Dwg.Tests
             Assert.True(health.Value<bool>("host_connected"));
             Assert.Null(health["mcp"].Value<string>("plugin_version"));
             Assert.False(health["update"]["components"]["plugin"].Value<bool>("identity_observed"));
+            Assert.Null(health["config"]);
+        }
+
+        [Fact]
+        public async Task Corrupt_config_is_reported_in_health_and_surfaces_in_readonly_refusal()
+        {
+            var previous = ServerState.Config;
+            try
+            {
+                ServerState.Config = DwgMcpConfig.CreateFailClosed("CONFIG_CORRUPT: configuration file is not valid JSON.");
+                using var http = new HttpClient(new ReleaseUpdateCheckTests.Handler());
+                var tools = new HealthTools(new PluginClient(() => throw new InvalidOperationException("absent target")),
+                    new ReleaseUpdateCheck(http), Gateway());
+
+                var health = Data(await tools.Health());
+                Assert.NotNull(health["config"]);
+                Assert.True(health["config"].Value<bool>("corrupt"));
+                Assert.Equal("CONFIG_CORRUPT", health["config"].Value<string>("code"));
+                Assert.Contains("CONFIG_CORRUPT", health["config"].Value<string>("message"));
+                Assert.Contains("CONFIG_CORRUPT:", ServerState.ReadOnlyMessage("dwg_erase_entities"));
+            }
+            finally
+            {
+                ServerState.Config = previous;
+            }
         }
 
         [Fact]

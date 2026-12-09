@@ -49,17 +49,17 @@ Run `uninstall.ps1` from the Setup ZIP to remove the AutoCAD bundle, server copi
 ## NuGet (Gateway Only)
 
 ```powershell
-dotnet tool install --global Bimwright.Dwg.Server --version 2.5.2
+dotnet tool install --global Bimwright.Dwg.Server --version 2.5.3
 ```
 
 This installs only the framework-dependent gateway (requires .NET 10). Install the matching AutoCAD plugins from the Setup ZIP separately.
 
 ## Claude Desktop Extension (MCPB)
 
-Download `dwg-mcp-desktop-2.5.2.mcpb` and its `.sha256` checksum from the same release as Setup ZIP, then install it in Claude Desktop via **Settings > Extensions > Advanced settings**.
+Download `dwg-mcp-desktop-2.5.3.mcpb` and its `.sha256` checksum from the same release as Setup ZIP, then install it in Claude Desktop via **Settings > Extensions > Advanced settings**.
 
 - Install Setup ZIP with `-Client none` first so you do not create duplicate manual and extension registrations.
-- The extension launches the exact `dwg-mcp.exe` installed by the matching 2.5.2 Setup ZIP (verified by SHA-256) and does not fall back to a NuGet or PATH copy.
+- The extension launches the exact `dwg-mcp.exe` installed by the matching 2.5.3 Setup ZIP (verified by SHA-256) and does not fall back to a NuGet or PATH copy.
 
 ## Build From Source (Developer)
 

@@ -77,4 +77,42 @@ public sealed class ScriptReferencesTests : IDisposable
         Assert.True((bool)result["ok"], (string)result["error"]);
         Assert.False(result.ContainsKey("skipped_references"));
     }
+
+    [Fact]
+    public void ScriptReferences_caches_metadata_and_invalidates_when_file_changes()
+    {
+        var path = Path.Combine(_dir, "DwgCacheRefProbe.dll");
+        var platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator);
+        var refs = platform.Select(p => MetadataReference.CreateFromFile(p)).ToArray();
+
+        EmitSimpleLibrary(path, "public class Alpha { }", refs);
+        ScriptReferences.ClearCache();
+
+        var first = ScriptReferences.FromPaths(new[] { path }, out var skipped1);
+        var second = ScriptReferences.FromPaths(new[] { path }, out var skipped2);
+        Assert.Empty(skipped1);
+        Assert.Empty(skipped2);
+        Assert.Single(first);
+        Assert.Single(second);
+        Assert.Same(first[0], second[0]);
+
+        EmitSimpleLibrary(path, "public class Alpha { public int Value => 42; }", refs);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(5));
+
+        var third = ScriptReferences.FromPaths(new[] { path }, out var skipped3);
+        Assert.Empty(skipped3);
+        Assert.Single(third);
+        Assert.NotSame(first[0], third[0]);
+    }
+
+    private static void EmitSimpleLibrary(string path, string source, MetadataReference[] refs)
+    {
+        var compilation = CSharpCompilation.Create(
+            Path.GetFileNameWithoutExtension(path),
+            new[] { CSharpSyntaxTree.ParseText(source) },
+            refs,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var emitted = compilation.Emit(path);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+    }
 }

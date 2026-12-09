@@ -14,6 +14,7 @@ namespace Bimwright.Dwg.Plugin.Scripting
         private readonly AssemblyLoadContext _context;
         private readonly MethodInfo _validate;
         private readonly MethodInfo _evaluate;
+        private readonly MethodInfo _compile;
         private readonly MethodInfo _execute;
 
         internal IsolatedScriptRuntime(string directory)
@@ -23,6 +24,7 @@ namespace Bimwright.Dwg.Plugin.Scripting
             var type = engine.GetType("Bimwright.Dwg.Scripting.ScriptEngine", throwOnError: true);
             _validate = type.GetMethod("Validate");
             _evaluate = type.GetMethod("Evaluate");
+            _compile = type.GetMethod("Compile");
             _execute = type.GetMethod("Execute");
         }
 
@@ -31,6 +33,9 @@ namespace Bimwright.Dwg.Plugin.Scripting
         internal (object Value, string Error) Evaluate(
             string code, object globals, Assembly[] references, string[] imports, CancellationToken token)
             => ((object, string))Invoke(_evaluate, new object[] { code, globals, references, imports, token });
+
+        internal Dictionary<string, object> Compile(string code, Type globalsType, Assembly[] references, string[] imports, CancellationToken token)
+            => (Dictionary<string, object>)Invoke(_compile, new object[] { code, globalsType, references, imports, token });
 
         internal Dictionary<string, object> Execute(string code, object globals, Assembly[] references, string[] imports, bool compileOnly, CancellationToken token)
             => (Dictionary<string, object>)Invoke(_execute, new object[] { code, globals, references, imports, compileOnly, token });

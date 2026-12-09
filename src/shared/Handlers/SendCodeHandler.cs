@@ -86,14 +86,82 @@ namespace Bimwright.Dwg.Plugin.Handlers
             {
                 var refs = AppDomain.CurrentDomain.GetAssemblies()
                     .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location)).ToArray();
-                using (var cts = new CancellationTokenSource(ExecutionTimeoutMilliseconds))
+                var cacheKey = SendCodeAssemblyLoader.ComputeCacheKey(code, globals.GetType(), imports, refs);
+                CompiledScriptArtifact artifact = null;
+                if (!compileOnly)
                 {
-#if ACAD2025_OR_GREATER
-                    payload = Runtime.Value.Execute(code, globals, refs, imports, compileOnly, cts.Token);
-#else
-                    payload = Bimwright.Dwg.Scripting.ScriptEngine.Execute(code, globals, refs, imports, compileOnly, cts.Token);
-#endif
+                    SendCodeAssemblyLoader.TryGetCached(cacheKey, out artifact);
                 }
+
+                if (artifact == null)
+                {
+                    System.Collections.Generic.Dictionary<string, object> compiled;
+                    using (var cts = new CancellationTokenSource(ExecutionTimeoutMilliseconds))
+                    {
+#if ACAD2025_OR_GREATER
+                        compiled = Runtime.Value.Compile(code, globals.GetType(), refs, imports, cts.Token);
+#else
+                        compiled = Bimwright.Dwg.Scripting.ScriptEngine.Compile(code, globals.GetType(), refs, imports, cts.Token);
+#endif
+                    }
+
+                    var compileOk = compiled.TryGetValue("ok", out var okObj) && okObj is bool b && b;
+                    payload = new System.Collections.Generic.Dictionary<string, object>
+                    {
+                        ["ok"] = compileOk,
+                        ["result"] = null,
+                        ["error"] = compiled.TryGetValue("error", out var errObj) ? errObj : null,
+                        ["compiled"] = compileOk,
+                        ["compile_only"] = compileOnly,
+                        ["executed"] = false,
+                        ["diagnostics"] = compiled.TryGetValue("diagnostics", out var diagObj) ? diagObj : Array.Empty<System.Collections.Generic.Dictionary<string, object>>(),
+                        ["location"] = null
+                    };
+                    if (compiled.TryGetValue("skipped_references", out var compiledSkipped) && compiledSkipped != null)
+                        payload["skipped_references"] = compiledSkipped;
+
+                    if (compileOk)
+                    {
+                        artifact = new CompiledScriptArtifact
+                        {
+                            PeBytes = (byte[])compiled["pe_bytes"],
+                            PdbBytes = compiled.TryGetValue("pdb_bytes", out var pdbObj) ? (byte[])pdbObj : null,
+                            EntryType = compiled.TryGetValue("entry_type", out var typeObj) ? (string)typeObj : "Submission#0",
+                            EntryMethod = compiled.TryGetValue("entry_method", out var methodObj) ? (string)methodObj : "<Factory>",
+                            SkippedReferences = compiled.TryGetValue("skipped_references", out var skipObj)
+                                ? skipObj as System.Collections.Generic.Dictionary<string, object>[]
+                                : null
+                        };
+                        SendCodeAssemblyLoader.CacheArtifact(cacheKey, artifact);
+                    }
+                }
+                else
+                {
+                    payload = new System.Collections.Generic.Dictionary<string, object>
+                    {
+                        ["ok"] = true,
+                        ["result"] = null,
+                        ["error"] = null,
+                        ["compiled"] = true,
+                        ["compile_only"] = false,
+                        ["executed"] = false,
+                        ["diagnostics"] = Array.Empty<System.Collections.Generic.Dictionary<string, object>>(),
+                        ["location"] = null
+                    };
+                    if (artifact.SkippedReferences != null && artifact.SkippedReferences.Length != 0)
+                        payload["skipped_references"] = artifact.SkippedReferences;
+                }
+
+                if (artifact != null && !compileOnly)
+                {
+                    payload["executed"] = true;
+                    var outcome = SendCodeAssemblyLoader.ExecuteScript(artifact, cacheKey, globals);
+                    payload["ok"] = outcome.Ok;
+                    payload["result"] = outcome.Result;
+                    payload["error"] = outcome.Error;
+                    payload["location"] = outcome.Location;
+                }
+
                 ScriptTaskContract.Apply(payload, taskV1, ErrorSanitizer.Sanitize);
                 payload["result"] = SerializeResult(payload["result"]);
                 if (payload["error"] is string error) payload["error"] = ErrorSanitizer.Sanitize(error);

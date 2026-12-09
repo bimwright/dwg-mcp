@@ -14,7 +14,9 @@ namespace Bimwright.Dwg.Server
         public static bool IsReadOnly => Config?.ReadOnlyOrDefault ?? false;
 
         internal static string ReadOnlyMessage(string toolName)
-            => $"Tool '{toolName}' is disabled by read-only mode (--read-only / BIMWRIGHT_DWG_READ_ONLY); routing, document and file changes are blocked.";
+            => Config?.IsConfigCorrupt == true
+                ? $"CONFIG_CORRUPT: Tool '{toolName}' is disabled because dwgmcp.config.json is corrupt; running in fail-closed read-only mode until the config file is repaired or removed."
+                : $"Tool '{toolName}' is disabled by read-only mode (--read-only / BIMWRIGHT_DWG_READ_ONLY); routing, document and file changes are blocked.";
 
         public static string ReadOnlyError(string toolName)
             => JsonConvert.SerializeObject(new

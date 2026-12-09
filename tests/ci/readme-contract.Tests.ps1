@@ -176,6 +176,9 @@ Assert-RuleFails 'ban-em-dash' 'DOC-CHAR-01' { param($d)
 Assert-RuleFails 'ban-en-dash' 'DOC-CHAR-01' { param($d)
     Add-Content -LiteralPath (Join-Path $d 'docs/install.md') -Value ("`n2022" + [char]0x2013 + "2027")
 }
+Assert-RuleFails 'ban-em-dash-nested-doc' 'DOC-CHAR-01' { param($d)
+    Add-Content -LiteralPath (Join-Path $d 'docs/benchmarks/sample.md') -Value ("`nNested " + [char]0x2014 + " dash")
+}
 Assert-RuleFails 'ban-bullet' 'DOC-CHAR-01' { param($d)
     Add-Content -LiteralPath (Join-Path $d 'README.md') -Value ("`n" + [char]0x2022 + " item")
 }
@@ -228,4 +231,4 @@ Assert-RuleFails 'public-tree-missing-allowlist' 'DOC-TREE-01' { param($d)
 
 # 3. Live check against this repository
 $liveResult = & $checker -RepoRoot $repoRoot
-"README contract fixture checks passed: 20/20. Live: $liveResult"
+"README contract fixture checks passed: 21/21. Live: $liveResult"

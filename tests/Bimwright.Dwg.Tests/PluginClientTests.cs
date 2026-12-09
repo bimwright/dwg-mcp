@@ -231,6 +231,75 @@ namespace Bimwright.Dwg.Tests
             }
         }
 
+        [Fact]
+        public async Task SendStreamAsync_returns_sanitized_error_on_malformed_and_over_depth_wire_json()
+        {
+            var overDepth = "{\"id\":\"d1\",\"ok\":true,\"result\":" + new string('[', 80) + "1" + new string(']', 80) + "}";
+            foreach (var badWire in new[] { "{not-json", "[1,2,3]", "{\"id\":\"t1\",\"ok\":true} trailing", overDepth })
+            {
+                using var fake = new FakePluginServer(_ => badWire);
+                var client = new PluginClient(() => new DiscoveryInfo { Port = fake.Port, Token = "test" });
+                var response = await client.SendAsync("ping", new { }, "req-bad");
+                Assert.False(response.Ok);
+                Assert.StartsWith("unparseable response:", response.Error, StringComparison.Ordinal);
+            }
+
+            // Depth 68 is above Newtonsoft's default 64 but within MaxDepth=72 headroom.
+            var withinHeadroom = "{\"id\":\"req-68\",\"ok\":true,\"result\":" + new string('[', 66) + "1" + new string(']', 66) + "}";
+            using (var fake = new FakePluginServer(_ => withinHeadroom))
+            {
+                var client = new PluginClient(() => new DiscoveryInfo { Port = fake.Port, Token = "test" });
+                var ok = await client.SendAsync("ping", new { }, "req-68");
+                Assert.True(ok.Ok, ok.Error);
+                Assert.Equal("req-68", ok.Id);
+            }
+        }
+
+        [Fact]
+        public async Task SwitchTargetAsync_converts_transport_and_parse_failures_to_structured_refusal_preserving_binding()
+        {
+            var start = new DateTime(2026, 10, 18, 1, 0, 0, DateTimeKind.Utc);
+            using var goodHost = new FakePluginServer(line =>
+            {
+                var req = JObject.Parse(line);
+                return new JObject
+                {
+                    ["id"] = req["id"], ["ok"] = true,
+                    ["result"] = new JObject
+                    {
+                        ["ok"] = true,
+                        ["target"] = new JObject
+                        {
+                            ["protocol"] = 1, ["pid"] = 100, ["process_start_utc"] = start, ["document_id"] = "doc-100"
+                        }
+                    }
+                }.ToString(Formatting.None);
+            });
+            using var malformedHost = new FakePluginServer(_ => "{broken-json");
+
+            var goodInfo = new DiscoveryInfo { Pid = 100, Target = "2024", TargetId = "acad-2024-100", ProcessStartUtc = start, Port = goodHost.Port, Token = "tok" };
+            var deadInfo = new DiscoveryInfo { Pid = 200, Target = "2024", TargetId = "acad-2024-200", ProcessStartUtc = start, Port = 1, Token = "tok" };
+            var badJsonInfo = new DiscoveryInfo { Pid = 300, Target = "2024", TargetId = "acad-2024-300", ProcessStartUtc = start, Port = malformedHost.Port, Token = "tok" };
+
+            var client = new PluginClient(
+                () => goodInfo,
+                sel => sel == "pid:200" ? deadInfo : sel == "pid:300" ? badJsonInfo : goodInfo,
+                _ => start);
+
+            await client.SwitchTargetAsync("pid:100");
+            var before = client.CurrentTarget;
+
+            // Unreachable port (SocketException/IOException) must become InvalidOperationException (caught by MetaTools.SwitchTarget).
+            var ioEx = await Assert.ThrowsAsync<InvalidOperationException>(() => client.SwitchTargetAsync("pid:200", rebind: true));
+            Assert.StartsWith("TARGET_VERIFICATION_FAILED:", ioEx.Message, StringComparison.Ordinal);
+            Assert.True(JToken.DeepEquals(before, client.CurrentTarget));
+
+            // Malformed wire JSON must also refuse cleanly without leaking JsonException.
+            var parseEx = await Assert.ThrowsAsync<InvalidOperationException>(() => client.SwitchTargetAsync("pid:300", rebind: true));
+            Assert.StartsWith("TARGET_VERIFICATION_FAILED:", parseEx.Message, StringComparison.Ordinal);
+            Assert.True(JToken.DeepEquals(before, client.CurrentTarget));
+        }
+
         private sealed class ClientNameProbeTool
         {
             private readonly PluginClient _plugin;

@@ -3,7 +3,7 @@
 ## Security Model
 
 - **Local-only transport:** Loopback TCP (`127.0.0.1`) for AutoCAD 2022-2024 and loopback Named Pipe for AutoCAD 2025-2027. Do not expose the plugin port to a network.
-- **Per-session authentication token:** Generated as a random GUID when the plugin listener starts and verified on every request.
+- **Per-session authentication token:** Generated as 32 CSPRNG bytes (Base64) when the plugin listener starts, stored in current-user-only protected-DACL discovery files, and verified with constant-time comparison on every request.
 - **Explicit target and document confirmation:** Writes require a verified PID and confirmed active document (`dwg_switch_target(target="pid:<PID>", verify=true)`). Host responses attach a `_target` receipt with PID, process start, target ID, `acad_year`, and observed drawing lifetime ID/title.
 - **Trusted agent assumption:** Only connect `dwg-mcp` to MCP clients you control.
 

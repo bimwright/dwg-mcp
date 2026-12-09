@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace Bimwright.Dwg.Server
 {
@@ -47,6 +48,8 @@ namespace Bimwright.Dwg.Server
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Bimwright", "dwg-mcp", "dwgmcp.config.json");
 
+        [JsonIgnore] public bool IsConfigCorrupt { get; internal set; }
+        [JsonIgnore] public string ConfigLoadError { get; internal set; }
         [JsonIgnore] public bool ReadOnlyOrDefault => ReadOnly ?? false;
         [JsonIgnore] public bool EnableSendCodeOrDefault => EnableSendCode ?? true;
         [JsonIgnore] public bool EnableCallLogOrDefault => EnableCallLog ?? false;
@@ -87,19 +90,187 @@ namespace Bimwright.Dwg.Server
 
             ApplyEnv(config, envLookup);
             ApplyCli(config, args);
+            if (config.IsConfigCorrupt)
+            {
+                EnforceFailClosedLock(config);
+            }
             config.ValidateResponseBudget();
             return config;
         }
 
+        private static readonly string[] StrictSecurityBooleanKeys =
+        {
+            "readOnly",
+            "enableSendCode",
+            "enableToolbaker",
+            "allowLanBind",
+            "enableChangeHistory"
+        };
+
+        internal static DwgMcpConfig CreateFailClosed(string error)
+        {
+            var config = new DwgMcpConfig
+            {
+                IsConfigCorrupt = true,
+                ConfigLoadError = string.IsNullOrWhiteSpace(error)
+                    ? "CONFIG_CORRUPT: dwgmcp.config.json is unreadable or invalid JSON."
+                    : error
+            };
+            EnforceFailClosedLock(config);
+            return config;
+        }
+
+        private static void EnforceFailClosedLock(DwgMcpConfig config)
+        {
+            config.ReadOnly = true;
+            config.EnableSendCode = false;
+            config.EnableToolbaker = false;
+            config.AllowLanBind = false;
+            config.EnableChangeHistory = false;
+        }
+
         private static DwgMcpConfig LoadJson(string path)
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            if (string.IsNullOrWhiteSpace(path))
             {
                 return new DwgMcpConfig();
             }
 
-            var json = File.ReadAllText(path);
-            return JsonConvert.DeserializeObject<DwgMcpConfig>(json) ?? new DwgMcpConfig();
+            if (Directory.Exists(path))
+            {
+                return CreateFailClosed("CONFIG_CORRUPT: configuration path is a directory instead of a JSON file.");
+            }
+
+            string json;
+            try
+            {
+                json = File.ReadAllText(path);
+            }
+            catch (FileNotFoundException)
+            {
+                return new DwgMcpConfig();
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return new DwgMcpConfig();
+            }
+            catch (Exception)
+            {
+                return CreateFailClosed("CONFIG_CORRUPT: configuration file could not be read.");
+            }
+
+            if (!TryParseAndDeserializeStrictConfig(json, out var parsed, out var parseError))
+            {
+                return CreateFailClosed("CONFIG_CORRUPT: " + parseError);
+            }
+
+            return parsed;
+        }
+
+        private static bool TryParseAndDeserializeStrictConfig(string text, out DwgMcpConfig config, out string error)
+        {
+            config = null;
+            error = null;
+            if (!TryParseStrictConfigObject(text, out var obj, out error))
+            {
+                return false;
+            }
+
+            var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var prop in obj.Properties())
+            {
+                if (!seenKeys.Add(prop.Name))
+                {
+                    error = "configuration file contains duplicate keys.";
+                    return false;
+                }
+
+                for (int i = 0; i < StrictSecurityBooleanKeys.Length; i++)
+                {
+                    if (string.Equals(prop.Name, StrictSecurityBooleanKeys[i], StringComparison.OrdinalIgnoreCase)
+                        && prop.Value.Type != JTokenType.Boolean
+                        && prop.Value.Type != JTokenType.Null)
+                    {
+                        error = $"configuration field '{StrictSecurityBooleanKeys[i]}' must be a JSON boolean.";
+                        return false;
+                    }
+                }
+            }
+
+            try
+            {
+                var parsed = obj.ToObject<DwgMcpConfig>();
+                if (parsed == null)
+                {
+                    error = "configuration file deserialized to null.";
+                    return false;
+                }
+
+                config = parsed;
+                return true;
+            }
+            catch (JsonException)
+            {
+                error = "configuration file contains incompatible field types.";
+                return false;
+            }
+            catch (OverflowException)
+            {
+                error = "configuration file contains an out-of-range numeric value.";
+                return false;
+            }
+            catch (Exception)
+            {
+                error = "configuration file could not be deserialized.";
+                return false;
+            }
+        }
+
+        private static bool TryParseStrictConfigObject(string text, out JObject root, out string error)
+        {
+            root = null;
+            error = null;
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                error = "configuration file is empty.";
+                return false;
+            }
+
+            try
+            {
+                using var textReader = new StringReader(text);
+                using var jsonReader = new JsonTextReader(textReader)
+                {
+                    DateParseHandling = DateParseHandling.None
+                };
+                var loadSettings = new JsonLoadSettings
+                {
+                    DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error
+                };
+                var token = JToken.ReadFrom(jsonReader, loadSettings);
+                if (!(token is JObject obj))
+                {
+                    error = "configuration root must be a JSON object.";
+                    return false;
+                }
+
+                while (jsonReader.Read())
+                {
+                    if (jsonReader.TokenType != JsonToken.Comment)
+                    {
+                        error = "configuration file contains unexpected trailing content.";
+                        return false;
+                    }
+                }
+
+                root = obj;
+                return true;
+            }
+            catch (JsonException)
+            {
+                error = "configuration file is not valid JSON.";
+                return false;
+            }
         }
 
         private static void ApplyEnv(DwgMcpConfig config, Func<string, string> envLookup)
