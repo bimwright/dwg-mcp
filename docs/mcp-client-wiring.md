@@ -49,9 +49,9 @@ Use this entry in `.mcp.json`, Claude Desktop (`claude_desktop_config.json`), An
 
 `install.ps1` changes a client config only when you name the client: `-Client <names>`, or `-Client all` for every detected client. Without `-Client` it changes no client config and reports the detected clients and the server path. Preview with `-WhatIf`; check the `Client :` summary lines or the `clients` list in the `-ResultPath` result.
 
-- Grok is configured with `grok mcp add --scope user`; its `~/.grok/config.toml` is backed up and restored if the install fails. A detected client that cannot be configured is skipped and reported, and does not stop the install.
+- Grok is configured with `grok mcp add --scope user`; its `~/.grok/config.toml` is backed up and restored if the install fails. With `-Client all`, a detected client that cannot be configured is skipped and reported, and does not stop the install. A client named in `-Client` that cannot be configured (not detected, CLI not on PATH, config not valid JSON) stops the install with exit 2 before anything changes. An entry that starts your own launcher is left unchanged and reported as skipped.
 - A project or local entry that may shadow the user entry is reported (`PROJECT_ENTRY_SHADOWS`) and never removed.
-- Existing Codex TOML entries receive command-only repoints so args, env, and unrelated tables stay intact.
+- Existing Codex TOML entries receive command-only repoints so args, env, and unrelated tables stay intact; the file is backed up to `config.toml.bak` first.
 - Claude Desktop uses the optional `.mcpb` extension (see [docs/install.md](install.md)); `-Client claude-desktop` is refused.
 
 ## Session Target and Document Confirmation

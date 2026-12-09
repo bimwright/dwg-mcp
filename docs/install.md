@@ -34,13 +34,13 @@ Restart AutoCAD and configured MCP clients after installation.
 
 ### For agents: `-Inspect`, `-ResultPath` and exit codes
 
-`install.ps1 -Inspect -ResultPath plan.json` reports the AutoCAD years found, the years in the package, what is installed now, the MCP clients found and the install plan, and changes nothing. Every run with `-ResultPath <file>` writes a JSON result (schema `bimwright.install/v1`) with per-plug-in, server and client outcomes and `next_steps`. The exit code says what happened:
+`install.ps1 -Inspect -ResultPath $env:TEMP\dwg-mcp-plan.json` reports the AutoCAD years found, the years in the package, what is installed now, the MCP clients found and the install plan, and changes nothing. Every run with `-ResultPath <file>` writes a JSON result (schema `bimwright.install/v1`) with per-plug-in, server and client outcomes and `next_steps`. Keep the result file outside the Setup folder: a file left there fails the next install's package check, so a path inside it is refused with exit 2 and no result file. The exit code says what happened:
 
 | Code | Meaning |
 |---|---|
 | 0 | Done (also `-Inspect` and `-WhatIf`) |
 | 1 | Unexpected error, or a parameter PowerShell could not bind (no result file); run `-Inspect` |
-| 2 | Invalid arguments, or `uninstall-all.ps1` without `-Yes`; nothing changed |
+| 2 | Invalid arguments: `uninstall-all.ps1` without `-Yes` (the result lists the plan), a client named in `-Client` that cannot be configured, or a result path inside the Setup folder; nothing changed |
 | 10 | AutoCAD is running; close it, nothing changed |
 | 11 | Blocked by the machine (machine-wide copy, foreign folder, two data roots); nothing changed |
 | 20 | The setup ZIP is damaged or incomplete; nothing changed |
@@ -63,7 +63,7 @@ The server path stays `%LOCALAPPDATA%\Bimwright\dwg-mcp\server\current\dwg-mcp.e
 
 Run `uninstall.ps1` from the Setup ZIP to remove the AutoCAD bundle, server copies, discovery files, and caches under `%LOCALAPPDATA%\Bimwright\dwg-mcp\`. User settings, config, logs, and captures are preserved unless you pass `-Purge`.
 
-`uninstall.ps1` (same as `uninstall-all.ps1`) also removes the `dwg-mcp` entry from every MCP client that has one, Claude Desktop included; other entries stay. It asks for nothing: without `-Yes` it prints the plan and changes nothing. `install.ps1 -Uninstall` removes only the plug-in and keeps the server, so client entries keep working; `-Uninstall -Years 2024` removes only that year.
+`uninstall.ps1` (same as `uninstall-all.ps1`) also removes the `dwg-mcp` entry from every MCP client that has one, Claude Desktop included; other entries stay. When a client CLI is missing or fails, the entry is removed from the config file directly; an entry that still cannot be removed is reported with exit 40. It asks for nothing: without `-Yes` it lists the plan and changes nothing. `install.ps1 -Uninstall` removes only the plug-in and keeps the server, so client entries keep working; `-Uninstall -Years 2024` removes only that year.
 
 ## NuGet (Gateway Only)
 
