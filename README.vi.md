@@ -509,6 +509,12 @@ Xem [cách đặt tên các gateway](https://github.com/bimwright/.github/blob/m
 
 ---
 
+## Góp ý
+
+Sự cố hoặc góp ý: https://bimwright.dev/feedback
+
+---
+
 ## Tuyên bố miễn trừ
 
 Autodesk, AutoCAD và DWG là nhãn hiệu hoặc nhãn hiệu đã đăng ký của Autodesk, Inc. và/hoặc các công ty con, công ty liên kết. DWG là định dạng tệp gốc của phần mềm Autodesk AutoCAD. bimwright là dự án mã nguồn mở độc lập, không liên kết, không được tài trợ hay chứng thực bởi Autodesk, Inc.

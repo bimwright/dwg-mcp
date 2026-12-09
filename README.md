@@ -613,6 +613,12 @@ See [how the gateway names are chosen](https://github.com/bimwright/.github/blob
 
 ---
 
+## Feedback
+
+Problems or feedback: https://bimwright.dev/feedback
+
+---
+
 ## Disclaimer
 
 Autodesk, AutoCAD, and DWG are trademarks or registered trademarks of Autodesk, Inc., and/or its subsidiaries and/or affiliates. DWG is the native file format for Autodesk AutoCAD software. bimwright is an independent open-source project and is not affiliated with, sponsored by, or endorsed by Autodesk, Inc.

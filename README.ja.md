@@ -513,6 +513,12 @@ AI アシスタントと BIM・CAD アプリケーションをつなぐオープ
 
 ---
 
+## フィードバック
+
+問題・フィードバック：<https://bimwright.dev/feedback>
+
+---
+
 ## 免責事項
 
 AutoCAD および Autodesk は Autodesk, Inc. の登録商標です。bimwright は独立したオープンソースプロジェクトであり、Autodesk, Inc. とは提携、スポンサー、または推奨関係にありません。

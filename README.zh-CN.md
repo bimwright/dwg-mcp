@@ -515,6 +515,12 @@ dwg-mcp/
 
 ---
 
+## 反馈
+
+问题或反馈：<https://bimwright.dev/feedback>
+
+---
+
 ## 免责声明
 
 AutoCAD 和 Autodesk 是 Autodesk, Inc. 的注册商标。bimwright 是一个独立的开源项目，与 Autodesk, Inc. 无关联、无赞助、无背书。
