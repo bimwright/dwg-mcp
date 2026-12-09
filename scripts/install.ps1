@@ -14,11 +14,18 @@
     - a default %LOCALAPPDATA%\Bimwright\dwg-mcp\dwgmcp.config.json with
       toolsets=["all"] (skipped when the file already sets toolsets)
 
-  It then wires every detected MCP client (-Client <names> limits this,
-  -Client none skips it). Config edits are minimal text edits (JSONC comments
+  It changes MCP client configs only for the clients named with -Client
+  (BW-INSTALL-001): without -Client it reports the detected clients and the
+  server path to configure. Config edits are minimal text edits (JSONC comments
   survive) with a <config>.bak backup first; custom launchers and legacy
   bimwright-dwg* entries are reported but never replaced. Updating keeps the
-  server path, so wired clients only need a restart.
+  server path, so configured clients only need a restart.
+
+  -Inspect reports the machine state and the install plan without changing
+  anything. -ResultPath writes a JSON result (schema bimwright.install/v1);
+  the exit code says what happened: 0 ok, 1 error, 2 invalid arguments,
+  10 AutoCAD running, 11 blocked, 20 package invalid, 30 no compatible
+  AutoCAD year, 40 partial, 50 failed and rolled back, 60 needs repair.
 
   Every replacement is recorded and rolled back on error. Other bundles
   carrying dwg-mcp's ProductCode (Bimwright-era copies) are removed; a
@@ -42,12 +49,18 @@
   full removal.
 
 .PARAMETER Client
-  MCP clients to wire after installing. Omitted: every detected client
-  (same as 'auto'/'all'). A comma list of client names (claude, codex,
-  cursor, vscode, ...) wires only those; 'none' leaves client configs
-  untouched. Every edit is previewed under -WhatIf and backed up to
-  <config>.bak first. With -Uninstall, removes the dwg-mcp entry from the
-  named clients; without -Client, uninstall leaves client configs alone.
+  MCP clients to configure after installing: a comma list of client names
+  (claude, codex, grok, cursor, vscode, ...), or 'all' (alias 'auto') for
+  every detected client. Omitted or 'none': no client config is changed.
+  Claude Desktop uses the .mcpb extension instead. Every edit is previewed
+  under -WhatIf and backed up to <config>.bak first. With -Uninstall, removes
+  the dwg-mcp entry from the named clients.
+
+.PARAMETER Inspect
+  Report the machine state and the install plan; change nothing.
+
+.PARAMETER ResultPath
+  Write the result as JSON (schema bimwright.install/v1) to this file.
 
 .PARAMETER PruneOldServers
   Remove legacy version-named server copies (for example 1.0.0\) beside
@@ -62,10 +75,10 @@
   Exact v-prefixed release tag for -SetupZip; never resolves another release.
 
 .EXAMPLE
+  pwsh .\install.ps1 -Inspect -ResultPath plan.json
   pwsh .\install.ps1 -WhatIf
-  pwsh .\install.ps1                        # bundle, server, every detected MCP client
-  pwsh .\install.ps1 -Client cursor,claude  # wire specific clients only
-  pwsh .\install.ps1 -Client none           # leave client configs untouched
+  pwsh .\install.ps1                        # bundle and server; no client config change
+  pwsh .\install.ps1 -Client cursor,claude  # also configure these clients
   pwsh .\install.ps1 -Years 2024            # repo build: deploy acad24 bin output
   pwsh .\install.ps1 -Uninstall -Client cursor
 #>
@@ -81,13 +94,20 @@ param(
     [string]$ServerInstallRoot,
     [string]$SetupZip,
     [string]$ReleaseTag,
-    [switch]$PruneOldServers
+    [switch]$PruneOldServers,
+    [switch]$Inspect,
+    [string]$ResultPath
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'install-contract.ps1')
+$script:bwResult = New-BwInstallResult 'dwg-mcp' $(if ($Inspect) { 'inspect' } elseif ($Uninstall) { 'uninstall' } else { 'install' })
+# Every terminating error ends here: record it, write -ResultPath, exit with its code.
+trap { Complete-BwInstallFailure $_ $ResultPath }
 . (Join-Path $PSScriptRoot 'plugin-payload.ps1')
 . (Join-Path $PSScriptRoot 'setup-validation.ps1')
-if ([bool]$SetupZip -ne [bool]$ReleaseTag) { throw 'Use -SetupZip and -ReleaseTag together for a pinned release.' }
+if ([bool]$SetupZip -ne [bool]$ReleaseTag) { throw (New-BwInstallError 'invalid_arguments' 'INVALID_ARGUMENT' 'Use -SetupZip and -ReleaseTag together for a pinned release.') }
+if ($Inspect -and $Uninstall) { throw (New-BwInstallError 'invalid_arguments' 'INVALID_ARGUMENT' 'Use -Inspect without -Uninstall.') }
 
 $bundleName = 'Bimwright.Dwg.bundle'
 $bundleTargetRoot = Join-Path $env:APPDATA "Autodesk\ApplicationPlugins\$bundleName"
@@ -138,11 +158,11 @@ if ($manifestPath -and (Test-Path $manifestPath)) {
         $manifest = Get-Content -Raw -Path $manifestPath | ConvertFrom-Json
         if ($manifest.version) { $setupVersion = [string]$manifest.version }
     } catch {
-        throw ("[setup] could not parse manifest.json: {0}" -f $_.Exception.Message)
+        throw (New-BwInstallError 'package_invalid' 'PACKAGE_INVALID' ("[setup] could not parse manifest.json: {0}" -f $_.Exception.Message))
     }
 }
 if ($setupVersion -notmatch '^v?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$' -and $setupVersion -ne 'dev') {
-    throw '[setup] Invalid version in manifest.json.'
+    throw (New-BwInstallError 'package_invalid' 'PACKAGE_INVALID' '[setup] Invalid version in manifest.json.')
 }
 
 # Fixed path for every version: MCP clients are configured once and an update
@@ -393,7 +413,7 @@ function Move-LegacyProductRoot {
             Write-Host '[migrate] verified DWG migration marker; keeping current data and legacy recovery files separately.'
             return
         }
-        throw "Both $oldRoot and $newRoot exist. Move or remove one of them manually, then run the installer again - nothing was changed."
+        throw (New-BwInstallError 'blocked' 'LEGACY_ROOT_CONFLICT' "Both $oldRoot and $newRoot exist. Move or remove one of them manually, then run the installer again - nothing was changed.")
     }
     $closeHint = 'Close AutoCAD and any MCP clients using dwg-mcp, then run the installer again.'
     if (-not $PSCmdlet.ShouldProcess("$oldRoot -> $newRoot", 'Relocate legacy dwg-mcp data folder')) {
@@ -466,7 +486,7 @@ function Undo-InstallChanges {
 
 function Assert-AutoCadClosed {
     if (@(Get-Process -Name acad -ErrorAction SilentlyContinue).Count) {
-        throw 'AutoCAD running. Close every AutoCAD window before installing or uninstalling plugins; no files have been replaced.'
+        throw (New-BwInstallError 'host_running' 'HOST_RUNNING' 'AutoCAD running. Close every AutoCAD window before installing or uninstalling plugins; no files have been replaced.')
     }
 }
 
@@ -481,17 +501,18 @@ function Get-StreamSha256($Stream) {
 # with the plugin DLL for every requested year.
 function Assert-BundlePackage([string]$BundleDir, [int[]]$InstallYears) {
     if (-not $BundleDir -or -not (Test-Path -LiteralPath $BundleDir -PathType Container)) {
-        throw 'Setup bundle directory is missing (expected bundle\ beside install.ps1).'
+        throw (New-BwInstallError 'package_invalid' 'PACKAGE_INVALID' 'Setup bundle directory is missing (expected bundle\ beside install.ps1).')
     }
     if (-not (Test-DwgMcpBundle $BundleDir)) {
-        throw "Setup bundle at $BundleDir has no PackageContents.xml with dwg-mcp's ProductCode."
+        throw (New-BwInstallError 'package_invalid' 'PACKAGE_INVALID' "Setup bundle at $BundleDir has no PackageContents.xml with dwg-mcp's ProductCode.")
     }
     foreach ($year in $InstallYears) {
         $dll = Join-Path $BundleDir ("Contents\{0}\Bimwright.Dwg.Plugin.Acad{1}.dll" -f $year, "{0:D2}" -f ($year - 2000))
         if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
-            throw "Missing plugin payload for AutoCAD ${year}: $dll"
+            throw (New-BwInstallError 'package_invalid' 'PACKAGE_INVALID' "Missing plugin payload for AutoCAD ${year}: $dll")
         }
-        Assert-PluginPayload -PayloadDir (Split-Path -Parent $dll) -Year $year
+        try { Assert-PluginPayload -PayloadDir (Split-Path -Parent $dll) -Year $year }
+        catch { throw (New-BwInstallError 'package_invalid' 'PACKAGE_INVALID' $_.Exception.Message) }
     }
 }
 
@@ -544,9 +565,9 @@ function Assert-InstallOwnership {
     Assert-SetupPlainPath $script:bundleTargetRoot
     Assert-SetupPlainPath $script:ServerInstallRoot
     if ((Test-Path -LiteralPath $script:bundleTargetRoot) -and @(Get-ChildItem -LiteralPath $script:bundleTargetRoot -Force).Count -and
-        -not (Test-DwgMcpBundle $script:bundleTargetRoot)) { throw 'Existing bundle root is foreign/unreadable; no replacement is allowed.' }
+        -not (Test-DwgMcpBundle $script:bundleTargetRoot)) { throw (New-BwInstallError 'blocked' 'FOREIGN_BUNDLE' 'Existing bundle root is foreign/unreadable; no replacement is allowed.') }
     if ((Test-Path -LiteralPath $script:ServerInstallRoot) -and @(Get-ChildItem -LiteralPath $script:ServerInstallRoot -Force).Count -and
-        -not (Test-ServerCopy $script:ServerInstallRoot)) { throw 'Existing server root has no recognized dwg-mcp executable; data was preserved.' }
+        -not (Test-ServerCopy $script:ServerInstallRoot)) { throw (New-BwInstallError 'blocked' 'FOREIGN_SERVER_ROOT' 'Existing server root has no recognized dwg-mcp executable; data was preserved.') }
 }
 
 # --- server ----------------------------------------------------------------
@@ -678,7 +699,7 @@ function Get-McpClientSpecs {
     @(
         [pscustomobject]@{ Name='claude';    Kind='cli'; Cli='claude'; DetectPaths=@((Join-Path $up '.claude.json')); Paths=@((Join-Path $up '.claude.json')); RootKey='mcpServers'; EntryKind='standard' }
         [pscustomobject]@{ Name='codex';     Kind='cli'; Cli='codex'; Paths=@((Join-Path $codexRoot 'config.toml')); DetectPaths=@($codexRoot) }
-        [pscustomobject]@{ Name='grok';      Kind='cli'; Cli='grok';   DetectPaths=@((Join-Path $up '.grok')) }
+        [pscustomobject]@{ Name='grok';      Kind='cli'; Cli='grok';   Paths=@((Join-Path $up '.grok\config.toml')); DetectPaths=@((Join-Path $up '.grok')) }
         # claude-desktop: MSIX keeps its virtualized Roaming under the package
         # LocalCache - the package family name varies by install channel, so
         # glob any name. Classic/native installers use %APPDATA%\Claude; the
@@ -1067,12 +1088,14 @@ function Set-CodexConfigCommand {
     return 'repointed'
 }
 
+# Only clients named explicitly are refused here; 'all' skips a client it
+# cannot recover (Invoke-McpClientWiring reports it) instead of failing the
+# whole install because some detected client is unsupported.
 function Assert-ClientRecoveryScope([string[]]$Clients) {
     $specs = @(Get-McpClientSpecs)
-    $names = @($Clients | Where-Object { $_ -and $_ -ne 'none' })
-    if (@($names | Where-Object { $_ -in @('auto','all') }).Count) { $names = @($specs | Where-Object { Test-McpClientDetected $_ } | ForEach-Object Name) }
+    $names = @($Clients | Where-Object { $_ -and $_ -notin @('none', 'auto', 'all') })
     foreach ($spec in $specs | Where-Object { $names -contains $_.Name }) {
-        if ($spec.Kind -eq 'cli' -and -not $spec.Paths) { throw "Client $($spec.Name) has no verified config recovery path. Use -Client none and wire it separately after review." }
+        if ($spec.Kind -eq 'cli' -and -not $spec.Paths) { throw (New-BwInstallError 'invalid_arguments' 'CLIENT_UNSUPPORTED' "Client $($spec.Name) has no verified config recovery path. Use -Client none and wire it separately after review.") }
     }
 }
 
@@ -1142,6 +1165,16 @@ function Invoke-McpClientWiring {
     $specs = Get-McpClientSpecs
     if ($requested | Where-Object { $_ -in @('auto', 'all', 'Auto') }) {
         $requested = @($specs | Where-Object { Test-McpClientDetected $_ } | ForEach-Object { $_.Name })
+        if ($Mode -eq 'Add') {
+            # Claude Desktop takes the .mcpb extension; a CLI client without a
+            # recovery path cannot join the install transaction.
+            $requested = @($requested | Where-Object { $_ -ne 'claude-desktop' })
+            foreach ($spec in @($specs | Where-Object { $requested -contains $_.Name -and $_.Kind -eq 'cli' -and -not $_.Paths })) {
+                $report.Add("$($spec.Name): skipped - no verified config recovery path")
+                Add-BwClientResult $spec.Name 'skipped' $null 'no verified config recovery path'
+            }
+            $requested = @($requested | Where-Object { $n = $_; -not @($specs | Where-Object { $_.Name -eq $n -and $_.Kind -eq 'cli' -and -not $_.Paths }).Count })
+        }
         if ($requested.Count -eq 0) { $report.Add('auto: no MCP clients detected'); return $report }
     }
 
@@ -1160,20 +1193,34 @@ function Invoke-McpClientWiring {
                         # refuses to replace one, so it could never be repointed.
                         $st = Set-McpConfigEntry -Path (Resolve-McpConfigPath $spec) -RootKey $spec.RootKey -EntryKind $spec.EntryKind -Exe $Exe -Remove:($Mode -eq 'Remove')
                         $report.Add("claude: $st (~/.claude.json)")
+                        Add-BwClientResult 'claude' (ConvertTo-BwClientAction $st) $spec.Paths[0] $null
                         continue
                     }
-                    if (-not $cli) { $report.Add("$($spec.Name): $($spec.Cli) CLI not on PATH"); continue }
+                    if (-not $cli) {
+                        $report.Add("$($spec.Name): $($spec.Cli) CLI not on PATH")
+                        Add-BwClientResult $spec.Name 'skipped' $null "$($spec.Cli) CLI not on PATH"
+                        continue
+                    }
                     if ($Mode -eq 'Add') {
                         if ($spec.Name -eq 'codex') {
                             $status = Set-CodexConfigCommand -Path $spec.Paths[0] -Exe $Exe
-                            if ($status) { $report.Add("codex: $status -> $($spec.Paths[0])"); continue }
+                            if ($status) {
+                                $report.Add("codex: $status -> $($spec.Paths[0])")
+                                Add-BwClientResult 'codex' (ConvertTo-BwClientAction $status) $spec.Paths[0] $null
+                                continue
+                            }
                         }
-                        if (-not $PSCmdlet.ShouldProcess($spec.Name, 'wire dwg-mcp via client CLI')) { $report.Add("$($spec.Name): previewed"); continue }
+                        if (-not $PSCmdlet.ShouldProcess($spec.Name, 'wire dwg-mcp via client CLI')) {
+                            $report.Add("$($spec.Name): previewed")
+                            Add-BwClientResult $spec.Name 'skipped' $spec.Paths[0] 'dry_run'
+                            continue
+                        }
                         if (-not $spec.Paths) { throw 'CLI client has no verified recovery path.' }
                         foreach ($path in $spec.Paths) { Register-InstallFile $path }
                         switch ($spec.Name) {
                             'claude' {
-                                $null = Invoke-ClientCli claude @('mcp', 'remove', 'dwg-mcp', '-s', 'local') -AllowFailure
+                                # User scope only. A project/local entry is the
+                                # user's own and is reported below, never removed.
                                 $out = Invoke-ClientCli claude @('mcp', 'add', '-s', 'user', 'dwg-mcp', '--', $Exe)
                                 $verify = Invoke-ClientCli claude @('mcp', 'get', 'dwg-mcp')
                             }
@@ -1184,7 +1231,7 @@ function Invoke-McpClientWiring {
                                 $verify = Invoke-ClientCli codex @('mcp', 'get', 'dwg-mcp', '--json')
                             }
                             'grok' {
-                                $out = Invoke-ClientCli grok @('mcp', 'add', 'dwg-mcp', $Exe, '--transport', 'stdio')
+                                $out = Invoke-ClientCli grok @('mcp', 'add', '--scope', 'user', '--transport', 'stdio', 'dwg-mcp', $Exe)
                                 $verify = Invoke-ClientCli grok @('mcp', 'list')
                             }
                         }
@@ -1192,32 +1239,43 @@ function Invoke-McpClientWiring {
                         # still finds dwg-mcp, so it must not read as wired.
                         if (($out | Out-String) -match 'already exists') {
                             $report.Add("$($spec.Name): existing dwg-mcp entry left unchanged - inspect it with $($spec.Cli) mcp list")
+                            Add-BwClientResult $spec.Name 'unchanged' $spec.Paths[0] 'existing entry left unchanged'
                             continue
                         }
                         $verified = ($verify | Out-String) -match 'dwg-mcp'
                         $report.Add("$($spec.Name): " + $(if ($verified) { 'wired' } else { 'wired (verify inconclusive - check the client)' }))
-                        if ($spec.Name -eq 'grok' -and ($verify | Out-String) -match '\(project\)') {
-                            $report.Add('grok: a project-scope entry may shadow the user one - check grok mcp list from the repo')
+                        Add-BwClientResult $spec.Name 'added' $spec.Paths[0] $(if ($verified) { $null } else { 'verify inconclusive' })
+                        if (($spec.Name -eq 'grok' -and ($verify | Out-String) -match '\(project\)') -or
+                            ($spec.Name -eq 'claude' -and ($verify | Out-String) -match '(?i)scope:\s*(local|project)')) {
+                            $report.Add("$($spec.Name): a project-scope entry may shadow the user one - check $($spec.Cli) mcp list from the project folder")
+                            Add-BwWarning 'PROJECT_ENTRY_SHADOWS' "$($spec.Name): a project or local dwg-mcp entry may shadow the user entry; it was left unchanged."
                         }
                     } else {
                         if (-not $PSCmdlet.ShouldProcess($spec.Name, 'remove dwg-mcp via client CLI')) { $report.Add("$($spec.Name): previewed"); continue }
                         switch ($spec.Name) {
                             'claude' { $null = Invoke-ClientCli claude @('mcp', 'remove', 'dwg-mcp', '-s', 'user') }
                             'codex'  { $null = Invoke-ClientCli codex @('mcp', 'remove', 'dwg-mcp') }
-                            'grok'   { $null = Invoke-ClientCli grok @('mcp', 'remove', 'dwg-mcp') }
+                            'grok'   { $null = Invoke-ClientCli grok @('mcp', 'remove', '--scope', 'user', 'dwg-mcp') }
                         }
                         $report.Add("$($spec.Name): removed")
+                        Add-BwClientResult $spec.Name 'removed' $spec.Paths[0] $null
                     }
                 }
                 'file' {
                     if ($Mode -eq 'Add' -and -not (Test-McpClientDetected $spec)) {
                         $report.Add("$($spec.Name): not detected - skipping (checked: $($spec.DetectPaths -join '; '))")
+                        Add-BwClientResult $spec.Name 'skipped' $null 'not detected'
                         continue
                     }
                     $path = Resolve-McpConfigPath $spec
-                    if (-not $path) { $report.Add("$($spec.Name): no config file found - wire it manually per the README"); continue }
+                    if (-not $path) {
+                        $report.Add("$($spec.Name): no config file found - wire it manually per the README")
+                        Add-BwClientResult $spec.Name 'skipped' $null 'no config file found'
+                        continue
+                    }
                     $status = Set-McpConfigEntry -Path $path -RootKey $spec.RootKey -EntryKind $spec.EntryKind -Exe $Exe -Remove:($Mode -eq 'Remove')
                     $report.Add("$($spec.Name): $status -> $path")
+                    Add-BwClientResult $spec.Name (ConvertTo-BwClientAction $status) $path $(if ($status -eq 'custom') { 'custom entry left unchanged' } elseif ($status -eq 'skipped') { 'config is not valid JSON' } else { $null })
                     # Some apps (Claude Desktop) persist their config from
                     # memory on quit - an edit made while the app runs can be
                     # overwritten. Surface it instead of silently losing the entry.
@@ -1230,15 +1288,21 @@ function Invoke-McpClientWiring {
                     }
                 }
                 'deeplink' {
-                    if ($Mode -eq 'Remove') { $report.Add('cherry-studio: remove dwg-mcp in Settings -> MCP Servers'); continue }
+                    if ($Mode -eq 'Remove') {
+                        $report.Add('cherry-studio: remove dwg-mcp in Settings -> MCP Servers')
+                        Add-BwClientResult 'cherry-studio' 'handoff' $null 'remove dwg-mcp in Settings -> MCP Servers'
+                        continue
+                    }
                     $json = '{"mcpServers":{"dwg-mcp":{"command":"' + $Exe.Replace('\', '\\') + '","args":[]}}}'
                     $url = 'cherrystudio://mcp/install?servers=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
                     $report.Add('cherry-studio: open this URL to install: ' + $url)
+                    Add-BwClientResult 'cherry-studio' 'handoff' $null ('open this URL to install: ' + $url)
                 }
             }
         } catch {
-            if ($null -ne $script:installChanges) { throw "Client $($spec.Name) failed: $($_.Exception.Message)" }
+            if ($null -ne $script:installChanges) { throw (New-BwInstallError 'failed_rolled_back' 'CLIENT_FAILED' "Client $($spec.Name) failed: $($_.Exception.Message)") }
             $report.Add("$($spec.Name): failed - $($_.Exception.Message)")
+            Add-BwClientResult $spec.Name 'failed' $null $_.Exception.Message
         }
     }
     return $report
@@ -1263,7 +1327,7 @@ function Split-ListArgument([object[]]$Values) {
 function Resolve-YearsArgument([object[]]$Values) {
     return @(foreach ($year in (Split-ListArgument $Values)) {
         if ($year -notmatch '^\d{4}$' -or [int]$year -lt 2022 -or [int]$year -gt 2027) {
-            throw "-Years accepts AutoCAD years 2022-2027; got '$year'."
+            throw (New-BwInstallError 'invalid_arguments' 'INVALID_ARGUMENT' "-Years accepts AutoCAD years 2022-2027; got '$year'.")
         }
         [int]$year
     })
@@ -1277,14 +1341,176 @@ function Resolve-ClientArgument([object[]]$Values) {
         'zed', 'cherry-studio')
     $names = @(Split-ListArgument $Values)
     $unknown = @($names | Where-Object { $known -notcontains $_ })
-    if ($unknown.Count) { throw "Unknown -Client value(s): $($unknown -join ', '). Valid: $($known -join ', ')." }
+    if ($unknown.Count) { throw (New-BwInstallError 'invalid_arguments' 'INVALID_ARGUMENT' "Unknown -Client value(s): $($unknown -join ', '). Valid: $($known -join ', ').") }
     return $names
+}
+
+# --- installer contract (BW-INSTALL-001) ---------------------------------
+
+function Add-BwClientResult([string]$Id, [string]$Action, [string]$Path, [string]$Reason) {
+    Add-BwResultItem 'clients' ([ordered]@{ id = $Id; action = $Action; scope = 'user'; path = $Path; reason = $Reason })
+}
+
+function ConvertTo-BwClientAction([string]$Status) {
+    switch ($Status) {
+        'created'   { return 'added' }
+        'added'     { return 'added' }
+        'repointed' { return 'repointed' }
+        'already'   { return 'unchanged' }
+        'removed'   { return 'removed' }
+        'absent'    { return 'unchanged' }
+        default     { return 'skipped' }
+    }
+}
+
+# AutoCAD years this package ships (bundle\Contents\<year>).
+function Get-PackageYears {
+    if (-not $script:bundleSourceDir) { return @() }
+    return @(Get-ChildItem -LiteralPath (Join-Path $script:bundleSourceDir 'Contents') -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^\d{4}$' } | ForEach-Object { [int]$_.Name } | Sort-Object)
+}
+
+function Get-ManagedYears {
+    if (-not (Test-DwgMcpBundle $script:bundleTargetRoot)) { return @() }
+    return @(Get-BundleYears $script:bundleTargetRoot)
+}
+
+# The dwg-mcp entry a client has now: config path, whether it exists, and the
+# command it launches. Read only; JSON/JSONC by text scan, TOML by table match.
+function Get-DwgClientEntry($Spec) {
+    $path = $null
+    if ($Spec.Kind -eq 'file') { $path = Resolve-McpConfigPath $Spec }
+    elseif ($Spec.Kind -eq 'cli' -and $Spec.Paths) { $path = $Spec.Paths[0] }
+    if ($Spec.Kind -eq 'deeplink') { return [pscustomobject]@{ Path = $null; HasEntry = $null; Command = $null } }
+    if (-not $path -or -not [IO.File]::Exists($path)) { return [pscustomobject]@{ Path = $path; HasEntry = $false; Command = $null } }
+    try { $text = [IO.File]::ReadAllText($path) } catch { return [pscustomobject]@{ Path = $path; HasEntry = $null; Command = $null } }
+    if ($path -match '(?i)\.toml$') {
+        $table = [regex]::Match($text, '(?ms)^\[mcp_servers\.(?:"dwg-mcp"|dwg-mcp)\][ \t]*\r?$(?<body>.*?)(?=^\[|\z)')
+        if (-not $table.Success) { return [pscustomobject]@{ Path = $path; HasEntry = $false; Command = $null } }
+        $value = [regex]::Match($table.Groups['body'].Value, '(?m)^[ \t]*command[ \t]*=[ \t]*(?:"(?<d>(?:[^"\\]|\\.)*)"|''(?<s>[^'']*)'')')
+        $command = if ($value.Groups['d'].Success) { [regex]::Unescape($value.Groups['d'].Value) } elseif ($value.Groups['s'].Success) { $value.Groups['s'].Value } else { $null }
+        return [pscustomobject]@{ Path = $path; HasEntry = $true; Command = $command }
+    }
+    $rootKey = if ($Spec.RootKey) { $Spec.RootKey } else { 'mcpServers' }
+    $rootOpen = Skip-JsonSpace $text 0
+    if ($rootOpen -ge $text.Length -or $text[$rootOpen] -ne '{') { return [pscustomobject]@{ Path = $path; HasEntry = $false; Command = $null } }
+    $keySpan = Get-JsonMemberSpan $text $rootOpen $rootKey
+    if ($null -eq $keySpan -or $text[$keySpan.ValueStart] -ne '{') { return [pscustomobject]@{ Path = $path; HasEntry = $false; Command = $null } }
+    $entry = Get-JsonMemberSpan $text $keySpan.ValueStart 'dwg-mcp'
+    if ($null -eq $entry) { return [pscustomobject]@{ Path = $path; HasEntry = $false; Command = $null } }
+    $member = $text.Substring($entry.ValueStart, $entry.MemberEnd - $entry.ValueStart)
+    $exe = [regex]::Match($member, '"(?<p>(?:[^"\\]|\\.)*?\.exe)"')
+    $command = if ($exe.Success) { $exe.Groups['p'].Value -replace '\\\\', '\' } else { $null }
+    return [pscustomobject]@{ Path = $path; HasEntry = $true; Command = $command }
+}
+
+function Test-SamePath([string]$A, [string]$B) {
+    if (-not $A -or -not $B) { return $false }
+    try { return [string]::Equals([IO.Path]::GetFullPath($A), [IO.Path]::GetFullPath($B), [StringComparison]::OrdinalIgnoreCase) }
+    catch { return $false }
+}
+
+# Detected clients and clients that already have a dwg-mcp entry.
+function Get-DwgClientStates([string]$Exe) {
+    foreach ($spec in @(Get-McpClientSpecs)) {
+        $detected = [bool](Test-McpClientDetected $spec)
+        $entry = Get-DwgClientEntry $spec
+        if (-not $detected -and -not $entry.HasEntry) { continue }
+        $points = if ($entry.HasEntry -and $entry.Command) { Test-SamePath $entry.Command $Exe } elseif ($entry.HasEntry) { $false } else { $null }
+        [ordered]@{ id = $spec.Name; detected = $detected; has_entry = $entry.HasEntry; points_to_current = $points
+            command = $entry.Command; action = 'skipped'; scope = 'user'; path = $entry.Path; reason = 'not requested' }
+    }
+}
+
+# Server copies beside current\: running or still named by a client entry.
+function Get-DwgOldServerCopies([string]$InstallRoot, $ClientStates) {
+    $parent = Split-Path -Parent $InstallRoot
+    if (-not $parent -or -not (Test-Path -LiteralPath $parent -PathType Container)) { return }
+    foreach ($dir in Get-ChildItem -LiteralPath $parent -Directory) {
+        if (Test-SamePath $dir.FullName $InstallRoot) { continue }
+        if (-not (Test-ServerCopy $dir.FullName)) { continue }
+        $prefix = $dir.FullName.TrimEnd('\') + '\'
+        $refs = @($ClientStates | Where-Object { $_.command -and $_.command.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.id })
+        [ordered]@{ path = $dir.FullName; running = (Test-BwExecutableRunning (Join-Path $dir.FullName 'dwg-mcp.exe')); referenced_by = $refs }
+    }
+}
+
+function Get-DwgLegacyRootState {
+    $old = Join-Path $env:LOCALAPPDATA 'Bimwright\Dwg'
+    $new = Join-Path $env:LOCALAPPDATA 'Bimwright\dwg-mcp'
+    $status = if (-not (Test-Path -LiteralPath $old)) { if (Test-LegacyMigrationMarker $old $new) { 'migrated' } else { 'absent' } }
+        elseif (-not (Test-Path -LiteralPath $new)) { 'pending' }
+        elseif (Test-LegacyMigrationMarker $old $new) { 'retained' }
+        else { 'conflict' }
+    return [ordered]@{ path = $old; status = $status }
+}
+
+# State shared by -Inspect and install: package, host, what is installed now.
+function Set-DwgResultState([int[]]$Packed, [int[]]$Selected, [int[]]$Managed) {
+    if (-not $script:bwResult) { return }
+    $receipt = Read-BwInstallReceipt $script:ServerInstallRoot
+    Set-BwResultField 'package' ([ordered]@{ version = $script:setupVersion; commit = $(if ($script:manifest) { [string]$script:manifest.commit } else { $null }); packed_years = @($Packed) })
+    Set-BwResultField 'host' ([ordered]@{ app = 'AutoCAD'; process = 'acad'; running = [bool]@(Get-Process -Name acad -ErrorAction SilentlyContinue).Count
+        years_detected = @(Get-InstalledAutoCadYears); years_selected = @($Selected) })
+    Set-BwResultField 'installed_before' ([ordered]@{ version = $(if ($receipt) { [string]$receipt.version } else { $null }); source = $(if ($receipt) { 'receipt' } else { 'unknown' }); plugin_years = @($Managed) })
+    Set-BwResultField 'mcp_entry' ([ordered]@{ command = (Join-Path $script:ServerInstallRoot 'dwg-mcp.exe'); args = @() })
+    Set-BwResultField 'data' ([ordered]@{ root = (Join-Path $env:LOCALAPPDATA 'Bimwright\dwg-mcp'); action = 'kept'; remaining = @() })
+    Add-BwResultItem 'legacy_roots' (Get-DwgLegacyRootState)
+    if ($script:bwResult.host.running) { Add-BwNextStep 'CLOSE_HOST' 'Close every AutoCAD window, then run the installer again.' }
+}
+
+function Add-DwgPluginResults([int[]]$Selected, [int[]]$Refresh, [int[]]$Drop, [int[]]$Managed, [int[]]$Packed) {
+    foreach ($year in $Selected) {
+        $missing = $Packed.Count -and $Packed -notcontains $year
+        Add-BwResultItem 'plugins' ([ordered]@{ year = $year; path = (Join-Path $script:bundleTargetRoot "Contents\$year")
+            action = $(if ($missing) { 'blocked' } elseif ($Managed -contains $year) { 'updated' } else { 'installed' })
+            reason = $(if ($missing) { 'not in this package' } else { $null }) })
+    }
+    foreach ($year in $Refresh) {
+        Add-BwResultItem 'plugins' ([ordered]@{ year = $year; path = (Join-Path $script:bundleTargetRoot "Contents\$year"); action = 'refreshed'; reason = 'already installed; replaced from this package' })
+    }
+    foreach ($year in $Drop) {
+        Add-BwResultItem 'plugins' ([ordered]@{ year = $year; path = (Join-Path $script:bundleTargetRoot "Contents\$year"); action = 'dropped'; reason = 'not in this package' })
+        Add-BwWarning 'MANAGED_YEAR_DROPPED' "AutoCAD ${year}: this package has no plug-in for it, so the installed one is removed. Keep an older release for that year or use another AutoCAD year."
+    }
+}
+
+function Add-DwgClientNextSteps($States, [string]$Exe) {
+    $stale = @($States | Where-Object { $_.has_entry -and $_.points_to_current -eq $false -and $_.command -match '(?i)(dwg-mcp|Bimwright\.Dwg\.Server)\.exe$' })
+    if ($stale.Count) { Add-BwNextStep 'REPOINT_CLIENT' ("{0} still start an older dwg-mcp server; point them at {1} (or run install.ps1 -Client <name>)." -f (($stale | ForEach-Object { $_.id }) -join ', '), $Exe) }
+    if (-not @($States | Where-Object { $_.has_entry -and $_.points_to_current }).Count) {
+        Add-BwNextStep 'CONFIGURE_CLIENT' "Add an MCP server named dwg-mcp with command $Exe to your MCP client, or run install.ps1 -Client <name>."
+    }
 }
 
 # --- main ------------------------------------------------------------------
 
 $Years = @(Resolve-YearsArgument $Years)
 $Client = @(Resolve-ClientArgument $Client)
+if (-not $Uninstall -and $Client -contains 'claude-desktop') {
+    throw (New-BwInstallError 'invalid_arguments' 'CLIENT_USE_MCPB' 'Claude Desktop is configured with the dwg-mcp .mcpb extension from the GitHub release, not by install.ps1. Remove claude-desktop from -Client.')
+}
+
+if ($Inspect) {
+    $packed = @(Get-PackageYears)
+    $managed = @(Get-ManagedYears)
+    $detectedYears = @(Get-InstalledAutoCadYears)
+    $selected = @(if ($Years.Count) { $Years } else { $packed | Where-Object { $detectedYears -contains $_ } })
+    $refresh = @($managed | Where-Object { $selected -notcontains $_ -and $packed -contains $_ })
+    $drop = @($managed | Where-Object { $selected -notcontains $_ -and $packed -notcontains $_ })
+    Set-DwgResultState $packed $selected $managed
+    Add-DwgPluginResults $selected $refresh $drop $managed $packed
+    $exe = Join-Path $ServerInstallRoot 'dwg-mcp.exe'
+    $states = @(Get-DwgClientStates $exe)
+    Set-BwResultField 'server' ([ordered]@{ path = $exe
+        action = $(if (-not $serverSourceDir) { 'skipped' } elseif (Test-Path -LiteralPath $exe) { 'updated' } else { 'installed' })
+        smoke_test = 'not_run'; running = (Test-BwExecutableRunning $exe); old_copies = @(Get-DwgOldServerCopies $ServerInstallRoot $states) })
+    foreach ($state in $states) { Add-BwResultItem 'clients' $state }
+    Add-DwgClientNextSteps $states $exe
+    if (($selected.Count + $refresh.Count) -eq 0) { Add-BwWarning 'NO_COMPATIBLE_HOST' 'No AutoCAD year this package ships is installed; an install would stop with exit code 30.' }
+    Complete-BwInstall 'ok' $ResultPath
+    return
+}
 
 if (-not $Years -or $Years.Count -eq 0) {
     if ($Version) {
@@ -1294,11 +1520,7 @@ if (-not $Years -or $Years.Count -eq 0) {
         $Years = 2022..2027
     } elseif ($hasSetupLayout) {
         # Setup ZIP: install every packed year that has an AutoCAD present.
-        $packed = @()
-        if ($bundleSourceDir) {
-            $packed = @(Get-ChildItem -LiteralPath (Join-Path $bundleSourceDir 'Contents') -Directory -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -match '^\d{4}$' } | ForEach-Object { [int]$_.Name })
-        }
+        $packed = @(Get-PackageYears)
         $installed = @(Get-InstalledAutoCadYears)
         $Years = @($packed | Where-Object { $installed -contains $_ })
         if ($Years.Count -eq 0) {
@@ -1317,10 +1539,16 @@ if (-not $Years -or $Years.Count -eq 0) {
 }
 
 $installGuide = Get-InstallGuidePath $PSScriptRoot
-# No -Client: an install wires every detected client; an uninstall leaves
-# client configs alone (the server stays, so their entries still work).
-$clientRequested = @($Client).Count -gt 0
-if (-not $clientRequested -and -not $Uninstall) { $Client = @('auto') }
+# No -Client: no client config changes (BW-INSTALL-001). Install reports the
+# detected clients and the server path; uninstall keeps the server, so their
+# entries still work.
+$clientRequested = @($Client | Where-Object { $_ -ne 'none' }).Count -gt 0
+$script:managedBefore = @(Get-ManagedYears)
+$script:serverExistedBefore = Test-ServerCopy $ServerInstallRoot
+# -Uninstall -Years removes only those years while other years stay installed.
+$uninstallYearsOnly = $Uninstall -and $PSBoundParameters.ContainsKey('Years') -and
+    @($script:managedBefore | Where-Object { $Years -notcontains $_ }).Count -gt 0
+if ($script:bwResult -and -not $Uninstall) { Set-DwgResultState @(Get-PackageYears) $Years $script:managedBefore }
 
 $handled = @()
 $skipped = @()
@@ -1352,8 +1580,10 @@ try {
         Write-Host ("[scope] years={0}; clients={1}; server={2}; bundle={3}" -f ($Years -join ','), ($Client -join ','), $ServerInstallRoot, $bundleTargetRoot)
         Assert-InstallOwnership
         Assert-ClientRecoveryScope $Client
-        if ($SetupZip) { Assert-SetupArchive -ZipPath $SetupZip -ReleaseTag $ReleaseTag -Root $SourceDir }
-        elseif ($hasSetupLayout) { Assert-SetupManifest -Root $SourceDir -Manifest $manifest }
+        try {
+            if ($SetupZip) { Assert-SetupArchive -ZipPath $SetupZip -ReleaseTag $ReleaseTag -Root $SourceDir }
+            elseif ($hasSetupLayout) { Assert-SetupManifest -Root $SourceDir -Manifest $manifest }
+        } catch { throw (New-BwInstallError 'package_invalid' 'PACKAGE_INVALID' $_.Exception.Message) }
         if ($bundleSourceDir) {
             # Every plug-in left in the bundle must come from this package, the
             # same release as the server. An unselected year the user already
@@ -1365,12 +1595,20 @@ try {
             foreach ($year in $dropYears) {
                 Write-Warning ("AutoCAD {0}: the installed bundle has a plug-in for it but this package does not; {1} its folder and manifest entry so no plug-in from another release remains." -f $year, $(if ($WhatIfPreference) { 'would remove' } else { 'removing' }))
             }
+            $packedYears = @(Get-PackageYears)
+            $notPacked = @($Years | Where-Object { $packedYears -notcontains $_ })
+            if ($notPacked.Count) {
+                throw (New-BwInstallError 'no_compatible_host' 'YEAR_NOT_IN_PACKAGE' ("This package does not ship AutoCAD {0} (packed: {1}). Nothing was changed." -f ($notPacked -join ', '), $(if ($packedYears.Count) { $packedYears -join ', ' } else { 'none' })))
+            }
+            if ((@($Years) + $refreshYears).Count -eq 0) {
+                throw (New-BwInstallError 'no_compatible_host' 'NO_COMPATIBLE_HOST' ("No AutoCAD year to install: packed {0}; detected {1}. Nothing was changed." -f $(if ($packedYears.Count) { $packedYears -join ', ' } else { 'none' }), $(if (@(Get-InstalledAutoCadYears).Count) { @(Get-InstalledAutoCadYears) -join ', ' } else { 'none' })))
+            }
             Assert-BundlePackage -BundleDir $bundleSourceDir -InstallYears (@($Years) + $refreshYears)
         } else {
             $repoRoot = Split-Path -Parent $PSScriptRoot
             foreach ($year in $Years) { $null = Assert-RepoPayload -RepoRoot $repoRoot -Year $year -Configuration $Config }
         }
-        if ($serverSourceDir -and -not (Find-ServerSourceExe $serverSourceDir)) { throw 'Setup server executable is missing.' }
+        if ($serverSourceDir -and -not (Find-ServerSourceExe $serverSourceDir)) { throw (New-BwInstallError 'package_invalid' 'PACKAGE_INVALID' 'Setup server executable is missing.') }
     }
     # A machine-wide bundle with the same ProductCode would shadow or be
     # shadowed by the per-user one, and a per-user installer cannot remove it.
@@ -1378,7 +1616,7 @@ try {
     if ($machineDupes.Count) {
         $message = "A machine-wide dwg-mcp bundle exists at $($machineDupes -join ', ') (same ProductCode). Remove it with administrator rights"
         if ($Uninstall) { Write-Warning "$message; it was left in place." }
-        else { throw "$message, then run the installer again. Nothing was changed." }
+        else { throw (New-BwInstallError 'blocked' 'MACHINE_WIDE_COPY' "$message, then run the installer again. Nothing was changed.") }
     }
     if (-not $Uninstall) {
         if (-not $WhatIfPreference) {
@@ -1408,6 +1646,8 @@ try {
             if ($serverSourceDir) {
                 Copy-Item -LiteralPath $serverSourceDir -Destination (Join-Path $script:installStage 'server') -Recurse
                 $serverSourceDir = Join-Path $script:installStage 'server'
+                # Receipt: the next install reads the installed version from it.
+                if ($manifest) { Copy-Item -LiteralPath (Join-Path $SourceDir 'manifest.json') -Destination (Join-Path $serverSourceDir 'manifest.json') }
             }
             # Recheck after staging; a user may have launched AutoCAD meanwhile.
             Assert-AutoCadClosed
@@ -1419,7 +1659,21 @@ try {
     }
 
     $duplicates = @(Get-DuplicateBundleItems -KeepBundle $bundleTargetRoot)
-    if ($Uninstall) {
+    if ($uninstallYearsOnly) {
+        $keepYears = @($script:managedBefore | Where-Object { $Years -notcontains $_ })
+        foreach ($year in @($script:managedBefore | Where-Object { $Years -contains $_ })) {
+            $yearDir = Join-Path $bundleTargetRoot "Contents\$year"
+            if ($PSCmdlet.ShouldProcess($yearDir, 'Remove dwg-mcp plug-in for one AutoCAD year')) { Remove-Item -LiteralPath $yearDir -Recurse -Force }
+        }
+        $bundleManifest = Join-Path $bundleTargetRoot 'PackageContents.xml'
+        if ($PSCmdlet.ShouldProcess($bundleManifest, 'Rewrite PackageContents.xml for the remaining years')) {
+            $rewritten = $bundleManifest + '.tmp-' + [guid]::NewGuid().ToString('N')
+            Save-BundleManifest -OutPath $rewritten -CoverYears $keepYears -TemplatePath $bundleManifest
+            Move-Item -LiteralPath $rewritten -Destination $bundleManifest -Force
+        }
+        Write-Host ("[bundle] {0}removed AutoCAD {1}; kept {2}" -f $(if ($WhatIfPreference) { 'preview ' } else { '' }), (@($script:managedBefore | Where-Object { $Years -contains $_ }) -join ', '), ($keepYears -join ', '))
+        $handled += 'bundle-years'
+    } elseif ($Uninstall) {
         $targets = @($bundleTargetRoot) + $duplicates | Where-Object { Test-Path -LiteralPath $_ }
         foreach ($item in $targets) {
             if ($PSCmdlet.ShouldProcess($item, 'Remove dwg-mcp plugin bundle')) { Remove-Item -LiteralPath $item -Recurse -Force }
@@ -1505,10 +1759,10 @@ try {
             } elseif ($clientRequested) {
                 $wiredClients = @('-Client requested but this package has no server to point at')
             }
-        } elseif (-not $WhatIfPreference) {
+        } else {
             $detected = @(Get-McpClientSpecs | Where-Object { Test-McpClientDetected $_ } | ForEach-Object { $_.Name })
             if ($detected.Count) {
-                $wiredClients = @("detected: $($detected -join ', ') - wire with -Client <names> or -Client auto")
+                $wiredClients = @("detected: $($detected -join ', ') - not changed; configure with -Client <names> or -Client all")
             }
         }
         if (-not $WhatIfPreference) {
@@ -1531,7 +1785,16 @@ try {
     }
 } catch {
     $installFailure = $_
-    Undo-InstallChanges
+    try { Undo-InstallChanges }
+    catch {
+        $_.Exception.Data['BwOutcome'] = 'failed_needs_repair'
+        $_.Exception.Data['BwCode'] = 'ROLLBACK_INCOMPLETE'
+        throw
+    }
+    if (-not $Uninstall -and (Get-BwErrorOutcome $installFailure.Exception) -eq 'error') {
+        $installFailure.Exception.Data['BwOutcome'] = 'failed_rolled_back'
+        $installFailure.Exception.Data['BwCode'] = 'INSTALL_FAILED'
+    }
     throw $installFailure
 } finally {
     if ($script:installStage) {
@@ -1587,3 +1850,37 @@ if ($Uninstall -and -not @($Client | Where-Object { $_ -ne 'none' }).Count) {
 if ($inUse.Count) { Write-Host ("In use  : {0} - restart MCP clients; removed at next install" -f ($inUse -join ', ')) }
 if ($legacyServers.Count) { Write-Host ("Legacy  : {0} - repoint clients to the Server path, then run install.ps1 -PruneOldServers" -f (($legacyServers | ForEach-Object { $_.Name }) -join ', ')) }
 if (-not $Uninstall) { Write-Host ("Next    : restart wired MCP clients to load dwg-mcp; manual wiring: {0}" -f $installGuide) }
+
+$outcome = 'ok'
+if ($script:bwResult) {
+    $exe = Join-Path $ServerInstallRoot 'dwg-mcp.exe'
+    $states = @(Get-DwgClientStates $exe)
+    if ($Uninstall) {
+        foreach ($year in $script:managedBefore) {
+            $removed = -not $uninstallYearsOnly -or $Years -contains $year
+            Add-BwResultItem 'plugins' ([ordered]@{ year = $year; path = (Join-Path $bundleTargetRoot "Contents\$year"); action = $(if ($removed) { 'removed' } else { 'unchanged' }); reason = $null })
+        }
+        Set-BwResultField 'server' ([ordered]@{ path = $exe; action = 'unchanged'; smoke_test = 'not_run'; running = (Test-BwExecutableRunning $exe); old_copies = @() })
+        Set-BwResultField 'data' ([ordered]@{ root = (Join-Path $env:LOCALAPPDATA 'Bimwright\dwg-mcp'); action = 'kept'; remaining = @() })
+        Set-BwResultField 'mcp_entry' ([ordered]@{ command = $exe; args = @() })
+        if (-not $WhatIfPreference -and $script:managedBefore.Count) { Add-BwNextStep 'RESTART_HOST' 'Restart AutoCAD so it stops loading dwg-mcp.' }
+    } else {
+        Add-DwgPluginResults $Years $refreshYears $dropYears $script:managedBefore @()
+        Set-BwResultField 'server' ([ordered]@{ path = $exe
+            action = $(if (-not $serverCommand) { 'skipped' } elseif ($script:serverExistedBefore) { 'updated' } else { 'installed' })
+            smoke_test = $(if ($serverCheck -eq 'OK') { 'pass' } else { 'not_run' }); running = (Test-BwExecutableRunning $exe)
+            old_copies = @(Get-DwgOldServerCopies $ServerInstallRoot $states) })
+        if (-not $WhatIfPreference) { Add-BwNextStep 'RESTART_HOST' 'Restart AutoCAD to load the new dwg-mcp plug-in.' }
+        if ($inUse.Count) { Add-BwNextStep 'RESTART_CLIENT' ("Restart the MCP clients that still run an older dwg-mcp server: {0}" -f ($inUse -join ', ')) }
+        elseif (@($states | Where-Object { $_.points_to_current }).Count) { Add-BwNextStep 'RESTART_CLIENT' 'Restart the MCP clients that use dwg-mcp to load the new server.' }
+        Add-DwgClientNextSteps $states $exe
+        Add-BwNextStep 'RUN_HEALTH_CHECK' 'After AutoCAD and the MCP client restart, call dwg_health.'
+    }
+    if (-not $clientRequested) { foreach ($state in $states) { Add-BwResultItem 'clients' $state } }
+    elseif ($Uninstall) {
+        $left = @($states | Where-Object { $_.has_entry })
+        if ($left.Count) { Add-BwNextStep 'UNCONFIGURE_CLIENT' ("These clients still have a dwg-mcp entry: {0}" -f (($left | ForEach-Object { $_.id }) -join ', ')) }
+    }
+    if (@($script:bwResult.clients | Where-Object { $_.action -eq 'failed' }).Count) { $outcome = 'partial' }
+}
+Complete-BwInstall $outcome $ResultPath

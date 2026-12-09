@@ -63,7 +63,7 @@ function Assert-SetupManifest([string]$Root, $Manifest) {
         $relative = $path.Substring($prefix.Length).Replace('\', '/')
         if ($relative -ne 'manifest.json' -and -not $listed.Contains($relative)) { throw "Unlisted Setup file: $relative" }
     }
-    foreach ($required in @('install.ps1', 'plugin-payload.ps1', 'setup-validation.ps1', 'server/dwg-mcp.exe', 'bundle/PackageContents.xml')) {
+    foreach ($required in @('install.ps1', 'install-contract.ps1', 'plugin-payload.ps1', 'setup-validation.ps1', 'server/dwg-mcp.exe', 'bundle/PackageContents.xml')) {
         if (-not $listed.Contains($required)) { throw "Setup manifest omits required file: $required" }
     }
     $years = @($Manifest.packedAutocadYears)

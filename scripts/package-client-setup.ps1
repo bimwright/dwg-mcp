@@ -110,11 +110,13 @@ foreach ($comp in $toRemove) { [void]$manifestXml.ApplicationPackage.RemoveChild
 $manifestXml.Save((Join-Path $bundleStage 'PackageContents.xml'))
 
 Copy-Item (Join-Path $RepoRoot 'scripts\install.ps1') (Join-Path $stageRoot 'install.ps1') -Force
+Copy-Item (Join-Path $RepoRoot 'scripts\install-contract.ps1') (Join-Path $stageRoot 'install-contract.ps1') -Force
 Copy-Item (Join-Path $RepoRoot 'scripts\plugin-payload.ps1') (Join-Path $stageRoot 'plugin-payload.ps1') -Force
 Copy-Item (Join-Path $RepoRoot 'scripts\setup-validation.ps1') (Join-Path $stageRoot 'setup-validation.ps1') -Force
 Copy-Item (Join-Path $RepoRoot 'scripts\uninstall-all.ps1') (Join-Path $stageRoot 'uninstall.ps1') -Force
 Copy-Item (Join-Path $RepoRoot 'scripts\uninstall-all.ps1') (Join-Path $stageRoot 'uninstall-all.ps1') -Force
 Copy-Item (Join-Path $RepoRoot 'README.md') (Join-Path $stageRoot 'README.md') -Force
+Copy-Item (Join-Path $RepoRoot 'scripts\setup-AGENTS.md') (Join-Path $stageRoot 'AGENTS.md') -Force
 
 function Get-Rel([string]$Root, [string]$Path) {
     return $Path.Substring($Root.Length).TrimStart('\', '/') -replace '\\', '/'
@@ -143,6 +145,8 @@ $manifest = [ordered]@{
     commit = $commit
     dirty = $dirty
     platform = 'win-x64'
+    packedYears = @($packedYears)
+    supportedYears = @($packedYears)
     packedAutocadYears = @($packedYears)
     supportedAutocadYears = @($packedYears)
     server = [ordered]@{ command = 'server/dwg-mcp.exe'; selfContained = $true; requiresDotnet = $false }

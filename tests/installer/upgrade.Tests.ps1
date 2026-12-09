@@ -11,6 +11,7 @@ New-Item -ItemType Directory -Path $testRoot | Out-Null
 $savedProfile = @{USERPROFILE=$env:USERPROFILE;APPDATA=$env:APPDATA;LOCALAPPDATA=$env:LOCALAPPDATA}
 . (Join-Path $repo 'scripts/setup-validation.ps1')
 . (Join-Path $repo 'scripts/plugin-payload.ps1')
+. (Join-Path $repo 'scripts/install-contract.ps1')
 $tokens=$null; $errors=$null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($installer,[ref]$tokens,[ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
@@ -76,7 +77,7 @@ function New-Fixture([bool]$Legacy=$false) {
     $script:installChanges=$null; $script:installStage=$null; $script:legacyRootRelocated=$false
     $script:DwgMcpProductCode='{8A3F7B2D-1C4E-4D5F-9A6B-7E8C9D0F1A2B}'
     $script:YearTfm=@{2024='net48'}
-    foreach ($scriptName in @('install.ps1','plugin-payload.ps1','setup-validation.ps1')) {
+    foreach ($scriptName in @('install.ps1','install-contract.ps1','plugin-payload.ps1','setup-validation.ps1')) {
         Put (Join-Path $script:SourceDir $scriptName) ([IO.File]::ReadAllText((Join-Path $repo "scripts/$scriptName")))
     }
     New-Item -ItemType Directory -Path $script:bundleSourceDir -Force | Out-Null
@@ -164,6 +165,8 @@ function Complete-LegacyMigration {
     if ($script:FailAt -eq 'marker-commit') { throw 'injected after marker' }
 }
 function Invoke-FixtureInstall { [CmdletBinding(SupportsShouldProcess=$true)]param() . $main }
+# The main body ends with Complete-BwInstall, which exits the process; record the outcome instead.
+function Complete-BwInstall([string]$Outcome,[string]$ResultPath) { $script:lastOutcome=$Outcome }
 function Make-Zip {
     $script:zipPath=Join-Path $script:caseRoot 'DwgMcp.Setup-v99.0.0-win-x64.zip'
     Compress-Archive -Path (Join-Path $script:SourceDir '*') -DestinationPath $script:zipPath
