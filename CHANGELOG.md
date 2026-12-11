@@ -26,6 +26,10 @@
 - Add bounded passive MCP feature logging (`[McpSession]`, `[Prompts]`, `[Skills]`, `[Workflows]`, `[Tasks]`) via `DiagnosticLog` to `dwg-mcp.log` (never creates `*.jsonl` call logs when `--disable-call-log` is set).
 - The server instructions and the READMEs link the feedback page (https://bimwright.dev/feedback). The link is descriptive only; nothing is sent.
 
+### Toast
+
+- A card that slides to another corner now always stops in its place. When the last frames of the slide were not drawn (for example while AutoCAD was busy), the card stayed where the last drawn frame left it until the next update moved it. Same fix as bimwright/rvt-mcp#136.
+
 ## 2.5.3 — 2026-12-09
 
 ### Fixes
