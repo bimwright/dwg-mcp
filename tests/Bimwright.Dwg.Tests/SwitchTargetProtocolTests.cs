@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -71,6 +72,7 @@ public class SwitchTargetProtocolTests
                 var error = body.Value<string>("error");
                 Assert.StartsWith("INVALID_TARGET_SELECTOR: ", error, StringComparison.Ordinal);
                 Assert.Contains(selector, error, StringComparison.Ordinal);
+                Assert.Contains("auto", error, StringComparison.Ordinal);
                 Assert.Contains("2022-2027", error, StringComparison.Ordinal);
                 Assert.Contains("pid:<PID>", error, StringComparison.Ordinal);
                 Assert.Contains("id:acad-<year>-<PID>", error, StringComparison.Ordinal);
@@ -102,7 +104,7 @@ public class SwitchTargetProtocolTests
         var body = Body(reply);
         Assert.False(body.Value<bool>("ok"));
         Assert.Equal(
-            "INVALID_TARGET_SELECTOR: Invalid target selector 'pid:notanumber'. Expected a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>. The binding was not changed.",
+            "INVALID_TARGET_SELECTOR: Invalid target selector 'pid:notanumber'. Expected auto, a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>. The binding was not changed.",
             body.Value<string>("error"));
 
         var after = Body(await h.CallAsync("dwg_get_current_target"))["result"];
@@ -186,7 +188,7 @@ public class SwitchTargetProtocolTests
         var ex = Assert.Throws<ArgumentException>(() => AuthToken.NormalizeTarget(selector));
         Assert.Equal("target", ex.ParamName);
         Assert.StartsWith("INVALID_TARGET_SELECTOR: Invalid --target value '" + selector + "'.", ex.Message, StringComparison.Ordinal);
-        Assert.Contains("4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("auto, a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -208,7 +210,7 @@ public class SwitchTargetProtocolTests
 
             Assert.NotEqual(0, process.ExitCode);
             Assert.Contains(
-                "INVALID_TARGET_SELECTOR: Invalid --target value 'pid:notanumber'. Expected a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>. (Parameter 'target')",
+                "INVALID_TARGET_SELECTOR: Invalid --target value 'pid:notanumber'. Expected auto, a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>. (Parameter 'target')",
                 errText,
                 StringComparison.Ordinal);
         }
@@ -216,6 +218,328 @@ public class SwitchTargetProtocolTests
         {
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData("auto", true)]
+    [InlineData("auto", false)]
+    [InlineData("AUTO", true)]
+    [InlineData(" Auto ", true)]
+    public async Task FC_TGT_06_auto_selector_with_single_instance_binds_and_honors_verify_and_case_variants(string selector, bool verify)
+    {
+        await using var h = await Gateway.StartAsync(twoEndpoints: false);
+
+        var before = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.Equal("none", before.Value<string>("state"));
+
+        var reply = await h.CallAsync("dwg_switch_target", new JObject
+        {
+            ["target"] = selector,
+            ["verify"] = verify
+        });
+        Assert.Null(reply["error"]);
+        Assert.NotEqual(true, reply["result"].Value<bool?>("isError"));
+
+        var body = Body(reply);
+        Assert.True(body.Value<bool>("ok"));
+        var result = body["result"];
+        Assert.Equal("bound", result.Value<string>("state"));
+        Assert.Equal("2024", result.Value<string>("target"));
+        Assert.Equal(h.First.Info.TargetId, result.Value<string>("target_id"));
+        Assert.Equal(h.First.Info.Pid, result.Value<int>("pid"));
+        Assert.Equal(h.First.Info.ProcessStartUtc, result.Value<DateTime>("process_start_utc"));
+        Assert.Equal(verify, result.Value<bool>("selection_confirmed"));
+        Assert.Equal(verify ? h.First.DocumentId : null, result.Value<string>("document_id"));
+
+        var current = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.True(JToken.DeepEquals(result, current));
+
+        if (verify)
+        {
+            var probe = Assert.Single(h.First.Requests);
+            Assert.Equal("health", probe.Value<string>("cmd"));
+        }
+        else
+        {
+            Assert.Empty(h.First.Requests);
+            // verify=false keeps reads-only semantics: writes are still refused before dispatch.
+            var writeRefused = await h.CallAsync("dwg_create_line", new JObject
+            {
+                ["start"] = "{\"x\":0,\"y\":0,\"z\":0}",
+                ["end"] = "{\"x\":1,\"y\":1,\"z\":0}"
+            });
+            Assert.True(writeRefused["result"].Value<bool>("isError"));
+            Assert.Contains("TARGET_UNCONFIRMED", writeRefused["result"]["content"][0].Value<string>("text"), StringComparison.Ordinal);
+            Assert.Empty(h.First.Requests);
+        }
+    }
+
+    [Fact]
+    public async Task FC_TGT_02_FC_TGT_06_auto_selector_with_multiple_instances_refuses_ambiguous_target()
+    {
+        await using var h = await Gateway.StartAsync(twoEndpoints: true);
+        var before = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.Equal("none", before.Value<string>("state"));
+
+        foreach (var selector in new[] { "auto", "AUTO", " Auto " })
+        {
+            foreach (var verify in new[] { false, true })
+            {
+                var reply = await h.CallAsync("dwg_switch_target", new JObject
+                {
+                    ["target"] = selector,
+                    ["verify"] = verify
+                });
+                Assert.Null(reply["error"]);
+                Assert.True(reply["result"].Value<bool?>("isError"), $"Expected isError=true for '{selector}' (verify={verify}).");
+
+                var body = Body(reply);
+                Assert.False(body.Value<bool>("ok"));
+                Assert.Equal(
+                    "AMBIGUOUS_TARGET: multiple AutoCAD instances match. Use dwg_list_available_targets and select pid:<PID> or id:<target_id>.",
+                    body.Value<string>("error"));
+
+                var after = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+                Assert.True(JToken.DeepEquals(before, after));
+                Assert.Empty(h.First.Requests);
+                Assert.Empty(h.Second.Requests);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task FC_TGT_03_FC_TGT_06_auto_selector_when_already_bound_to_same_instance_is_accepted()
+    {
+        await using var h = await Gateway.StartAsync(twoEndpoints: false);
+
+        var initial = await h.CallAsync("dwg_switch_target", new JObject
+        {
+            ["target"] = "pid:" + h.First.Info.Pid,
+            ["verify"] = true
+        });
+        Assert.NotEqual(true, initial["result"].Value<bool?>("isError"));
+        var before = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+
+        foreach (var selector in new[] { "auto", "AUTO", " Auto " })
+        {
+            var reply = await h.CallAsync("dwg_switch_target", new JObject
+            {
+                ["target"] = selector,
+                ["verify"] = true
+            });
+            Assert.Null(reply["error"]);
+            Assert.NotEqual(true, reply["result"].Value<bool?>("isError"));
+
+            var body = Body(reply);
+            Assert.True(body.Value<bool>("ok"));
+            var current = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+            Assert.Equal("bound", current.Value<string>("state"));
+            Assert.Equal(before.Value<int>("pid"), current.Value<int>("pid"));
+            Assert.Equal(before.Value<string>("target_id"), current.Value<string>("target_id"));
+            Assert.Equal(before.Value<DateTime>("process_start_utc"), current.Value<DateTime>("process_start_utc"));
+            Assert.Equal(before.Value<string>("document_id"), current.Value<string>("document_id"));
+            Assert.True(current.Value<bool>("selection_confirmed"));
+        }
+    }
+
+    [Fact]
+    public async Task FC_TGT_03_FC_TGT_06_auto_selector_cannot_move_lost_binding_to_remaining_instance_even_with_rebind()
+    {
+        await using var h = await Gateway.StartAsync(twoEndpoints: true);
+
+        var initial = await h.CallAsync("dwg_switch_target", new JObject
+        {
+            ["target"] = "pid:" + h.Second.Info.Pid,
+            ["verify"] = true
+        });
+        Assert.NotEqual(true, initial["result"].Value<bool?>("isError"));
+        Assert.True(Body(initial).Value<bool>("ok"));
+        Assert.Empty(h.First.Requests);
+
+        // Stop the bound instance so only First remains live.
+        await h.StopSecondIdentityAsync();
+        var before = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.Equal("lost", before.Value<string>("state"));
+        Assert.Equal(h.Second.Info.Pid, before.Value<int>("pid"));
+
+        foreach (var selector in new[] { "auto", "AUTO", " Auto " })
+        {
+            foreach (var rebind in new[] { false, true })
+            {
+                var reply = await h.CallAsync("dwg_switch_target", new JObject
+                {
+                    ["target"] = selector,
+                    ["verify"] = true,
+                    ["rebind"] = rebind
+                });
+                Assert.Null(reply["error"]);
+                Assert.True(reply["result"].Value<bool?>("isError"), $"Expected isError=true for '{selector}' (rebind={rebind}).");
+
+                var body = Body(reply);
+                Assert.False(body.Value<bool>("ok"));
+                var error = body.Value<string>("error");
+                Assert.StartsWith("TARGET_REBIND_REQUIRED: a year or automatic selection cannot move an existing binding. ", error, StringComparison.Ordinal);
+                Assert.Contains("Historical binding identity: pid:" + h.Second.Info.Pid, error, StringComparison.Ordinal);
+                Assert.Contains("Requested selector \"auto\" resolved to pid:" + h.First.Info.Pid, error, StringComparison.Ordinal);
+                Assert.Contains("dwg_switch_target(target=\"pid:" + h.First.Info.Pid + "\", verify=true, rebind=true)", error, StringComparison.Ordinal);
+
+                var after = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+                Assert.True(JToken.DeepEquals(before, after));
+                Assert.Empty(h.First.Requests);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task FC_TGT_03_FC_TGT_06_auto_selector_cannot_move_live_confirmed_binding_even_with_rebind()
+    {
+        await using var h = await Gateway.StartAsync(twoEndpoints: true);
+
+        var initial = await h.CallAsync("dwg_switch_target", new JObject
+        {
+            ["target"] = "pid:" + h.First.Info.Pid,
+            ["verify"] = true
+        });
+        Assert.NotEqual(true, initial["result"].Value<bool?>("isError"));
+        Assert.True(Body(initial).Value<bool>("ok"));
+        var before = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.Equal("bound", before.Value<string>("state"));
+        Assert.Equal(h.First.Info.Pid, before.Value<int>("pid"));
+        Assert.True(before.Value<bool>("selection_confirmed"));
+
+        // Keep First alive while removing its discovery file so 'auto' resolves to Second.
+        h.RemoveDiscoveryFile(h.First);
+
+        foreach (var rebind in new[] { false, true })
+        {
+            var reply = await h.CallAsync("dwg_switch_target", new JObject
+            {
+                ["target"] = "auto",
+                ["verify"] = true,
+                ["rebind"] = rebind
+            });
+            Assert.Null(reply["error"]);
+            Assert.True(reply["result"].Value<bool?>("isError"), $"Expected isError=true for 'auto' (rebind={rebind}).");
+
+            var body = Body(reply);
+            Assert.False(body.Value<bool>("ok"));
+            var error = body.Value<string>("error");
+            Assert.StartsWith("TARGET_REBIND_REQUIRED: a year or automatic selection cannot move an existing binding. ", error, StringComparison.Ordinal);
+            Assert.Contains("Current binding: pid:" + h.First.Info.Pid, error, StringComparison.Ordinal);
+            Assert.Contains("Requested selector \"auto\" resolved to pid:" + h.Second.Info.Pid, error, StringComparison.Ordinal);
+            Assert.Contains("dwg_switch_target(target=\"pid:" + h.Second.Info.Pid + "\", verify=true, rebind=true)", error, StringComparison.Ordinal);
+
+            var after = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+            Assert.True(JToken.DeepEquals(before, after));
+            Assert.Empty(h.Second.Requests);
+        }
+    }
+
+    [Theory]
+    [InlineData("cli", "auto", false)]
+    [InlineData("cli", "AUTO", true)]
+    [InlineData("env", "auto", false)]
+    [InlineData("env", " Auto ", true)]
+    public async Task FC_TGT_06_startup_accepts_auto_selector_via_cli_and_env_in_writable_and_read_only_modes(
+        string source, string selector, bool readOnly)
+    {
+        var extraArgs = new List<string>();
+        var extraEnv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (readOnly) extraArgs.Add("--read-only");
+        if (source == "cli")
+        {
+            extraArgs.Add("--target");
+            extraArgs.Add(selector);
+        }
+        else
+        {
+            extraEnv[DwgMcpConfig.EnvTarget] = selector;
+        }
+
+        await using var h = await Gateway.StartAsync(twoEndpoints: false, extraArgs: extraArgs.ToArray(), extraEnv: extraEnv);
+
+        var before = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.Equal("none", before.Value<string>("state"));
+        Assert.Equal(JTokenType.Null, before["pid"].Type);
+        Assert.False(before.Value<bool>("selection_confirmed"));
+        Assert.Empty(h.First.Requests);
+
+        var read = await h.CallAsync("dwg_get_drawing_info");
+        Assert.Null(read["error"]);
+        Assert.NotEqual(true, read["result"].Value<bool?>("isError"));
+        var readBody = Body(read);
+        Assert.True(readBody.Value<bool>("ok"));
+        Assert.Equal(h.First.Info.Pid, readBody["result"].Value<int>("pid"));
+
+        var after = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.Equal("bound", after.Value<string>("state"));
+        Assert.Equal(h.First.Info.Pid, after.Value<int>("pid"));
+        Assert.Equal(h.First.Info.TargetId, after.Value<string>("target_id"));
+        Assert.False(after.Value<bool>("selection_confirmed"));
+    }
+
+    [Theory]
+    [InlineData("cli", "auto", true)]
+    [InlineData("env", "auto", false)]
+    public async Task FC_TGT_02_FC_TGT_06_startup_auto_selector_with_multiple_instances_refuses_ambiguous_target_on_first_read(
+        string source, string selector, bool readOnly)
+    {
+        var extraArgs = new List<string>();
+        var extraEnv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (readOnly) extraArgs.Add("--read-only");
+        if (source == "cli")
+        {
+            extraArgs.Add("--target");
+            extraArgs.Add(selector);
+        }
+        else
+        {
+            extraEnv[DwgMcpConfig.EnvTarget] = selector;
+        }
+
+        await using var h = await Gateway.StartAsync(twoEndpoints: true, extraArgs: extraArgs.ToArray(), extraEnv: extraEnv);
+
+        var before = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.Equal("none", before.Value<string>("state"));
+
+        var health = await h.CallAsync("dwg_health");
+        Assert.Null(health["error"]);
+        Assert.True(health["result"].Value<bool?>("isError"));
+        var body = Body(health);
+        Assert.False(body.Value<bool>("ok"));
+        Assert.False(body.Value<bool>("host_connected"));
+        Assert.Equal("AMBIGUOUS_TARGET", body["error"].Value<string>("code"));
+        Assert.Equal(
+            "AMBIGUOUS_TARGET: multiple AutoCAD instances match. Use dwg_list_available_targets and select pid:<PID> or id:<target_id>.",
+            body["error"].Value<string>("message"));
+
+        var after = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.True(JToken.DeepEquals(before, after));
+        Assert.Empty(h.First.Requests);
+        Assert.Empty(h.Second.Requests);
+    }
+
+    [Theory]
+    [InlineData("auto")]
+    [InlineData("AUTO")]
+    [InlineData(" Auto ")]
+    [InlineData("\tauto\r\n")]
+    public void FC_TGT_06_normalize_target_maps_auto_variants_to_null(string selector)
+    {
+        Assert.Null(AuthToken.NormalizeTarget(selector));
+    }
+
+    [Theory]
+    [InlineData("auto2")]
+    [InlineData("auto:")]
+    [InlineData("automatic")]
+    [InlineData("a u t o")]
+    public void FC_TGT_06_normalize_target_rejects_auto_near_misses_with_invalid_target_selector(string selector)
+    {
+        var ex = Assert.Throws<ArgumentException>(() => AuthToken.NormalizeTarget(selector));
+        Assert.Equal("target", ex.ParamName);
+        Assert.StartsWith("INVALID_TARGET_SELECTOR: Invalid --target value '" + selector + "'.", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("auto, a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>", ex.Message, StringComparison.Ordinal);
     }
 
     private static JObject Body(JObject reply)
@@ -268,16 +592,20 @@ public class SwitchTargetProtocolTests
     private sealed class Gateway : IAsyncDisposable
     {
         private readonly string root = Path.Combine(Path.GetTempPath(), "dwg-switch-protocol-" + Guid.NewGuid().ToString("N"));
+        private string discoveryDir;
         private Process process, secondIdentity;
         private Task<string> stderr, identityOutput, identityError;
         private int id = 10;
         internal Endpoint First { get; private set; }
         internal Endpoint Second { get; private set; }
 
-        internal static async Task<Gateway> StartAsync()
+        internal static async Task<Gateway> StartAsync(
+            bool twoEndpoints = true,
+            string[] extraArgs = null,
+            IDictionary<string, string> extraEnv = null)
         {
             var gateway = new Gateway();
-            try { await gateway.Initialize(); return gateway; }
+            try { await gateway.Initialize(twoEndpoints, extraArgs, extraEnv); return gateway; }
             catch { await gateway.DisposeAsync(); throw; }
         }
 
@@ -302,23 +630,35 @@ public class SwitchTargetProtocolTests
             return start;
         }
 
-        private async Task Initialize()
+        private async Task Initialize(bool twoEndpoints, string[] extraArgs, IDictionary<string, string> extraEnv)
         {
             using var owner = Process.GetCurrentProcess();
             First = new Endpoint(owner.Id, owner.StartTime.ToUniversalTime());
 
-            // An idle gateway provides a second owned live PID without starting AutoCAD.
-            secondIdentity = Process.Start(CreateStartInfo(Path.Combine(root, "identity")));
-            identityOutput = secondIdentity.StandardOutput.ReadToEndAsync();
-            identityError = secondIdentity.StandardError.ReadToEndAsync();
-            Second = new Endpoint(secondIdentity.Id, secondIdentity.StartTime.ToUniversalTime());
+            discoveryDir = Path.Combine(root, "Bimwright", "dwg-mcp");
+            Directory.CreateDirectory(discoveryDir);
+            File.WriteAllText(Path.Combine(discoveryDir, First.Info.TargetId + ".json"), JsonConvert.SerializeObject(First.Info));
 
-            var profile = Path.Combine(root, "Bimwright", "dwg-mcp");
-            Directory.CreateDirectory(profile);
-            foreach (var endpoint in new[] { First, Second })
-                File.WriteAllText(Path.Combine(profile, endpoint.Info.TargetId + ".json"), JsonConvert.SerializeObject(endpoint.Info));
+            if (twoEndpoints)
+            {
+                // An idle gateway provides a second owned live PID without starting AutoCAD.
+                secondIdentity = Process.Start(CreateStartInfo(Path.Combine(root, "identity")));
+                identityOutput = secondIdentity.StandardOutput.ReadToEndAsync();
+                identityError = secondIdentity.StandardError.ReadToEndAsync();
+                Second = new Endpoint(secondIdentity.Id, secondIdentity.StartTime.ToUniversalTime());
+                File.WriteAllText(Path.Combine(discoveryDir, Second.Info.TargetId + ".json"), JsonConvert.SerializeObject(Second.Info));
+            }
 
-            process = Process.Start(CreateStartInfo(root));
+            var start = CreateStartInfo(root);
+            if (extraArgs != null)
+            {
+                foreach (var arg in extraArgs) start.ArgumentList.Add(arg);
+            }
+            if (extraEnv != null)
+            {
+                foreach (var kv in extraEnv) start.Environment[kv.Key] = kv.Value;
+            }
+            process = Process.Start(start);
             stderr = process.StandardError.ReadToEndAsync();
             await Request("initialize", new JObject
             {
@@ -328,6 +668,23 @@ public class SwitchTargetProtocolTests
             });
             await process.StandardInput.WriteLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
             await process.StandardInput.FlushAsync();
+        }
+
+        internal async Task StopSecondIdentityAsync()
+        {
+            await StopProcess(secondIdentity);
+            if (identityOutput != null) await identityOutput;
+            if (identityError != null) await identityError;
+            secondIdentity?.Dispose();
+            secondIdentity = null;
+            identityOutput = null;
+            identityError = null;
+        }
+
+        internal void RemoveDiscoveryFile(Endpoint endpoint)
+        {
+            var path = Path.Combine(discoveryDir, endpoint.Info.TargetId + ".json");
+            if (File.Exists(path)) File.Delete(path);
         }
 
         internal Task<JObject> CallAsync(string tool, JObject arguments = null)

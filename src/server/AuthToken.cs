@@ -13,7 +13,7 @@ namespace Bimwright.Dwg.Server
     {
         public static readonly string[] AllVersions = { "2022", "2023", "2024", "2025", "2026", "2027" };
         internal const string InvalidTargetSelectorCode = "INVALID_TARGET_SELECTOR";
-        internal const string AcceptedTargetSelectorForms = "a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>";
+        internal const string AcceptedTargetSelectorForms = "auto, a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>";
 
         /// <summary>Test seam: discovery root for the current async flow only.</summary>
         internal static readonly System.Threading.AsyncLocal<string> RootOverride = new System.Threading.AsyncLocal<string>();
@@ -193,6 +193,11 @@ namespace Bimwright.Dwg.Server
             }
 
             target = target.Trim();
+            if (string.Equals(target, "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
             if (AllVersions.Any(version => string.Equals(version, target, StringComparison.Ordinal))
                 || Regex.IsMatch(target, @"^pid:[1-9][0-9]*$") && int.TryParse(target.Substring(4), out _)
                 || Regex.IsMatch(target, @"^id:acad-202[2-7]-[1-9][0-9]*$"))

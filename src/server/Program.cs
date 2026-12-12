@@ -71,8 +71,9 @@ namespace Bimwright.Dwg.Server
                 "Usage: dwg-mcp [options]\n" +
                 "\n" +
                 "Options:\n" +
-                "  --target <selector>    AutoCAD year (2022-2027), pid:<PID> or id:acad-<year>-<PID>.\n" +
-                "                         Verify with dwg_switch_target before writes.\n" +
+                "  --target <selector>    auto, AutoCAD year (2022-2027), pid:<PID> or id:acad-<year>-<PID>.\n" +
+                "                         auto picks the only running instance, is refused when several match,\n" +
+                "                         and never moves an existing binding. Verify with dwg_switch_target before writes.\n" +
                 "  --toolsets <csv>       Toolsets to register (default: query,modify,meta,view).\n" +
                 "                         'all' enables the full surface.\n" +
                 "  --read-only            Strip every write/execute tool, including dwg_switch_target.\n" +
