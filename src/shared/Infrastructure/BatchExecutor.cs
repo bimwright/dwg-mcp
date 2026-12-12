@@ -14,7 +14,7 @@ namespace Bimwright.Dwg.Plugin
     public static class BatchExecutor
     {
         public static CommandResult Run(JToken parameters, Func<string, JToken, CommandResult> execute,
-            Func<IBatchTransaction> beginTransaction = null)
+            Func<IBatchTransaction> beginTransaction = null, bool enforceMaxCommands = true)
         {
             if (execute == null)
             {
@@ -27,16 +27,27 @@ namespace Bimwright.Dwg.Plugin
                 return CommandResult.Fail(validation.Error);
             }
 
+            var atomic = BatchContract.IsAtomic(parameters);
+            var continueOnError = BatchContract.IsContinueOnError(parameters);
+            if (atomic && continueOnError)
+            {
+                return CommandResult.Fail(BatchContract.AtomicContinueOnErrorConflictMessage);
+            }
+
             var commands = (JArray)parameters["commands"];
+            if (enforceMaxCommands && commands.Count > BatchContract.MaxCommands)
+            {
+                return CommandResult.Fail(BatchContract.TooManyCommandsMessage(commands.Count));
+            }
+
             var preflight = PreflightCommands(commands);
             if (!preflight.Ok)
             {
                 return preflight;
             }
 
-            var atomic = BatchContract.IsAtomic(parameters);
             if (!atomic)
-                return RunSteps(commands, execute, false, out _);
+                return RunSteps(commands, execute, atomic: false, continueOnError: continueOnError, out _);
 
             var unsupported = new List<string>();
             foreach (var item in commands)
@@ -59,38 +70,53 @@ namespace Bimwright.Dwg.Plugin
 
             using (transaction)
             {
-                var steps = RunSteps(commands, execute, true, out var failed);
+                var steps = RunSteps(commands, execute, atomic: true, continueOnError: false, out var failure);
                 try
                 {
-                    if (failed) transaction.Abort();
+                    if (failure.Failed) transaction.Abort();
                     else transaction.Commit();
                 }
                 catch (Exception ex)
                 {
-                    return CommandResult.Fail((failed ? "ATOMIC_BATCH_ABORT_FAILED: " : "ATOMIC_BATCH_COMMIT_FAILED: ") +
+                    return CommandResult.Fail((failure.Failed ? "ATOMIC_BATCH_ABORT_FAILED: " : "ATOMIC_BATCH_COMMIT_FAILED: ") +
                         ErrorSanitizer.Sanitize(ex.Message) + ". Drawing state is unknown; inspect it before retrying.");
                 }
-                return failed ? MarkRolledBack(steps) : steps;
+                return failure.Failed ? MarkRolledBack(steps, failure) : steps;
             }
         }
 
-        private static CommandResult RunSteps(JArray commands, Func<string, JToken, CommandResult> execute, bool atomic, out bool partialFailureOut)
+        private struct BatchFailureInfo
+        {
+            public bool Failed;
+            public int FirstFailedIndex;
+            public string FirstFailedCmd;
+            public int SkippedCount;
+        }
+
+        private static CommandResult RunSteps(JArray commands, Func<string, JToken, CommandResult> execute,
+            bool atomic, bool continueOnError, out BatchFailureInfo failureOut)
         {
             var results = new List<object>();
             var partialFailure = false;
+            var firstFailedIndex = -1;
+            string firstFailedCmd = null;
+            var skippedCount = 0;
             var index = 0;
 
             foreach (var item in commands)
             {
                 var cmd = item?["cmd"]?.Value<string>()?.Trim();
                 var itemParams = item?["params"] ?? new JObject();
-                if (atomic && partialFailure)
+                if (!continueOnError && partialFailure)
                 {
+                    skippedCount++;
                     results.Add(new
                     {
                         index = index++, cmd, command_ok = false, ok = false, outcome = "skipped",
                         output_verified = (bool?)null, mutation_applied = (bool?)false, result = (object)null,
-                        error = "not run: an earlier step failed in this atomic batch"
+                        error = atomic
+                            ? "not run: an earlier step failed in this atomic batch"
+                            : "not run: an earlier step failed"
                     });
                     continue;
                 }
@@ -140,14 +166,20 @@ namespace Bimwright.Dwg.Plugin
                     itemError = entityError;
                 }
 
+                var currentIndex = index++;
                 if (!itemOk)
                 {
+                    if (!partialFailure)
+                    {
+                        firstFailedIndex = currentIndex;
+                        firstFailedCmd = cmd;
+                    }
                     partialFailure = true;
                 }
 
                 results.Add(new
                 {
-                    index = index++,
+                    index = currentIndex,
                     cmd,
                     command_ok = result.Ok,
                     ok = itemOk,
@@ -159,9 +191,17 @@ namespace Bimwright.Dwg.Plugin
                 });
             }
 
-            partialFailureOut = partialFailure;
+            failureOut = new BatchFailureInfo
+            {
+                Failed = partialFailure,
+                FirstFailedIndex = firstFailedIndex,
+                FirstFailedCmd = firstFailedCmd,
+                SkippedCount = skippedCount
+            };
+
             if (atomic)
-                return CommandResult.Success(new
+            {
+                var atomicBody = JObject.FromObject(new
                 {
                     transactional = true,
                     atomic = true,
@@ -170,13 +210,21 @@ namespace Bimwright.Dwg.Plugin
                     partial_failure = partialFailure,
                     results
                 });
-            return CommandResult.Success(new
+                return CommandResult.Success(atomicBody);
+            }
+
+            var nonAtomicBody = JObject.FromObject(new
             {
                 transactional = false,
                 rollback = "logical batch only; atomic=false, earlier effects remain after a later failure",
                 partial_failure = partialFailure,
                 results
             });
+            return partialFailure
+                ? CommandResult.Fail(
+                    BatchContract.FormatFailureError(false, firstFailedIndex, firstFailedCmd, skippedCount),
+                    nonAtomicBody)
+                : CommandResult.Success(nonAtomicBody);
         }
 
         // These handlers report per-item status inside a successful command wrapper.
@@ -224,9 +272,9 @@ namespace Bimwright.Dwg.Plugin
         }
 
         // After Abort every executed step's drawing effect is undone, including steps that succeeded.
-        private static CommandResult MarkRolledBack(CommandResult steps)
+        private static CommandResult MarkRolledBack(CommandResult steps, BatchFailureInfo failure)
         {
-            var batch = JObject.FromObject(steps.Result);
+            var batch = steps.Result as JObject ?? JObject.FromObject(steps.Result);
             batch["rolled_back"] = true;
             foreach (var step in (JArray)batch["results"])
             {
@@ -239,7 +287,9 @@ namespace Bimwright.Dwg.Plugin
                     step["error"] = "rolled back: a later step failed in this atomic batch";
                 }
             }
-            return CommandResult.Success(batch);
+            return CommandResult.Fail(
+                BatchContract.FormatFailureError(true, failure.FirstFailedIndex, failure.FirstFailedCmd, failure.SkippedCount),
+                batch);
         }
 
         private static CommandResult PreflightCommands(JArray commands)

@@ -10,5 +10,7 @@ namespace Bimwright.Dwg.Plugin
             new CommandResult { Ok = true, Result = result };
         public static CommandResult Fail(string error) =>
             new CommandResult { Ok = false, Error = error };
+        public static CommandResult Fail(string error, object result) =>
+            new CommandResult { Ok = false, Error = error, Result = result };
     }
 }

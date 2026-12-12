@@ -37,7 +37,7 @@ MCP response budgets measure the final serialized UTF-8 tool result (including t
 
 ## Batch Execution Receipts
 
-- By default, `dwg_batch_execute` runs sequential logical steps with no group rollback. Each step reports zero-based `index`, `command_ok`, `ok`, `outcome`, nullable `mutation_applied`, and `output_verified` (for file-producing steps backed by `file_receipt` SHA-256 checks).
+- By default (`atomic=false`, `continue_on_error=false`), `dwg_batch_execute` runs up to 20 sequential logical steps with no group rollback and stops at the first failed step, listing later steps with `outcome="skipped"`. Pass `continue_on_error=true` (non-atomic only) to run remaining steps after a failure. Any batch with a failed step returns outer `ok=false` (`BATCH_STEP_FAILED` or `BATCH_ROLLED_BACK`) with MCP `isError=true` while preserving every step entry. Each step reports zero-based `index`, `command_ok`, `ok`, `outcome`, nullable `mutation_applied`, and `output_verified` (for file-producing steps backed by `file_receipt` SHA-256 checks).
 - With `atomic=true`, supported drawing reads and database edits run inside a single AutoCAD transaction: the first failing step (including per-entity errors) aborts the transaction, sets `rolled_back=true` and `mutation_applied=false` on executed steps, and marks later steps `skipped`.
 - Views, file operations, system variables, `send_code`, `purge_drawing`, and text-rewrite commands are refused in atomic batches before any step starts.
 

@@ -40,7 +40,7 @@ internal static class ResponseBudget
                 DwgTaskContext.Current = null;
             }
             ClientSandbox.MarkError(result);
-            if (request.Params?.Name == "dwg_switch_target")
+            if (request.Params?.Name is "dwg_switch_target" or "dwg_batch_execute" or "dwg_run_baked_tool")
                 MarkFailedEnvelope(result);
             if (ChangeHistoryResponse.Applies(request.Params?.Name))
                 return ChangeHistoryResponse.FitFinal(result, ChangeHistoryResponse.RequestCap(request.Params, config));
@@ -318,7 +318,7 @@ internal static class ResponseBudget
         var facts = new JObject();
         if (data == null) return facts;
         foreach (var key in new[] { "ok", "success", "blocked", "execution_authorized", "partial_failure",
-            "transactional", "truncated", "mutation_applied", "output_verified" })
+            "transactional", "rolled_back", "truncated", "mutation_applied", "output_verified" })
             if (data[key]?.Type is JTokenType.Boolean or JTokenType.Null) facts[key] = data[key].DeepClone();
         var outcome = data["outcome"]?.Type == JTokenType.String ? data.Value<string>("outcome") : null;
         if (new[] { "unknown", "partial", "success", "succeeded", "failed", "not_started", "completed", "completed_output_unverified", "cancelled", "running", "refused" }.Contains(outcome))
@@ -333,7 +333,7 @@ internal static class ResponseBudget
         return facts;
     }
 
-    // FC-ERR-03: dwg_switch_target returns a JSON McpResponse string; mark ok:false refusals as MCP isError=true.
+    // FC-ERR-03: tools returning a JSON McpResponse string mark ok:false failures as MCP isError=true.
     internal static void MarkFailedEnvelope(CallToolResult result)
     {
         if (result == null || result.IsError == true) return;
@@ -356,7 +356,7 @@ internal static class ResponseBudget
         // Fixed response-envelope paths only. A user's send_code result.result DTO
         // may contain arbitrary ok/error fields; it is not an execution receipt.
         foreach (var key in new[] { "ok", "success", "blocked", "error_code", "error", "message",
-            "execution_authorized", "partial_failure", "transactional", "rollback", "truncated",
+            "execution_authorized", "partial_failure", "transactional", "rolled_back", "rollback", "truncated",
             "original_length", "original_size_bytes", "outcome", "mutation_applied", "effects",
             "index", "command_ok", "output_verified", "id", "cmd", "tool_name", "state", "handle", "new_handle", "erased", "name", "created", "value",
             "layer", "output_path", "saved_path", "path", "title", "read_only", "opened", "was_already_open",
@@ -366,7 +366,7 @@ internal static class ResponseBudget
             var value = data[key];
             if (value == null) continue;
             if (textLimit < 0 && key is not ("ok" or "success" or "blocked" or "error" or "error_code" or "execution_authorized"
-                or "partial_failure" or "transactional" or "truncated" or "outcome" or "mutation_applied")) continue;
+                or "partial_failure" or "transactional" or "rolled_back" or "truncated" or "outcome" or "mutation_applied")) continue;
             if (value is JValue scalar && scalar.Type != JTokenType.String)
             {
                 if (scalar.ToString(Formatting.None).Length <= 64) facts[key] = scalar.DeepClone();

@@ -459,7 +459,8 @@ namespace Bimwright.Dwg.Plugin
 
         public static readonly CommandSchema BatchExecute = CommandSchema.Object(
             SchemaProperty.Required("commands", JTokenType.Array),
-            SchemaProperty.Optional("atomic", JTokenType.Boolean));
+            SchemaProperty.Optional("atomic", JTokenType.Boolean),
+            SchemaProperty.Optional("continue_on_error", JTokenType.Boolean));
 
         public static readonly CommandSchema RunBakedTool = CommandSchema.Object(
             SchemaProperty.Required("name", JTokenType.String),

@@ -41,9 +41,12 @@ internal sealed partial class ChangeHistoryCapture(string directory)
         if (capture["coverage_reason"] is JValue reason) receipt["coverage_reason"] = reason.DeepClone();
         if (status != "captured") return;
 
-        if (!response.Ok || response.Target?.Value<string>("document_id") is not { Length: > 0 }
+        var partialBatch = tool == "batch_execute"
+            && BatchContract.IsPartialFailure(response.Result)
+            && !BatchContract.IsRolledBack(response.Result);
+        if ((!response.Ok && !partialBatch) || response.Target?.Value<string>("document_id") is not { Length: > 0 }
             || !IsKey(key) || capture["deltas"] is not JArray deltas || deltas.Count is 0 or > ChangeCaptureContract.MaxDeltas
-            || (tool == "batch_execute" && ((response.Result as JObject)?.Value<bool?>("rolled_back") == true))
+            || (tool == "batch_execute" && BatchContract.IsRolledBack(response.Result))
             || Encoding.UTF8.GetByteCount(capture.ToString(Formatting.None)) > ChangeCaptureContract.MaxCaptureBytes)
         {
             receipt["status"] = "outcome_unknown";

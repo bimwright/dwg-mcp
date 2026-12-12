@@ -20,6 +20,8 @@ namespace Bimwright.Dwg.Tests
             Assert.False(reply.Value<bool>("has_active_document"));
             Assert.Equal(2027, reply.Value<int>("autocad_year"));
             Assert.Equal("available", reply.Value<string>("state_probe"));
+            Assert.Equal(BatchContract.AtomicVersion, reply.Value<int>("atomic_batch_version"));
+            Assert.Equal(BatchContract.ContractVersion, reply.Value<int>("batch_contract_version"));
             Assert.Equal("2.1.0+loaded", reply["setup_plugin"].Value<string>("assembly_informational_version"));
             reply["setup_plugin"]["assembly_informational_version"] = "0.0.0";
             Assert.Equal("2.1.0+loaded", identity.Value<string>("assembly_informational_version"));
@@ -37,6 +39,7 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(code, reply["error"].Value<string>("code"));
             Assert.Equal(state, reply.Value<string>("state_probe"));
             Assert.Equal(JTokenType.Null, reply["has_active_document"].Type);
+            Assert.Equal(BatchContract.ContractVersion, reply.Value<int>("batch_contract_version"));
             Assert.Equal(42, reply["setup_plugin"].Value<int>("process_id"));
         }
     }

@@ -354,6 +354,8 @@ namespace Bimwright.Dwg.Tests
                     ["result"] = new JObject
                     {
                         ["ok"] = true,
+                        ["atomic_batch_version"] = BatchContract.AtomicVersion,
+                        ["batch_contract_version"] = BatchContract.ContractVersion,
                         ["target"] = new JObject
                         {
                             ["protocol"] = 1,

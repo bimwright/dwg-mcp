@@ -30,6 +30,13 @@
 
 - A card that slides to another corner now always stops in its place. When the last frames of the slide were not drawn (for example while AutoCAD was busy), the card stayed where the last drawn frame left it until the next update moved it. Same fix as bimwright/rvt-mcp#136.
 
+### Batch
+
+- **Behavior change:** `dwg_batch_execute` now stops at the first failed step by default (including `send_code` reporting `ok:false` or a non-boolean status), caps batches at 20 commands, and returns outer `ok:false` (`BATCH_STEP_FAILED:` for non-atomic failures, `BATCH_ROLLED_BACK:` for atomic rollbacks) with MCP `isError=true` whenever any step fails (in both synchronous calls and MCP Tasks final results). The full batch body and every entry of `results` are preserved, and earlier committed writes in a non-atomic batch stay visible to change history and report reminders.
+- Unexecuted steps after a failure are listed in order with `outcome:"skipped"`, `ok:false`, `command_ok:false`, `mutation_applied:false`, and `result:null`. Pass `continue_on_error=true` (non-atomic only; refused with `INVALID_ARGUMENT:` when combined with `atomic=true`) to run the remaining steps after a failure while still reporting outer `ok:false` and `isError=true`.
+- Batches over 20 commands are refused before anything is sent or started with `INVALID_ARGUMENT:` and `isError=true` at both gateway and plugin. Baked macros run through `dwg_run_baked_tool` keep running regardless of step count so existing saved macros do not break, and now stop at the first failed step with outer `ok:false` (`BATCH_STEP_FAILED:`), `isError=true`, and step results preserved. Any other `dwg_run_baked_tool` result with `ok:false` now also carries MCP `isError=true`.
+- Gateway and plugin must be updated together for `dwg_batch_execute`: the gateway now checks `batch_contract_version` on plugin health before sending any batch (atomic or non-atomic) and refuses older plugins with `BATCH_CONTRACT_UNSUPPORTED:` and `isError=true` before sending any command.
+
 ### Fixes
 
 - Return `INVALID_TARGET_SELECTOR` with MCP `isError=true` when `dwg_switch_target` receives a malformed target selector (leaving the current binding unchanged without contacting AutoCAD), and set MCP `isError=true` on all other `dwg_switch_target` refusals (`TARGET_REBIND_REQUIRED`, `AMBIGUOUS_TARGET`, verification and discovery failures).

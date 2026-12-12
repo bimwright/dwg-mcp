@@ -100,6 +100,7 @@ namespace Bimwright.Dwg.Tests
             var continued = false;
             var commands = JObject.FromObject(new
             {
+                continue_on_error = true,
                 commands = new[]
                 {
                     new { cmd = "send_code", @params = JObject.FromObject(new { code }) },
@@ -113,7 +114,8 @@ namespace Bimwright.Dwg.Tests
                 return CommandResult.Success(new { count = 4 });
             }));
 
-            Assert.True(result.Ok);
+            Assert.False(result.Ok);
+            Assert.StartsWith("BATCH_STEP_FAILED:", result.Error, StringComparison.Ordinal);
             Assert.True(continued);
             var batch = JObject.FromObject(result.Result);
             Assert.True(batch.Value<bool>("partial_failure"));
@@ -125,6 +127,43 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(expectedStdout, failed["result"].Value<string>("stdout").Trim());
             Assert.True(batch["results"][1].Value<bool>("ok"));
             Assert.Equal(4, batch["results"][1]["result"].Value<int>("count"));
+        }
+
+        // D12 / FC-B-04: without continue_on_error, a failing send_code step stops the batch and skips later steps.
+        [Theory]
+        [InlineData("Console.WriteLine(\"not executed\"); return MissingBatchSymbol;", "CS0103", "")]
+        [InlineData("Console.WriteLine(\"before runtime failure\"); throw new InvalidOperationException(\"batch runtime failure\");", "batch runtime failure", "before runtime failure")]
+        public async Task D12_FC_B_04_batch_stops_after_failed_send_code_by_default(string code, string expectedError, string expectedStdout)
+        {
+            var doc = new Document();
+            var continued = false;
+            var commands = JObject.FromObject(new
+            {
+                commands = new[]
+                {
+                    new { cmd = "send_code", @params = JObject.FromObject(new { code }) },
+                    new { cmd = "count_entities", @params = new JObject() }
+                }
+            });
+            var result = await Task.Run(() => BatchExecutor.Run(commands, (cmd, parameters) =>
+            {
+                if (cmd == "send_code") return new SendCodeHandler().Execute(doc, parameters);
+                continued = true;
+                return CommandResult.Success(new { count = 4 });
+            }));
+
+            Assert.False(result.Ok);
+            Assert.StartsWith("BATCH_STEP_FAILED:", result.Error, StringComparison.Ordinal);
+            Assert.False(continued);
+            var batch = JObject.FromObject(result.Result);
+            Assert.True(batch.Value<bool>("partial_failure"));
+            var failed = batch["results"][0];
+            Assert.False(failed.Value<bool>("ok"));
+            Assert.Contains(expectedError, failed.Value<string>("error"));
+            Assert.Equal(expectedStdout, failed["result"].Value<string>("stdout").Trim());
+            Assert.Equal("skipped", batch["results"][1].Value<string>("outcome"));
+            Assert.False(batch["results"][1].Value<bool>("ok"));
+            Assert.False(batch["results"][1].Value<bool>("mutation_applied"));
         }
 
         [Fact]

@@ -73,14 +73,16 @@ namespace Bimwright.Dwg.Tests
         public void Complete_batch_artifact_keeps_every_step_and_late_failure_while_inline_receipt_is_bounded()
         {
             var calls = 0;
-            var commands = new JArray(Enumerable.Range(0, 30).Select(i => new JObject { ["cmd"] = i == 29 ? "last-fail" : "ok" }));
+            var commands = new JArray(Enumerable.Range(0, 20).Select(i => new JObject { ["cmd"] = i == 19 ? "last-fail" : "ok" }));
             var batch = BatchExecutor.Run(new JObject { ["commands"] = commands }, (cmd, _) =>
             { calls++; return cmd == "last-fail" ? CommandResult.Fail("late failure") : CommandResult.Success(new { text = new string('x', 1000) }); });
+            Assert.False(batch.Ok);
+            Assert.StartsWith("BATCH_STEP_FAILED:", batch.Error, StringComparison.Ordinal);
             var original = JObject.FromObject(batch.Result);
             var receipt = JObject.FromObject(ResponseSizeGuard.ApplyResult(original, 2048));
             var full = JObject.Parse(Read(receipt["output_artifact"]));
-            Assert.Equal(30, calls); Assert.Equal(30, full["results"].Count());
-            Assert.False(full["results"][29].Value<bool>("ok")); Assert.Equal("failed", full["results"][29].Value<string>("outcome"));
+            Assert.Equal(20, calls); Assert.Equal(20, full["results"].Count());
+            Assert.False(full["results"][19].Value<bool>("ok")); Assert.Equal("failed", full["results"][19].Value<string>("outcome"));
             Assert.True(receipt.Value<bool>("partial_failure")); Assert.True(receipt.Value<bool>("item_details_omitted"));
             Assert.Equal(8, receipt["results"].Count()); Assert.False(receipt.Value<bool>("transactional"));
         }

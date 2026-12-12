@@ -89,7 +89,7 @@ namespace Bimwright.Dwg.Plugin.Handlers
                 });
             }
 
-            return BatchExecutor.Run(new JObject { ["commands"] = commands }, (cmd, p) => _executeCommand(doc, cmd, p));
+            return BatchExecutor.Run(new JObject { ["commands"] = commands }, (cmd, p) => _executeCommand(doc, cmd, p), enforceMaxCommands: false);
         }
 
         private static JObject ParseObject(string json)

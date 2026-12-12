@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Bimwright.Dwg.Plugin;
 using Bimwright.Dwg.Server;
 using Newtonsoft.Json.Linq;
 using Xunit;
@@ -769,10 +770,42 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(supported ? "batch_execute" : "health", host.LastRequest.Value<string>("cmd"));
             if (!supported) Assert.Contains("ATOMIC_BATCH_UNSUPPORTED", result.Error);
 
-            // Non-atomic batches never need the extra probe.
+            // Non-atomic batches also probe health for batch_contract_version before dispatch.
             var before = host.Requests;
-            await client.SendAsync("batch_execute", new JObject { ["commands"] = commands });
-            Assert.Equal(before + 1, host.Requests);
+            var nonAtomic = await client.SendAsync("batch_execute", new JObject { ["commands"] = commands });
+            Assert.True(nonAtomic.Ok, nonAtomic.Error);
+            Assert.Equal(before + 2, host.Requests);
+            Assert.Equal("batch_execute", host.LastRequest.Value<string>("cmd"));
+        }
+
+        // D12 / FC-ERR-02: gateway refuses both non-atomic and atomic batch_execute on plugins without batch_contract_version.
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public async Task D12_FC_ERR_02_batches_probe_batch_contract_version_before_sending_commands(bool atomic, bool supported)
+        {
+            using var host = new Host(100)
+            {
+                AtomicBatchVersion = BatchContract.AtomicVersion,
+                BatchContractVersion = supported ? BatchContract.ContractVersion : (int?)null
+            };
+            var client = Client(host);
+            await client.SwitchTargetAsync("pid:100");
+            var commands = new JArray { new JObject { ["cmd"] = "create_line", ["params"] = new JObject() } };
+            var payload = new JObject { ["commands"] = commands };
+            if (atomic) payload["atomic"] = true;
+            var result = await client.SendAsync("batch_execute", payload);
+            Assert.Equal(supported, result.Ok);
+            Assert.Equal(supported ? 3 : 2, host.Requests);
+            Assert.Equal(supported ? "batch_execute" : "health", host.LastRequest.Value<string>("cmd"));
+            if (!supported)
+            {
+                Assert.StartsWith("BATCH_CONTRACT_UNSUPPORTED:", result.Error, StringComparison.Ordinal);
+                Assert.Contains("No command was sent or executed", result.Error, StringComparison.Ordinal);
+                Assert.Contains("Update gateway and plugin together", result.Error, StringComparison.Ordinal);
+            }
         }
 
         [Theory]
@@ -843,6 +876,7 @@ namespace Bimwright.Dwg.Tests
             internal bool VerifiedHealth = true, Legacy, EmitReceipt;
             internal int? ScriptInputsVersion;
             internal int? AtomicBatchVersion;
+            internal int? BatchContractVersion = BatchContract.ContractVersion;
             internal int? ScriptTaskContractVersion;
             internal string DocumentId;
             internal string Refusal;
@@ -864,6 +898,7 @@ namespace Bimwright.Dwg.Tests
                             ["ok"] = VerifiedHealth,
                             ["script_inputs_version"] = ScriptInputsVersion,
                             ["atomic_batch_version"] = AtomicBatchVersion,
+                            ["batch_contract_version"] = BatchContractVersion,
                             ["script_task_contract_version"] = ScriptTaskContractVersion,
                             ["target"] = Legacy ? null : new JObject
                             {

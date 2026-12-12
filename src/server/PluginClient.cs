@@ -156,14 +156,19 @@ namespace Bimwright.Dwg.Server
                             (health.Result as JObject)?.Value<int?>("script_task_contract_version") != ScriptTaskContract.Version)
                             return Error(requestId, "SCRIPT_TASK_CONTRACT_UNSUPPORTED: the plugin did not confirm result_contract=task_v1 support. No script was sent or executed. Update gateway and plugin together.");
                     }
-                    // Older plugins ignore unknown keys and would run an atomic batch non-atomically.
-                    if (cmd == "batch_execute" && BatchContract.IsAtomic(parameters as JToken ?? (parameters == null ? null : JToken.FromObject(parameters))))
+                    // Older plugins ignore continue_on_error and keep running after a failed step,
+                    // or ignore atomic and run an atomic batch non-atomically.
+                    if (cmd == "batch_execute")
                     {
+                        var batchParams = parameters as JToken ?? (parameters == null ? null : JToken.FromObject(parameters));
                         var healthId = Guid.NewGuid().ToString("N");
                         var health = await SendToAsync(call, "health", new JObject(), healthId, Timeout, true, bindTask: false);
-                        if (health?.Id != healthId || health.Ok != true ||
-                            (health.Result as JObject)?.Value<int?>("atomic_batch_version") != BatchContract.AtomicVersion)
+                        var healthResult = health?.Id == healthId && health.Ok ? health.Result as JObject : null;
+                        if (BatchContract.IsAtomic(batchParams) &&
+                            healthResult?.Value<int?>("atomic_batch_version") != BatchContract.AtomicVersion)
                             return Error(requestId, "ATOMIC_BATCH_UNSUPPORTED: the plugin did not confirm atomic batch support. No command was sent or executed. Update gateway and plugin together.");
+                        if (healthResult?.Value<int?>("batch_contract_version") != BatchContract.ContractVersion)
+                            return Error(requestId, "BATCH_CONTRACT_UNSUPPORTED: the plugin did not confirm stop-on-error batch support. No command was sent or executed. Update gateway and plugin together.");
                     }
                     if (cmd == "report_task_result" && parameters is ReportTaskRequest report && report.CallIds != null)
                     {

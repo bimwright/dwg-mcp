@@ -27,7 +27,8 @@ internal sealed class AgentReportReminder
         if (response?.Ok == true && command == "report_task_result")
             Interlocked.Exchange(ref _writeReminded, 0);
 
-        if (response?.Ok != true || !_enabled() || !IsWrite(command))
+        var allowPartialBatch = command == "batch_execute" && response?.Result != null;
+        if ((response?.Ok != true && !allowPartialBatch) || !_enabled() || !IsWrite(command))
             return JsonConvert.SerializeObject(response);
 
         var data = JObject.FromObject(response);
