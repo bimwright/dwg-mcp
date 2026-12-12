@@ -40,6 +40,7 @@
 ### Fixes
 
 - Fix AutoCAD's MCP listener failing to start when the discovery descriptor file is briefly held open by another reader (`Unable to remove the file to be replaced`, affects v2.5.3): discovery file replacement now retries on any `IOException`, matching the other bimwright gateways.
+- Fix plugin settings and task reports being lost when the file is briefly held open by another reader: file replacement now retries on `IOException` and `UnauthorizedAccessException` like the discovery file.
 - Return `INVALID_TARGET_SELECTOR` with MCP `isError=true` when `dwg_switch_target` receives a malformed target selector (leaving the current binding unchanged without contacting AutoCAD), and set MCP `isError=true` on all other `dwg_switch_target` refusals (`TARGET_REBIND_REQUIRED`, `AMBIGUOUS_TARGET`, verification and discovery failures).
 - Accept `auto` (case-insensitive) as a target selector in `dwg_switch_target`, `--target`, and `BIMWRIGHT_DWG_TARGET`: picks the only running AutoCAD instance, refuses with `AMBIGUOUS_TARGET` when several match, and never moves an existing binding (`TARGET_REBIND_REQUIRED`, even with `rebind=true`).
 

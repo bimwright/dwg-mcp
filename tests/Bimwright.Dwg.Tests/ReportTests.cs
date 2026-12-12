@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Bimwright.Dwg.Plugin.Reports.Binding;
 using Bimwright.Dwg.Plugin.Reports.Model;
@@ -129,6 +130,117 @@ public sealed class ReportTests
             var all = store.LoadNewest();
             Assert.Equal(2, all.Count);
             Assert.Contains(all, r => r.ReportId == first.Saved.ReportId && r.Summary == "second" && r.Outcome == "failed");
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void ReportStore_Save_retries_when_report_file_is_briefly_held_by_another_reader()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var dir = Path.Combine(Path.GetTempPath(), "dwg-reports-retry-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new ReportStore(dir);
+            var session = Guid.NewGuid().ToString("N");
+            var first = store.Save(new AgentReport
+            {
+                TaskId = "job-retry",
+                Outcome = "completed",
+                Summary = "initial summary",
+                Source = new ReportSource { ClientSession = session }
+            });
+            var reportPath = Assert.Single(Directory.GetFiles(dir, "*.json"));
+
+            using var held = new ManualResetEventSlim(false);
+            Exception holderError = null;
+            var holder = new Thread(() =>
+            {
+                try
+                {
+                    using (new FileStream(reportPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        held.Set();
+                        Thread.Sleep(30);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    holderError = ex;
+                    held.Set();
+                }
+            })
+            { IsBackground = true };
+
+            holder.Start();
+            ReportSaveResult second;
+            try
+            {
+                Assert.True(held.Wait(TimeSpan.FromSeconds(5)));
+                Assert.Null(holderError);
+                second = store.Save(new AgentReport
+                {
+                    TaskId = "job-retry",
+                    Outcome = "failed",
+                    Summary = "updated summary",
+                    Source = new ReportSource { ClientSession = session }
+                });
+            }
+            finally
+            {
+                Assert.True(holder.Join(TimeSpan.FromSeconds(5)));
+            }
+
+            Assert.Null(holderError);
+            Assert.True(second.Replaced);
+            Assert.Equal(first.ReportId, second.ReportId);
+            var stored = store.ReadById(first.ReportId, out _);
+            Assert.NotNull(stored);
+            Assert.Equal("updated summary", stored.Summary);
+            Assert.Equal("failed", stored.Outcome);
+            Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void ReportStore_Save_throws_IOException_and_preserves_report_when_file_stays_held()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var dir = Path.Combine(Path.GetTempPath(), "dwg-reports-locked-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new ReportStore(dir);
+            var session = Guid.NewGuid().ToString("N");
+            var first = store.Save(new AgentReport
+            {
+                TaskId = "job-locked",
+                Outcome = "completed",
+                Summary = "original summary",
+                Source = new ReportSource { ClientSession = session }
+            });
+            var reportPath = Assert.Single(Directory.GetFiles(dir, "*.json"));
+            var originalContent = File.ReadAllText(reportPath);
+
+            using (new FileStream(reportPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Assert.Throws<IOException>(() => store.Save(new AgentReport
+                {
+                    TaskId = "job-locked",
+                    Outcome = "failed",
+                    Summary = "blocked update",
+                    Source = new ReportSource { ClientSession = session }
+                }));
+            }
+
+            Assert.Equal(originalContent, File.ReadAllText(reportPath));
+            var stored = store.ReadById(first.ReportId, out _);
+            Assert.NotNull(stored);
+            Assert.Equal("original summary", stored.Summary);
+            Assert.Equal("completed", stored.Outcome);
+            Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }
