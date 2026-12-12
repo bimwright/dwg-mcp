@@ -40,6 +40,8 @@ internal static class ResponseBudget
                 DwgTaskContext.Current = null;
             }
             ClientSandbox.MarkError(result);
+            if (request.Params?.Name == "dwg_switch_target")
+                MarkFailedEnvelope(result);
             if (ChangeHistoryResponse.Applies(request.Params?.Name))
                 return ChangeHistoryResponse.FitFinal(result, ChangeHistoryResponse.RequestCap(request.Params, config));
             var textRead = IsTextReadRequest(request.Params);
@@ -329,6 +331,16 @@ internal static class ResponseBudget
         if (data["error"] != null) facts["error_details_omitted"] = true;
         if (data["effects"] != null) facts["effects_details_omitted"] = true;
         return facts;
+    }
+
+    // FC-ERR-03: dwg_switch_target returns a JSON McpResponse string; mark ok:false refusals as MCP isError=true.
+    internal static void MarkFailedEnvelope(CallToolResult result)
+    {
+        if (result == null || result.IsError == true) return;
+        var text = result.Content?.OfType<TextContentBlock>().FirstOrDefault()?.Text;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        if (Parse(text) is JObject obj && obj["ok"]?.Type == JTokenType.Boolean && !obj.Value<bool>("ok"))
+            result.IsError = true;
     }
 
     private static JObject Parse(string text)

@@ -30,6 +30,10 @@
 
 - A card that slides to another corner now always stops in its place. When the last frames of the slide were not drawn (for example while AutoCAD was busy), the card stayed where the last drawn frame left it until the next update moved it. Same fix as bimwright/rvt-mcp#136.
 
+### Fixes
+
+- Return `INVALID_TARGET_SELECTOR` with MCP `isError=true` when `dwg_switch_target` receives a malformed target selector (leaving the current binding unchanged without contacting AutoCAD), and set MCP `isError=true` on all other `dwg_switch_target` refusals (`TARGET_REBIND_REQUIRED`, `AMBIGUOUS_TARGET`, verification and discovery failures).
+
 ## 2.5.3 — 2026-12-09
 
 ### Fixes

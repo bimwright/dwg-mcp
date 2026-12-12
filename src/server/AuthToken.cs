@@ -199,7 +199,7 @@ namespace Bimwright.Dwg.Server
             }
 
             throw new ArgumentException(
-                "Invalid --target value '" + target + "'. Expected a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>.",
+                "INVALID_TARGET_SELECTOR: Invalid --target value '" + target + "'. Expected a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>.",
                 nameof(target));
         }
 

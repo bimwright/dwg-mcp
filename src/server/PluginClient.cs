@@ -80,7 +80,13 @@ namespace Bimwright.Dwg.Server
 
         internal async Task<JObject> SwitchTargetAsync(string selector, bool verify = true, string expectedDocumentId = null, bool rebind = false)
         {
-            selector = AuthToken.NormalizeTarget(selector);
+            try { selector = AuthToken.NormalizeTarget(selector); }
+            catch (ArgumentException ex)
+            {
+                throw new ArgumentException(
+                    "INVALID_TARGET_SELECTOR: Invalid target selector '" + (selector ?? string.Empty).Trim() + "'. Expected a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>. The binding was not changed.",
+                    ex);
+            }
             var before = _binding.Generation;
             var candidate = _binding.Candidate(_select(selector));
             _binding.PrepareSwitch(before, candidate, selector, rebind, expectedDocumentId);
