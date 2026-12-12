@@ -12,6 +12,8 @@ namespace Bimwright.Dwg.Server
     public static class AuthToken
     {
         public static readonly string[] AllVersions = { "2022", "2023", "2024", "2025", "2026", "2027" };
+        internal const string InvalidTargetSelectorCode = "INVALID_TARGET_SELECTOR";
+        internal const string AcceptedTargetSelectorForms = "a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>";
 
         /// <summary>Test seam: discovery root for the current async flow only.</summary>
         internal static readonly System.Threading.AsyncLocal<string> RootOverride = new System.Threading.AsyncLocal<string>();
@@ -199,7 +201,7 @@ namespace Bimwright.Dwg.Server
             }
 
             throw new ArgumentException(
-                "INVALID_TARGET_SELECTOR: Invalid --target value '" + target + "'. Expected a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>.",
+                InvalidTargetSelectorCode + ": Invalid --target value '" + target + "'. Expected " + AcceptedTargetSelectorForms + ".",
                 nameof(target));
         }
 

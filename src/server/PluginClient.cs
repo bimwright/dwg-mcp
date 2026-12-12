@@ -84,7 +84,7 @@ namespace Bimwright.Dwg.Server
             catch (ArgumentException ex)
             {
                 throw new ArgumentException(
-                    "INVALID_TARGET_SELECTOR: Invalid target selector '" + (selector ?? string.Empty).Trim() + "'. Expected a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>. The binding was not changed.",
+                    AuthToken.InvalidTargetSelectorCode + ": Invalid target selector '" + (selector ?? string.Empty).Trim() + "'. Expected " + AuthToken.AcceptedTargetSelectorForms + ". The binding was not changed.",
                     ex);
             }
             var before = _binding.Generation;
