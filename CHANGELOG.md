@@ -43,6 +43,7 @@
 - Fix plugin settings and task reports being lost when the file is briefly held open by another reader: file replacement now retries on `IOException` and `UnauthorizedAccessException` like the discovery file.
 - Return `INVALID_TARGET_SELECTOR` with MCP `isError=true` when `dwg_switch_target` receives a malformed target selector (leaving the current binding unchanged without contacting AutoCAD), and set MCP `isError=true` on all other `dwg_switch_target` refusals (`TARGET_REBIND_REQUIRED`, `AMBIGUOUS_TARGET`, verification and discovery failures).
 - Accept `auto` (case-insensitive) as a target selector in `dwg_switch_target`, `--target`, and `BIMWRIGHT_DWG_TARGET`: picks the only running AutoCAD instance, refuses with `AMBIGUOUS_TARGET` when several match, and never moves an existing binding (`TARGET_REBIND_REQUIRED`, even with `rebind=true`).
+- Fix diagnostic log compaction failing when the log file is briefly held open by another process: file replacement now retries up to five times on `IOException` and `UnauthorizedAccessException`, so log maintenance no longer fails on a transient antivirus or indexer handle.
 
 ## 2.5.3 — 2026-12-09
 
