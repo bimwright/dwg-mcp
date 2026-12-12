@@ -310,6 +310,8 @@ namespace Bimwright.Dwg.Tests
         }
     }
 
+    // Shares the static PluginSettings.FilePathOverride with the other settings tests, so it must not run in parallel with them.
+    [Collection("Toast position settings")]
     public class PluginSettingsTests : IDisposable
     {
         private readonly string _dir;
