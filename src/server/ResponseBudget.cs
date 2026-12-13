@@ -39,9 +39,8 @@ internal static class ResponseBudget
             {
                 DwgTaskContext.Current = null;
             }
-            ClientSandbox.MarkError(result);
-            if (request.Params?.Name is "dwg_switch_target" or "dwg_batch_execute" or "dwg_run_baked_tool")
-                MarkFailedEnvelope(result);
+            // FC-ERR-03: the one place every tool result (sync calls and MCP Tasks final results) gets isError for ok:false.
+            MarkFailedEnvelope(result);
             if (ChangeHistoryResponse.Applies(request.Params?.Name))
                 return ChangeHistoryResponse.FitFinal(result, ChangeHistoryResponse.RequestCap(request.Params, config));
             var textRead = IsTextReadRequest(request.Params);
@@ -333,7 +332,7 @@ internal static class ResponseBudget
         return facts;
     }
 
-    // FC-ERR-03: tools returning a JSON McpResponse string mark ok:false failures as MCP isError=true.
+    // FC-ERR-03: a tool result whose top-level JSON has ok:false is an MCP error (isError=true). It never clears isError.
     internal static void MarkFailedEnvelope(CallToolResult result)
     {
         if (result == null || result.IsError == true) return;

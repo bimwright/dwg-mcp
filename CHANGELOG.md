@@ -41,6 +41,7 @@
 ### Errors
 
 - **Behavior change:** a command that AutoCAD could not start because it was busy now returns `HOST_BUSY` instead of `ACAD_BUSY`, the code the other bimwright gateways use. The command was not started and does not run later; retry when AutoCAD is idle. For this release the message still names the former code `ACAD_BUSY`, and the gateway still understands `ACAD_BUSY` from an older plugin and reports it as `HOST_BUSY`. `dwg_health` keeps `UI_BUSY`.
+- Every refusal or failure that carries an error code (any tool result whose JSON has `ok:false`, such as `HOST_BUSY`, `QUEUE_FULL`, `DOCUMENT_CHANGED`, `PAIRING_REQUIRED`, `TARGET_*` or `INVALID_ARGUMENT`) now sets MCP `isError=true`, in synchronous calls and MCP Tasks final results. Before, most tools returned these failures with `isError` unset.
 
 ### Fixes
 
