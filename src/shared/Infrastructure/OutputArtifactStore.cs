@@ -17,6 +17,12 @@ namespace Bimwright.Dwg.Plugin
         public const long MaxGroupBytes = 256L * 1024 * 1024;
         public const int MaxFiles = 64;
         public const int RetentionDays = 7;
+        /// <summary>
+        /// FC-RSP-02/03: the file and byte caps never evict a file younger than this. Below this age the caps are soft:
+        /// the folder grows rather than lose the only full copy of an output. Age retention still removes files after
+        /// <see cref="RetentionDays"/>.
+        /// </summary>
+        public const int MinRetentionHours = 36;
         // The lock covers retention and the rename only. A writer waits as long as a log writer does; startup
         // maintenance gives up sooner, because every writer prunes anyway.
         internal const int WriteLockWaitMilliseconds = 2000, MaintenanceLockWaitMilliseconds = 250;
@@ -72,7 +78,8 @@ namespace Bimwright.Dwg.Plugin
                 file.Position = 0;
                 using (var sha = SHA256.Create())
                     if (file.Length != size || Hex(sha.ComputeHash(file)) != hash) throw new IOException("Artifact readback failed.");
-                // Retention and the rename must not interleave with another writer's in any process: caps hold after each rename.
+                // Retention and the rename must not interleave with another writer's in any process: after each rename the
+                // folder is within the caps or holds no file older than MinRetentionHours.
                 BoundedLogFile.WithLock(lockPath, () =>
                 {
                     BoundedLogFile.RefuseLink(lockPath);
@@ -87,8 +94,9 @@ namespace Bimwright.Dwg.Plugin
                     ["path"] = final, ["sha256"] = hash, ["bytes"] = size,
                     ["created_at_utc"] = utc.ToString("o", CultureInfo.InvariantCulture),
                     ["preview"] = Preview(json, 512), ["preview_complete"] = (json ?? "").Length <= 512,
-                    ["retention"] = new JObject { ["max_age_days"] = RetentionDays, ["group_max_bytes"] = groupLimit,
-                        ["max_files"] = countLimit, ["eviction"] = "oldest first; capacity may evict before max age" }
+                    ["retention"] = new JObject { ["max_age_days"] = RetentionDays, ["min_retention_hours"] = MinRetentionHours,
+                        ["group_max_bytes"] = groupLimit, ["max_files"] = countLimit,
+                        ["eviction"] = "deleted after max_age_days; caps evict only files older than min_retention_hours, oldest first, and may be exceeded" }
                 };
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is TimeoutException || ex is ArgumentException || ex is NotSupportedException)
@@ -127,17 +135,19 @@ namespace Bimwright.Dwg.Plugin
             var files = owned.Where(p => !p.EndsWith(".tmp", StringComparison.Ordinal)).ToArray();
             long total = files.Sum(p => new FileInfo(p).Length);
             var count = files.Length;
+            // Oldest first. Age always deletes; over a cap only a file older than MinRetentionHours may go. When the caps
+            // still do not fit, every remaining file is younger than that: keep them all, the new file is stored anyway.
             foreach (var path in files)
             {
                 var match = Owned.Match(Path.GetFileName(path));
                 if (!DateTime.TryParseExact(match.Groups["time"].Value, "yyyyMMdd-HHmmssfffffff", CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var created)) continue;
-                if (created >= utc.AddDays(-RetentionDays) && total + reserveBytes <= budget && count <= keepCount) continue;
+                var overCap = total + reserveBytes > budget || count > keepCount;
+                if (created >= utc.AddDays(-RetentionDays) && !(overCap && created < utc.AddHours(-MinRetentionHours))) continue;
                 var size = new FileInfo(path).Length;
                 File.Delete(path); // Locked/unsafe files prevent growth rather than bypassing caps.
                 total -= size; count--;
             }
-            if (total + reserveBytes > budget || count > keepCount) throw new IOException("Artifact retention capacity unavailable.");
         }
 
         public static void MaintainInBackground()

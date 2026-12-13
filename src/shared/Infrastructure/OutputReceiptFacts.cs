@@ -57,7 +57,7 @@ namespace Bimwright.Dwg.Plugin
             if (previewLimit > 0 && data?["retention"] is JObject retention)
             {
                 var policy = new JObject();
-                foreach (var key in new[] { "max_age_days", "group_max_bytes", "max_files", "eviction" })
+                foreach (var key in new[] { "max_age_days", "min_retention_hours", "group_max_bytes", "max_files", "eviction" })
                     if (retention[key] is JValue value && value.ToString().Length <= 128) policy[key] = value.DeepClone();
                 result["retention"] = policy;
             }

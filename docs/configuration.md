@@ -32,7 +32,7 @@ MCP response budgets measure the final serialized UTF-8 tool result (including t
 - Text-only `dwg_send_code` results use 64 KiB / 256 KiB / 1 MiB unless overridden explicitly.
 - Budget values must be ASCII decimal integers with `budget >= 4096` and `0 < warn <= strong <= budget`.
 - Warnings attach under `_meta["bimwright/dwg-mcp/response_budget"]` when they fit inside the budget.
-- Oversized results compact into a bounded receipt after writing complete UTF-8 JSON snapshots under `%LOCALAPPDATA%\Bimwright\dwg-mcp\outputs` (`scope=plugin_result` before the plugin's 10 MiB cutoff, and `scope=mcp_tool_result` at the gateway). Artifacts carry byte count and SHA-256 and are subject to 128 MiB per-file, 256 MiB group, 64-file, and 7-day retention caps.
+- Oversized results compact into a bounded receipt after writing complete UTF-8 JSON snapshots under `%LOCALAPPDATA%\Bimwright\dwg-mcp\outputs` (`scope=plugin_result` before the plugin's 10 MiB cutoff, and `scope=mcp_tool_result` at the gateway). Artifacts carry byte count and SHA-256 and are subject to 128 MiB per-file, 256 MiB group, 64-file, and 7-day retention caps. The group and file caps evict only artifacts older than 36 hours, oldest first; younger artifacts are kept even when the folder is over a cap.
 - Compaction happens after tool execution and never cancels or retries a write. Verify `output_artifact` SHA-256 before reading and inspect outcomes rather than replaying mutations.
 
 ## Batch Execution Receipts

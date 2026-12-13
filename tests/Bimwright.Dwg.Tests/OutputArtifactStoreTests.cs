@@ -2,7 +2,9 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading.Tasks;
 using System.Threading;
@@ -63,8 +65,9 @@ namespace Bimwright.Dwg.Tests
         public void Age_count_and_byte_retention_only_remove_exact_owned_files()
         {
             var expired = Seed(Now.AddDays(-8), new string('a', 40));
-            var oldest = Seed(Now.AddHours(-2), new string('b', 40));
-            var newest = Seed(Now.AddHours(-1), new string('c', 40));
+            // The caps evict only files older than 36 hours (FC-RSP-03).
+            var oldest = Seed(Now.AddHours(-38), new string('b', 40));
+            var newest = Seed(Now.AddHours(-37), new string('c', 40));
             var partial = Seed(Now, "orphaned partial", true);
             var personal = Path.Combine(ArtifactRoot, "personal.json"); File.WriteAllText(personal, "keep personal");
             var subdir = Path.Combine(ArtifactRoot, "captures"); Directory.CreateDirectory(subdir); File.WriteAllText(Path.Combine(subdir, "user.dwg"), "keep drawing");
@@ -100,6 +103,114 @@ namespace Bimwright.Dwg.Tests
             finally { File.Delete(ArtifactRoot); }
         }
 
+        // FC-RSP-02 / FC-RSP-03: the count and byte caps never evict a file younger than 36 hours. The tests seed file
+        // names with the time the store reads, and pass the clock to the store: nothing waits for real time.
+        private JObject WriteWithStoreCaps(string json)
+            => OutputArtifactStore.Write(json, "test_result", ArtifactRoot, Now, OutputArtifactStore.MaxFileBytes, OutputArtifactStore.MaxGroupBytes, OutputArtifactStore.MaxFiles);
+        private string[] Stored() => Directory.GetFiles(ArtifactRoot, "output-*.json");
+
+        [Fact]
+        public void File_cap_at_64_and_65_files_evicts_no_file_younger_than_36_hours()
+        {
+            // 63 stored files, the oldest exactly 36 hours old: not older than 36 hours, so no cap may evict it.
+            var young = Enumerable.Range(0, 63).Select(i => Seed(Now.AddHours(-36).AddMinutes(i), "young " + i)).ToArray();
+            Complete(WriteWithStoreCaps("output 64"), "output 64");
+            Assert.Equal(64, Stored().Length);
+            Complete(WriteWithStoreCaps("output 65"), "output 65");
+            Assert.All(young, path => Assert.True(File.Exists(path), path));
+            Assert.Equal(65, Stored().Length);
+        }
+
+        [Fact]
+        public void Byte_cap_boundary_evicts_no_file_younger_than_36_hours()
+        {
+            var young = Enumerable.Range(0, 9).Select(i => Seed(Now.AddHours(-36).AddMinutes(i), new string('a', 100))).ToArray();
+            Complete(Write(new string('b', 100), group: 1000, count: 16), new string('b', 100));
+            Assert.Equal(1000, Stored().Sum(path => new FileInfo(path).Length));
+            // One byte over the cap and every stored file is younger than 36 hours: keep them all and store the output.
+            Complete(Write("c", group: 1000, count: 16), "c");
+            Assert.All(young, path => Assert.True(File.Exists(path), path));
+            Assert.Equal(1001, Stored().Sum(path => new FileInfo(path).Length));
+        }
+
+        [Fact]
+        public void Over_the_file_cap_only_files_older_than_36_hours_are_evicted_oldest_first()
+        {
+            var expired = Seed(Now.AddDays(-7).AddTicks(-1), "expired");
+            var oldest = Seed(Now.AddHours(-50), "oldest");
+            var older = Seed(Now.AddHours(-40), "older");
+            var old = Seed(Now.AddHours(-36).AddTicks(-1), "old");
+            var edge = Seed(Now.AddHours(-36), "edge");
+            var recent = Seed(Now.AddHours(-1), "recent");
+            // Age removes the expired file. Two evictions bring five stored files under a cap of four with the new one.
+            Complete(Write("first", count: 4), "first");
+            Assert.False(File.Exists(expired)); Assert.False(File.Exists(oldest)); Assert.False(File.Exists(older));
+            Assert.True(File.Exists(old)); Assert.True(File.Exists(edge)); Assert.True(File.Exists(recent));
+            // A cap of two: only the file older than 36 hours may go. The cap stays exceeded and the output is stored.
+            Complete(Write("second", count: 2), "second");
+            Assert.False(File.Exists(old));
+            Assert.True(File.Exists(edge)); Assert.True(File.Exists(recent));
+            Assert.Equal(4, Stored().Length);
+        }
+
+        [Fact]
+        public void Over_the_byte_cap_only_files_older_than_36_hours_are_evicted_oldest_first()
+        {
+            var oldest = Seed(Now.AddHours(-48), new string('a', 300));
+            var old = Seed(Now.AddHours(-37), new string('b', 300));
+            var recent = Seed(Now.AddHours(-35), new string('c', 300));
+            Complete(Write(new string('d', 200), group: 1000), new string('d', 200));
+            Assert.False(File.Exists(oldest)); Assert.True(File.Exists(old)); Assert.True(File.Exists(recent));
+            Complete(Write(new string('e', 600), group: 1000), new string('e', 600));
+            Assert.False(File.Exists(old)); Assert.True(File.Exists(recent));
+            Assert.Equal(1100, Stored().Sum(path => new FileInfo(path).Length));
+        }
+
+        [Fact]
+        public void Startup_maintenance_over_the_file_cap_evicts_only_files_older_than_36_hours()
+        {
+            var expired = Seed(Now.AddDays(-8), "expired");
+            var old = Enumerable.Range(0, 2).Select(i => Seed(Now.AddHours(-48).AddMinutes(i), "old " + i)).ToArray();
+            var young = Enumerable.Range(0, 66).Select(i => Seed(Now.AddHours(-36).AddMinutes(i), "young " + i)).ToArray();
+            OutputArtifactStore.Maintain(ArtifactRoot, Now);
+            Assert.False(File.Exists(expired));
+            Assert.All(old, path => Assert.False(File.Exists(path), path));
+            Assert.All(young, path => Assert.True(File.Exists(path), path));
+        }
+
+        [Fact]
+        public void Receipt_states_that_the_caps_never_evict_a_file_younger_than_36_hours()
+        {
+            var receipt = Write("payload");
+            var retention = (JObject)receipt["retention"];
+            Assert.Equal(7, retention.Value<int>("max_age_days"));
+            Assert.Equal(36, retention.Value<int>("min_retention_hours"));
+            Assert.Equal(8192, retention.Value<long>("group_max_bytes"));
+            Assert.Equal(8, retention.Value<int>("max_files"));
+            Assert.Equal("deleted after max_age_days; caps evict only files older than min_retention_hours, oldest first, and may be exceeded",
+                retention.Value<string>("eviction"));
+            // A compacted receipt keeps the whole policy.
+            Assert.True(JToken.DeepEquals(retention, OutputReceiptFacts.Receipt(receipt)["retention"]));
+        }
+
+        [Fact]
+        public void A_save_that_cannot_write_its_file_returns_a_coded_failure_and_evicts_nothing()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            // Stored files over both caps, older and younger than 36 hours. A failed save must not make room.
+            var stored = new[] { Seed(Now.AddHours(-48), new string('a', 3000)), Seed(Now.AddHours(-1), new string('b', 3000)), Seed(Now, new string('c', 3000)) };
+            var directory = new DirectoryInfo(ArtifactRoot);
+            var deny = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User, FileSystemRights.CreateFiles, AccessControlType.Deny);
+            var security = directory.GetAccessControl();
+            security.AddAccessRule(deny); directory.SetAccessControl(security);
+            JObject receipt;
+            try { receipt = Write(new string('d', 2000), count: 2); }
+            finally { security.RemoveAccessRule(deny); directory.SetAccessControl(security); }
+            Assert.Equal("unavailable", receipt.Value<string>("status")); Assert.False(receipt.Value<bool>("complete"));
+            Assert.Equal("storage_unavailable", receipt.Value<string>("reason")); Assert.Equal(JTokenType.Null, receipt["path"].Type);
+            Assert.Equal(stored.OrderBy(path => path, StringComparer.Ordinal), Directory.GetFiles(ArtifactRoot).OrderBy(path => path, StringComparer.Ordinal));
+        }
+
         [Fact]
         public void Concurrent_writers_have_unique_complete_files_and_enforce_the_count_cap()
         {
@@ -107,7 +218,8 @@ namespace Bimwright.Dwg.Tests
             Parallel.For(0, results.Length, i => results[i] = Write("{\"value\":" + i + "}", count: 16));
             for (var i = 0; i < results.Length; i++) Complete(results[i], "{\"value\":" + i + "}");
             Assert.Equal(12, results.Select(x => x.Value<string>("path")).Distinct().Count());
-            var last = Write("last", count: 2); Complete(last, "last");
+            // The count cap evicts only files older than 36 hours (FC-RSP-03): the last write comes 37 hours later.
+            var last = OutputArtifactStore.Write("last", "test_result", ArtifactRoot, Now.AddHours(37), 2048, 8192, 2); Complete(last, "last");
             Assert.Equal(2, Directory.GetFiles(ArtifactRoot).Length);
         }
 
