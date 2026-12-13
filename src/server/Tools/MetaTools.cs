@@ -66,6 +66,9 @@ namespace Bimwright.Dwg.Server.Tools
             [Description("Explicitly accept an intended instance or drawing change; default false. Does not bypass an expected_document_id mismatch.")] bool rebind = false)
         {
             if (ServerState.IsReadOnly) return ServerState.ReadOnlyError("dwg_switch_target");
+            // FC-TGT-06: an explicit blank selector is not auto (only a missing --target is); refuse before discovery or any host contact.
+            if (string.IsNullOrWhiteSpace(target))
+                return await Refuse(AuthToken.InvalidTargetSelectorCode + ": Empty target selector. Expected " + AuthToken.AcceptedTargetSelectorForms + ". The binding was not changed.");
             try
             {
                 var selected = await ToolGateway.Client.SwitchTargetAsync(target, verify, expected_document_id, rebind);

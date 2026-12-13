@@ -542,6 +542,253 @@ public class SwitchTargetProtocolTests
         Assert.Contains("auto, a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>", ex.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("PID:123", "pid:123")]
+    [InlineData("Pid:123", "pid:123")]
+    [InlineData("pId:123", "pid:123")]
+    [InlineData(" PID:123 ", "pid:123")]
+    [InlineData("pid:123", "pid:123")]
+    [InlineData("ID:acad-2024-123", "id:acad-2024-123")]
+    [InlineData("Id:acad-2024-123", "id:acad-2024-123")]
+    [InlineData("\tiD:acad-2027-5\r\n", "id:acad-2027-5")]
+    [InlineData("id:acad-2024-123", "id:acad-2024-123")]
+    public void FC_TGT_06_normalize_target_accepts_pid_and_id_prefix_in_any_case_and_returns_lowercase_prefix(string selector, string expected)
+    {
+        Assert.Equal(expected, AuthToken.NormalizeTarget(selector));
+    }
+
+    [Theory]
+    [InlineData("pid :1")]
+    [InlineData("PID :1")]
+    [InlineData("pid: 1")]
+    [InlineData("pid:")]
+    [InlineData("PID:")]
+    [InlineData("PID:0")]
+    [InlineData("pid:-1")]
+    [InlineData("PID:-1")]
+    [InlineData("PID:notanumber")]
+    [InlineData("PID:99999999999")]
+    [InlineData("id:")]
+    [InlineData("ID:")]
+    [InlineData("id:ACAD-2024-123")]
+    [InlineData("ID:ACAD-2024-123")]
+    [InlineData("ID:acad-2030-5")]
+    [InlineData("PİD:1")]
+    [InlineData("pıd:1")]
+    [InlineData("İD:acad-2024-1")]
+    public void FC_TGT_06_FC_ERR_02_normalize_target_rejects_prefix_near_misses_in_any_case_with_invalid_target_selector(string selector)
+    {
+        var ex = Assert.Throws<ArgumentException>(() => AuthToken.NormalizeTarget(selector));
+        Assert.Equal("target", ex.ParamName);
+        Assert.StartsWith("INVALID_TARGET_SELECTOR: Invalid --target value '" + selector + "'.", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("auto, a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t")]
+    public void FC_TGT_06_normalize_target_returns_null_for_null_empty_or_blank_so_startup_without_target_means_auto(string selector)
+    {
+        Assert.Null(AuthToken.NormalizeTarget(selector));
+    }
+
+    [Theory]
+    [InlineData("PID:", "")]
+    [InlineData("Pid:", "")]
+    [InlineData(" PID:", " ")]
+    [InlineData("ID:acad-2024-", "")]
+    public async Task FC_TGT_06_upper_or_mixed_case_pid_and_id_prefix_binds_single_instance_like_lowercase(string prefix, string suffix)
+    {
+        await using var h = await Gateway.StartAsync(twoEndpoints: false);
+        var before = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.Equal("none", before.Value<string>("state"));
+
+        var reply = await h.CallAsync("dwg_switch_target", new JObject
+        {
+            ["target"] = prefix + h.First.Info.Pid + suffix,
+            ["verify"] = true
+        });
+        Assert.Null(reply["error"]);
+        Assert.NotEqual(true, reply["result"].Value<bool?>("isError"));
+
+        var body = Body(reply);
+        Assert.True(body.Value<bool>("ok"));
+        var result = body["result"];
+        Assert.Equal("bound", result.Value<string>("state"));
+        Assert.Equal("2024", result.Value<string>("target"));
+        Assert.Equal(h.First.Info.TargetId, result.Value<string>("target_id"));
+        Assert.Equal(h.First.Info.Pid, result.Value<int>("pid"));
+        Assert.Equal(h.First.Info.ProcessStartUtc, result.Value<DateTime>("process_start_utc"));
+        Assert.True(result.Value<bool>("selection_confirmed"));
+        Assert.Equal(h.First.DocumentId, result.Value<string>("document_id"));
+
+        var current = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.True(JToken.DeepEquals(result, current));
+        var probe = Assert.Single(h.First.Requests);
+        Assert.Equal("health", probe.Value<string>("cmd"));
+    }
+
+    [Theory]
+    [InlineData("cli", "PID:", true)]
+    [InlineData("env", "ID:acad-2024-", false)]
+    public async Task FC_TGT_06_startup_accepts_upper_case_pid_and_id_prefix_via_cli_and_env(string source, string prefix, bool readOnly)
+    {
+        // First is always this test process (Gateway.Initialize), so the selector is known before the gateway starts.
+        using var owner = Process.GetCurrentProcess();
+        var selector = prefix + owner.Id;
+        var extraArgs = new List<string>();
+        var extraEnv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (readOnly) extraArgs.Add("--read-only");
+        if (source == "cli")
+        {
+            extraArgs.Add("--target");
+            extraArgs.Add(selector);
+        }
+        else
+        {
+            extraEnv[DwgMcpConfig.EnvTarget] = selector;
+        }
+
+        await using var h = await Gateway.StartAsync(twoEndpoints: false, extraArgs: extraArgs.ToArray(), extraEnv: extraEnv);
+        Assert.Equal(owner.Id, h.First.Info.Pid);
+
+        var read = await h.CallAsync("dwg_get_drawing_info");
+        Assert.Null(read["error"]);
+        Assert.NotEqual(true, read["result"].Value<bool?>("isError"));
+        Assert.True(Body(read).Value<bool>("ok"));
+
+        var after = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.Equal("bound", after.Value<string>("state"));
+        Assert.Equal(h.First.Info.Pid, after.Value<int>("pid"));
+        Assert.Equal(h.First.Info.TargetId, after.Value<string>("target_id"));
+        Assert.False(after.Value<bool>("selection_confirmed"));
+    }
+
+    [Theory]
+    [InlineData("PID:", "pid:")]
+    [InlineData("ID:acad-2024-", "id:acad-2024-")]
+    public async Task FC_TGT_03_FC_TGT_06_upper_case_pid_or_id_prefix_is_an_explicit_selector_that_moves_a_binding_only_with_rebind(
+        string prefix, string canonicalPrefix)
+    {
+        await using var h = await Gateway.StartAsync(twoEndpoints: true);
+        var initial = await h.CallAsync("dwg_switch_target", new JObject
+        {
+            ["target"] = "pid:" + h.First.Info.Pid,
+            ["verify"] = true
+        });
+        Assert.NotEqual(true, initial["result"].Value<bool?>("isError"));
+        var before = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        var selector = prefix + h.Second.Info.Pid;
+
+        // Without rebind the canonical explicit selector is refused like lowercase pid:/id:, not as auto/year.
+        var refused = await h.CallAsync("dwg_switch_target", new JObject
+        {
+            ["target"] = selector,
+            ["verify"] = true
+        });
+        Assert.Null(refused["error"]);
+        Assert.True(refused["result"].Value<bool?>("isError"));
+        var refusedError = Body(refused).Value<string>("error");
+        Assert.StartsWith("TARGET_REBIND_REQUIRED: the current instance is still live and confirmed: pid:" + h.First.Info.Pid, refusedError, StringComparison.Ordinal);
+        Assert.Contains("dwg_switch_target(target=\"" + canonicalPrefix + h.Second.Info.Pid + "\", verify=true, rebind=true)", refusedError, StringComparison.Ordinal);
+        Assert.True(JToken.DeepEquals(before, Body(await h.CallAsync("dwg_get_current_target"))["result"]));
+        Assert.Empty(h.Second.Requests);
+
+        var rebound = await h.CallAsync("dwg_switch_target", new JObject
+        {
+            ["target"] = selector,
+            ["verify"] = true,
+            ["rebind"] = true
+        });
+        Assert.Null(rebound["error"]);
+        Assert.NotEqual(true, rebound["result"].Value<bool?>("isError"));
+        var reboundBody = Body(rebound);
+        Assert.True(reboundBody.Value<bool>("ok"));
+        Assert.Equal(h.Second.Info.Pid, reboundBody["result"].Value<int>("pid"));
+        Assert.True(reboundBody["result"].Value<bool>("selection_confirmed"));
+    }
+
+    private const string EmptySelectorRefusal =
+        "INVALID_TARGET_SELECTOR: Empty target selector. Expected auto, a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>. The binding was not changed.";
+
+    private static readonly string[] BlankSelectors = { "", "   ", "\t\r\n", null };
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("", true)]
+    [InlineData("   ", true)]
+    [InlineData("\t\r\n", true)]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    public async Task FC_TGT_06_FC_ERR_02_empty_or_blank_selector_when_unbound_refuses_without_selecting_or_contacting_host(string selector, bool verify)
+    {
+        await using var h = await Gateway.StartAsync(twoEndpoints: false);
+        var before = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.Equal("none", before.Value<string>("state"));
+
+        var reply = await h.CallAsync("dwg_switch_target", new JObject
+        {
+            ["target"] = TargetArgument(selector),
+            ["verify"] = verify
+        });
+        AssertEmptySelectorRefused(reply, selector, verify, rebind: false);
+
+        var after = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.True(JToken.DeepEquals(before, after));
+        Assert.Empty(h.First.Requests);
+    }
+
+    [Fact]
+    public async Task FC_TGT_06_FC_ERR_02_empty_or_blank_selector_when_bound_refuses_and_keeps_confirmation_and_generation()
+    {
+        await using var h = await Gateway.StartAsync(twoEndpoints: false);
+        var initial = await h.CallAsync("dwg_switch_target", new JObject
+        {
+            ["target"] = "pid:" + h.First.Info.Pid,
+            ["verify"] = true
+        });
+        Assert.NotEqual(true, initial["result"].Value<bool?>("isError"));
+        var before = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+        Assert.Equal("bound", before.Value<string>("state"));
+        Assert.True(before.Value<bool>("selection_confirmed"));
+        var requestsBefore = h.First.Requests.Count;
+
+        foreach (var selector in BlankSelectors)
+        {
+            foreach (var verify in new[] { false, true })
+            {
+                foreach (var rebind in new[] { false, true })
+                {
+                    var reply = await h.CallAsync("dwg_switch_target", new JObject
+                    {
+                        ["target"] = TargetArgument(selector),
+                        ["verify"] = verify,
+                        ["rebind"] = rebind
+                    });
+                    AssertEmptySelectorRefused(reply, selector, verify, rebind);
+
+                    var after = Body(await h.CallAsync("dwg_get_current_target"))["result"];
+                    Assert.True(JToken.DeepEquals(before, after), $"Binding changed after blank selector '{selector}' (verify={verify}, rebind={rebind}).");
+                    Assert.Equal(requestsBefore, h.First.Requests.Count);
+                }
+            }
+        }
+    }
+
+    private static JToken TargetArgument(string selector)
+        => selector == null ? JValue.CreateNull() : new JValue(selector);
+
+    private static void AssertEmptySelectorRefused(JObject reply, string selector, bool verify, bool rebind)
+    {
+        Assert.Null(reply["error"]);
+        Assert.True(reply["result"].Value<bool?>("isError"), $"Expected isError=true for blank selector '{selector}' (verify={verify}, rebind={rebind}).");
+        var body = Body(reply);
+        Assert.False(body.Value<bool>("ok"));
+        Assert.Equal(EmptySelectorRefusal, body.Value<string>("error"));
+    }
+
     private static JObject Body(JObject reply)
         => JObject.Parse(reply["result"]["content"].First(block => block.Value<string>("type") == "text").Value<string>("text"));
 
