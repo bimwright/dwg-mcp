@@ -26,7 +26,7 @@ namespace Bimwright.Dwg.Plugin
         // The lock covers retention and the rename only. A writer waits as long as a log writer does; startup
         // maintenance gives up sooner, because every writer prunes anyway.
         internal const int WriteLockWaitMilliseconds = 2000, MaintenanceLockWaitMilliseconds = 250;
-        private const int SharingViolation = 32; // ERROR_SHARING_VIOLATION
+        private const int SharingViolation = 32, LockViolation = 33; // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
         private static readonly Regex Owned = new Regex(@"^output-(?<time>\d{8}-\d{13})-[a-f0-9]{32}\.json(?:\.tmp)?$", RegexOptions.CultureInvariant);
         private static readonly AsyncLocal<string> Override = new AsyncLocal<string>();
@@ -79,7 +79,7 @@ namespace Bimwright.Dwg.Plugin
                 using (var sha = SHA256.Create())
                     if (file.Length != size || Hex(sha.ComputeHash(file)) != hash) throw new IOException("Artifact readback failed.");
                 // Retention and the rename must not interleave with another writer's in any process: after each rename the
-                // folder is within the caps or holds no file older than MinRetentionHours.
+                // folder is within the caps or holds no file older than MinRetentionHours, apart from files that are held.
                 BoundedLogFile.WithLock(lockPath, () =>
                 {
                     BoundedLogFile.RefuseLink(lockPath);
@@ -127,11 +127,12 @@ namespace Bimwright.Dwg.Plugin
             if (!Directory.Exists(root)) return;
             var owned = Directory.GetFiles(root).Where(p => Owned.IsMatch(Path.GetFileName(p))).OrderBy(p => p, StringComparer.Ordinal).ToArray();
             foreach (var path in owned) BoundedLogFile.RefuseLink(path);
-            // A writer keeps its temporary file open without sharing until it renames it under this lock. One that cannot
-            // be deleted is a write in progress, in this or another process: leave it, and keep it out of the totals until
-            // its own writer prunes for it. One that can be deleted was abandoned by a failed or stopped writer.
+            // A writer keeps its temporary file open without sharing until it renames it under this lock. One that is held
+            // is a write in progress, in this or another process, or an abandoned file that antivirus, the indexer or a
+            // read-only attribute still holds: leave it, and keep it out of the totals; its writer or a later prune deletes
+            // it. One that can be deleted was abandoned by a failed or stopped writer.
             foreach (var path in owned.Where(p => p.EndsWith(".tmp", StringComparison.Ordinal)))
-                try { File.Delete(path); } catch (IOException ex) when ((ex.HResult & 0xFFFF) == SharingViolation) { }
+                TryDelete(path);
             var files = owned.Where(p => !p.EndsWith(".tmp", StringComparison.Ordinal)).ToArray();
             long total = files.Sum(p => new FileInfo(p).Length);
             var count = files.Length;
@@ -145,10 +146,29 @@ namespace Bimwright.Dwg.Plugin
                 var overCap = total + reserveBytes > budget || count > keepCount;
                 if (created >= utc.AddDays(-RetentionDays) && !(overCap && created < utc.AddHours(-MinRetentionHours))) continue;
                 var size = new FileInfo(path).Length;
-                File.Delete(path); // Locked/unsafe files prevent growth rather than bypassing caps.
+                // A held file stays for a later prune and never fails this save; retention goes on with the next file.
+                if (!TryDelete(path)) continue;
                 total -= size; count--;
             }
         }
+
+        /// <summary>
+        /// Deletes an owned file, or returns false and leaves it when it is held. Any other error, such as a missing folder
+        /// or a full disk, is thrown: the save then reports storage_unavailable instead of hiding a broken store.
+        /// </summary>
+        private static bool TryDelete(string path)
+        {
+            try { File.Delete(path); return true; }
+            catch (Exception ex) when (IsHeld(ex)) { return false; }
+        }
+
+        /// <summary>
+        /// A file another handle holds (sharing or lock violation, as from a writer, antivirus or the indexer), or one that
+        /// may not be deleted now (access denied: a read-only attribute, a denying ACL or a pending delete).
+        /// </summary>
+        internal static bool IsHeld(Exception ex)
+            => ex is UnauthorizedAccessException
+                || ex is IOException && ((ex.HResult & 0xFFFF) == SharingViolation || (ex.HResult & 0xFFFF) == LockViolation);
 
         public static void MaintainInBackground()
         {

@@ -79,15 +79,124 @@ namespace Bimwright.Dwg.Tests
         }
 
         [Fact]
-        public void Locked_retention_blocks_growth_then_recovers_after_unlock_without_retrying_the_tool()
+        public void Locked_expired_file_does_not_block_the_save_and_is_removed_after_unlock_without_retrying_the_tool()
         {
+            // Owner decision #17: the held expired file is skipped, not a reason to lose the new output.
             var retained = Seed(Now.AddDays(-8), "old output");
             using (var held = new FileStream(retained, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                var result = Write("new output"); Assert.False(result.Value<bool>("complete"));
-                Assert.Single(Directory.GetFiles(ArtifactRoot));
+                Complete(Write("new output"), "new output");
+                Assert.True(File.Exists(retained)); Assert.Equal(2, Directory.GetFiles(ArtifactRoot).Length);
             }
-            Complete(Write("new output"), "new output"); Assert.False(File.Exists(retained));
+            Complete(Write("later output"), "later output"); Assert.False(File.Exists(retained));
+        }
+
+        // Owner decision #17 and audit R2-04: a file Prune may delete but cannot, because another process holds it
+        // (sharing violation), it is read-only or its delete is denied (access denied), is skipped and left for a later
+        // prune. Disposing the hold releases it.
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+        private sealed class FileHold : IDisposable
+        {
+            private readonly Action release;
+            private FileHold(Action release) => this.release = release;
+            public void Dispose() => release();
+
+            internal static FileHold Take(string path, string kind)
+            {
+                switch (kind)
+                {
+                    case "shared_read": return new FileHold(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read).Dispose);
+                    case "exclusive": return new FileHold(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None).Dispose);
+                    case "read_only":
+                        File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
+                        return new FileHold(() => File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly));
+                    case "delete_denied":
+                        // Deny delete on the file and delete-child on its folder (not inherited), so nothing may delete it.
+                        var user = WindowsIdentity.GetCurrent().User;
+                        var file = new FileInfo(path); var folder = file.Directory;
+                        var fileRule = new FileSystemAccessRule(user, FileSystemRights.Delete, AccessControlType.Deny);
+                        var folderRule = new FileSystemAccessRule(user, FileSystemRights.DeleteSubdirectoriesAndFiles, InheritanceFlags.None, PropagationFlags.None, AccessControlType.Deny);
+                        var fileSecurity = file.GetAccessControl(); fileSecurity.AddAccessRule(fileRule); file.SetAccessControl(fileSecurity);
+                        var folderSecurity = folder.GetAccessControl(); folderSecurity.AddAccessRule(folderRule); folder.SetAccessControl(folderSecurity);
+                        return new FileHold(() =>
+                        {
+                            folderSecurity = folder.GetAccessControl(); folderSecurity.RemoveAccessRule(folderRule); folder.SetAccessControl(folderSecurity);
+                            fileSecurity = file.GetAccessControl(); fileSecurity.RemoveAccessRule(fileRule); file.SetAccessControl(fileSecurity);
+                        });
+                    default: throw new ArgumentOutOfRangeException(nameof(kind));
+                }
+            }
+        }
+
+        // A lock violation (33) cannot be caused on purpose by a delete, so the rule is checked directly. Errors that do not
+        // mean a held file, such as a full disk or a missing folder, still fail the save as storage_unavailable.
+        [Fact]
+        public void Only_sharing_or_lock_violations_and_access_denied_count_as_a_held_file()
+        {
+            Assert.True(OutputArtifactStore.IsHeld(new IOException("sharing violation", unchecked((int)0x80070020))));
+            Assert.True(OutputArtifactStore.IsHeld(new IOException("lock violation", unchecked((int)0x80070021))));
+            Assert.True(OutputArtifactStore.IsHeld(new UnauthorizedAccessException("access denied")));
+            Assert.False(OutputArtifactStore.IsHeld(new IOException("disk full", unchecked((int)0x80070070))));
+            Assert.False(OutputArtifactStore.IsHeld(new DirectoryNotFoundException("missing folder")));
+            Assert.False(OutputArtifactStore.IsHeld(new IOException("other I/O error")));
+        }
+
+        [Theory]
+        [InlineData("exclusive")]
+        [InlineData("read_only")]
+        [InlineData("delete_denied")]
+        public void Held_expired_file_is_skipped_the_save_completes_and_a_later_prune_removes_it(string kind)
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            var held = Seed(Now.AddDays(-9), "held expired output");
+            var next = Seed(Now.AddDays(-8), "expired output");
+            JObject saved;
+            using (FileHold.Take(held, kind))
+            {
+                saved = Write("new output"); Complete(saved, "new output");
+                // Retention went on past the held file.
+                Assert.True(File.Exists(held)); Assert.False(File.Exists(next));
+            }
+            // Nothing is retried: the next save prunes the released file.
+            var later = Write("later output"); Complete(later, "later output");
+            Assert.False(File.Exists(held));
+            Assert.Equal(new[] { saved.Value<string>("path"), later.Value<string>("path") }.OrderBy(p => p, StringComparer.Ordinal),
+                Stored().OrderBy(p => p, StringComparer.Ordinal));
+        }
+
+        [Fact]
+        public void Held_file_over_the_cap_is_skipped_and_the_next_file_older_than_36_hours_is_evicted()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            var held = Seed(Now.AddHours(-48), "held old output");
+            var old = Seed(Now.AddHours(-40), "old output");
+            var recent = Seed(Now.AddHours(-1), "recent output");
+            using (FileHold.Take(held, "exclusive"))
+            {
+                // A cap of two with the new file: the held file cannot go, the next file older than 36 hours goes instead.
+                Complete(Write("new output", count: 2), "new output");
+                Assert.True(File.Exists(held)); Assert.False(File.Exists(old)); Assert.True(File.Exists(recent));
+            }
+            Complete(Write("later output", count: 2), "later output");
+            Assert.False(File.Exists(held)); Assert.True(File.Exists(recent));
+        }
+
+        [Theory]
+        [InlineData("exclusive")]
+        [InlineData("read_only")]
+        [InlineData("delete_denied")]
+        public void Held_temporary_file_is_skipped_the_save_completes_and_a_later_prune_removes_it(string kind)
+        {
+            if (!OperatingSystem.IsWindows()) return;
+            var held = Seed(Now.AddMinutes(-5), "held partial", temporary: true);
+            var abandoned = Seed(Now.AddMinutes(-4), "abandoned partial", temporary: true);
+            using (FileHold.Take(held, kind))
+            {
+                Complete(Write("new output"), "new output");
+                Assert.True(File.Exists(held)); Assert.False(File.Exists(abandoned));
+            }
+            OutputArtifactStore.Maintain(ArtifactRoot, Now);
+            Assert.Empty(Directory.GetFiles(ArtifactRoot, "*.tmp"));
         }
 
         [Fact]
