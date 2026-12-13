@@ -159,7 +159,8 @@ namespace Bimwright.Dwg.Plugin
                     }
                 }
 
-                if (atomic && itemOk && AtomicItemError(cmd, result.Result) is string entityError)
+                // A per-entity error inside a successful command result is a failed step in every mode (D12, decision A2).
+                if (itemOk && ItemError(cmd, result.Result) is string entityError)
                 {
                     itemOk = false;
                     outcome = "failed";
@@ -227,9 +228,10 @@ namespace Bimwright.Dwg.Plugin
                 : CommandResult.Success(nonAtomicBody);
         }
 
-        // These handlers report per-item status inside a successful command wrapper.
-        // Inspect only their status fields, since other drawing data can also contain "ok".
-        private static string AtomicItemError(string cmd, object result)
+        // These handlers report per-item status inside a successful command wrapper; the first failed
+        // item fails the step in atomic and non-atomic batches alike. Inspect only their status fields,
+        // since other drawing data can also contain "ok".
+        private static string ItemError(string cmd, object result)
         {
             if (result == null) return null;
 

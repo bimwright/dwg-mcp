@@ -1,5 +1,10 @@
 using System;
 using System.IO;
+using System.Linq;
+using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.DatabaseServices;
+using Bimwright.Dwg.Plugin;
+using Bimwright.Dwg.Plugin.Handlers;
 using Bimwright.Dwg.Server;
 using Microsoft.Data.Sqlite;
 using Newtonsoft.Json.Linq;
@@ -137,6 +142,68 @@ public sealed class ChangeHistoryCaptureTests : IDisposable
         Assert.Equal("CD", rows.GetString(1));
         Assert.Equal(0, rows.GetInt32(2));
         Assert.False(rows.Read());
+    }
+
+    // FC-B-04 (e) / D12 decision A2: a non-atomic batch that stops at a per-entity failed step still captures and stores
+    // the delta of the item that step applied, because the command itself returned success.
+    [Fact]
+    public void FC_B_04_e_non_atomic_batch_with_a_per_entity_failed_step_stores_the_applied_item_delta()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var document = new Document
+            {
+                Name = path,
+                IsNamedDrawing = true,
+                Database = new Database { FingerprintGuid = Guid.NewGuid().ToString() }
+            };
+            var handler = new BatchExecuteHandler((_, command, _) => DocumentChangeCapture.ExecuteHandler(command, () =>
+            {
+                DocumentChangeCapture.Erased("1A", new JObject { ["type"] = "Line" });
+                return CommandResult.Success(JObject.Parse(
+                    "{\"results\":[{\"handle\":\"1A\",\"ok\":true},{\"handle\":\"FF\",\"ok\":false,\"error\":\"handle not found\"}]}"));
+            }));
+            var request = JObject.Parse("{commands:[{cmd:'erase_entities'},{cmd:'erase_entities'}]}");
+            var capture = new DocumentChangeCapture();
+            var batch = capture.Run(document, "batch_execute", () => handler.Execute(document, request));
+
+            Assert.False(batch.Ok);
+            Assert.Equal("BATCH_STEP_FAILED: step 0 ('erase_entities') failed; 1 step did not run.", batch.Error);
+            Assert.Equal("captured", capture.Result.Value<string>("status"));
+            Assert.Equal(new[] { 0 }, capture.Result["deltas"].Select(delta => delta.Value<int>("step_index")));
+
+            var callId = Guid.NewGuid().ToString("N");
+            var response = new McpResponse
+            {
+                Ok = batch.Ok,
+                Error = batch.Error,
+                Result = JObject.FromObject(batch.Result),
+                Target = new JObject { ["document_id"] = "doc", ["pid"] = 100 },
+                ChangeCapture = capture.Result
+            };
+            new ChangeHistoryCapture(_root).Complete("batch_execute", callId, true, response);
+            Assert.Equal("stored", response.History.Value<string>("status"));
+            Assert.Equal(1, response.History.Value<int>("stored"));
+
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(_root, capture.Result.Value<string>("drawing_key") + ".db"),
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false
+            }.ToString());
+            db.Open();
+            using var query = db.CreateCommand();
+            query.CommandText = "SELECT call_id, handle, step_index, operation FROM entity_deltas";
+            using var rows = query.ExecuteReader();
+            Assert.True(rows.Read());
+            Assert.Equal(callId, rows.GetString(0));
+            Assert.Equal("1A", rows.GetString(1));
+            Assert.Equal(0, rows.GetInt32(2));
+            Assert.Equal("erase", rows.GetString(3));
+            Assert.False(rows.Read());
+        }
+        finally { File.Delete(path); }
     }
 
     private static McpResponse Reply(string status, JArray deltas) => new()

@@ -258,20 +258,170 @@ namespace Bimwright.Dwg.Tests
             Assert.False(JObject.FromObject(result.Result).Value<bool>("partial_failure"));
         }
 
-        [Fact]
-        public void Non_atomic_entity_error_keeps_legacy_step_status_and_continues()
+        private static JObject NonAtomic(params string[] cmds)
         {
-            var commands = Atomic("update_texts", "create_line");
-            commands["atomic"] = false;
-            var entities = JArray.Parse("[{\"handle\":\"FF\",\"ok\":false,\"error\":\"handle not found\"}]");
-            var result = BatchExecutor.Run(commands, (cmd, _) =>
-                CommandResult.Success(cmd == "update_texts" ? entities : new JObject { ["handle"] = "2A" }));
+            var commands = new JArray();
+            foreach (var cmd in cmds) commands.Add(new JObject { ["cmd"] = cmd, ["params"] = new JObject() });
+            return new JObject { ["commands"] = commands };
+        }
 
+        // D12 / FC-B-04 (decision A2): per-entity results with no error keep a non-atomic step succeeded and the batch runs on.
+        [Fact]
+        public void D12_FC_B_04_non_atomic_entity_results_without_errors_keep_the_step_succeeded_and_run_the_next_step()
+        {
+            var executed = new List<string>();
+            var entities = JArray.Parse("[{\"handle\":\"2A\",\"ok\":true},{\"handle\":\"2B\",\"ok\":true}]");
+            var result = BatchExecutor.Run(NonAtomic("update_texts", "create_line"), (cmd, _) =>
+            {
+                executed.Add(cmd);
+                return CommandResult.Success(cmd == "update_texts" ? entities : new JObject { ["handle"] = "2C" });
+            });
+
+            Assert.True(result.Ok, result.Error);
+            Assert.Equal(new[] { "update_texts", "create_line" }, executed);
+            var batch = JObject.FromObject(result.Result);
+            Assert.False(batch.Value<bool>("partial_failure"));
+            var step = batch["results"][0];
+            Assert.True(step.Value<bool>("command_ok"));
+            Assert.True(step.Value<bool>("ok"));
+            Assert.Equal("succeeded", step.Value<string>("outcome"));
+            Assert.Equal(JTokenType.Null, step["error"].Type);
+            Assert.True(JToken.DeepEquals(entities, step["result"]));
+            Assert.Equal("succeeded", batch["results"][1].Value<string>("outcome"));
+        }
+
+        // D12 / FC-B-04 / FC-ERR-02 (decision A2): a per-entity error fails a non-atomic step; by default the batch
+        // stops there, lists later steps as skipped and returns outer BATCH_STEP_FAILED with the per-entity details kept.
+        [Fact]
+        public void D12_FC_B_04_FC_ERR_02_non_atomic_step_fails_and_later_steps_skip_when_one_of_two_items_reports_an_error()
+        {
+            var entities = JArray.Parse("[{\"handle\":\"2A\",\"ok\":true},{\"handle\":\"FF\",\"ok\":false,\"error\":\"handle not found\"}]");
+            AssertNonAtomicItemFailure("update_texts", entities, "handle not found", continueOnError: false);
+        }
+
+        // D12 / FC-B-04 / FC-ERR-02 (decision A2): when every item fails, the step error is the first failing item's error.
+        [Fact]
+        public void D12_FC_B_04_FC_ERR_02_non_atomic_step_fails_and_later_steps_skip_when_all_items_report_an_error()
+        {
+            var entities = JArray.Parse("[{\"handle\":\"FF\",\"ok\":false,\"error\":\"handle not found\"},{\"handle\":\"FE\",\"ok\":false,\"error\":\"entity is not text\"}]");
+            AssertNonAtomicItemFailure("update_texts", entities, "handle not found", continueOnError: false);
+        }
+
+        // D12 / FC-B-04 / FC-ERR-02 (decision A2): continue_on_error=true runs the steps after a per-entity error
+        // and the batch still reports partial_failure and outer failure.
+        [Fact]
+        public void D12_FC_B_04_FC_ERR_02_continue_on_error_runs_steps_after_an_entity_error_and_still_reports_outer_failure()
+        {
+            var entities = JArray.Parse("[{\"handle\":\"2A\",\"ok\":true},{\"handle\":\"FF\",\"ok\":false,\"error\":\"handle not found\"}]");
+            AssertNonAtomicItemFailure("update_texts", entities, "handle not found", continueOnError: true);
+        }
+
+        // D12 / FC-B-04 / FC-ERR-02 (decision A2): every known per-entity result shape fails a non-atomic step.
+        [Theory]
+        [InlineData("change_color", "results")]
+        [InlineData("change_layer", "results")]
+        [InlineData("move_entities", "results")]
+        [InlineData("rotate_entities", "results")]
+        [InlineData("scale_entities", "results")]
+        [InlineData("copy_entities", "results")]
+        [InlineData("erase_entities", "results")]
+        [InlineData("offset_entities", "results")]
+        [InlineData("update_texts", null)]
+        [InlineData("get_entity_properties", "entities")]
+        public void D12_FC_B_04_FC_ERR_02_non_atomic_entity_error_fails_the_step_for_every_known_result_shape(string command, string collection)
+        {
+            var entities = JArray.Parse("[{\"handle\":\"2A\",\"ok\":true},{\"handle\":\"FF\",\"ok\":false,\"error\":\"handle not found\"}]");
+            JToken payload = collection == null ? entities : new JObject { [collection] = entities };
+            AssertNonAtomicItemFailure(command, payload, "handle not found", continueOnError: false);
+        }
+
+        // D12 / FC-B-04 / FC-ERR-02 (decision A2): a missing tag fails a non-atomic set_block_attributes step only with strict_tags=true.
+        [Fact]
+        public void D12_FC_B_04_FC_ERR_02_non_atomic_strict_block_attribute_error_fails_the_step()
+        {
+            var payload = JObject.Parse("{\"attribute_update\":{\"strict_tags\":true,\"updates\":[{\"tag\":\"A\",\"ok\":true},{\"tag\":\"B\",\"ok\":false,\"error\":\"attribute tag not found\"}]}}");
+            AssertNonAtomicItemFailure("set_block_attributes", payload, "attribute tag not found", continueOnError: false);
+        }
+
+        // D12 / FC-B-04 (decision A2): only the known status fields count. Optional block tags (strict_tags=false)
+        // and "ok" inside other drawing data keep a non-atomic step succeeded.
+        [Theory]
+        [InlineData("change_color", "{\"results\":[{\"handle\":\"2A\",\"ok\":true}]}")]
+        [InlineData("set_block_attributes", "{\"attribute_update\":{\"strict_tags\":false,\"updates\":[{\"tag\":\"B\",\"ok\":false,\"error\":null}]}}")]
+        [InlineData("query_entities", "{\"entities\":[{\"custom_data\":{\"ok\":false}}]}")]
+        public void D12_FC_B_04_non_atomic_step_succeeds_when_no_known_item_status_reports_an_error(string command, string payload)
+        {
+            var executed = new List<string>();
+            var expected = JToken.Parse(payload);
+            var result = BatchExecutor.Run(NonAtomic(command, "create_line"), (cmd, _) =>
+            {
+                executed.Add(cmd);
+                return CommandResult.Success(cmd == command ? expected : new JObject { ["handle"] = "2C" });
+            });
+
+            Assert.True(result.Ok, result.Error);
+            Assert.Equal(new[] { command, "create_line" }, executed);
             var batch = JObject.FromObject(result.Result);
             Assert.False(batch.Value<bool>("partial_failure"));
             Assert.True(batch["results"][0].Value<bool>("ok"));
-            Assert.True(JToken.DeepEquals(entities, batch["results"][0]["result"]));
+            Assert.Equal("succeeded", batch["results"][0].Value<string>("outcome"));
+            Assert.True(JToken.DeepEquals(expected, batch["results"][0]["result"]));
             Assert.Equal("succeeded", batch["results"][1].Value<string>("outcome"));
+        }
+
+        private static void AssertNonAtomicItemFailure(string command, JToken payload, string error, bool continueOnError)
+        {
+            var executed = new List<string>();
+            var request = NonAtomic("create_line", command, "create_circle");
+            if (continueOnError) request["continue_on_error"] = true;
+            var result = BatchExecutor.Run(request, (cmd, _) =>
+            {
+                executed.Add(cmd);
+                return CommandResult.Success(cmd == command ? payload : new JObject { ["handle"] = "2A" });
+            });
+
+            Assert.False(result.Ok);
+            Assert.Equal(continueOnError
+                    ? $"BATCH_STEP_FAILED: step 1 ('{command}') failed; 0 steps did not run."
+                    : $"BATCH_STEP_FAILED: step 1 ('{command}') failed; 1 step did not run.",
+                result.Error);
+            Assert.Equal(continueOnError
+                    ? new[] { "create_line", command, "create_circle" }
+                    : new[] { "create_line", command },
+                executed);
+
+            var batch = JObject.FromObject(result.Result);
+            Assert.False(batch.Value<bool>("transactional"));
+            Assert.True(batch.Value<bool>("partial_failure"));
+            Assert.Equal(3, ((JArray)batch["results"]).Count);
+            Assert.Equal("succeeded", batch["results"][0].Value<string>("outcome"));
+
+            var failed = batch["results"][1];
+            Assert.Equal(1, failed.Value<int>("index"));
+            Assert.Equal(command, failed.Value<string>("cmd"));
+            Assert.True(failed.Value<bool>("command_ok"));
+            Assert.False(failed.Value<bool>("ok"));
+            Assert.Equal("failed", failed.Value<string>("outcome"));
+            Assert.Equal(error, failed.Value<string>("error"));
+            Assert.True(JToken.DeepEquals(payload, failed["result"]));
+            // Earlier items in the same step may have been applied, so the step does not claim either way.
+            Assert.Equal(JTokenType.Null, failed["mutation_applied"].Type);
+
+            var last = batch["results"][2];
+            Assert.Equal(2, last.Value<int>("index"));
+            if (continueOnError)
+            {
+                Assert.True(last.Value<bool>("ok"));
+                Assert.Equal("succeeded", last.Value<string>("outcome"));
+            }
+            else
+            {
+                Assert.False(last.Value<bool>("ok"));
+                Assert.False(last.Value<bool>("command_ok"));
+                Assert.Equal("skipped", last.Value<string>("outcome"));
+                Assert.False(last.Value<bool>("mutation_applied"));
+                Assert.Equal(JTokenType.Null, last["result"].Type);
+            }
         }
 
         [Fact]
@@ -562,6 +712,42 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal("succeeded", body["results"][0].Value<string>("outcome"));
             Assert.Equal("failed", body["results"][1].Value<string>("outcome"));
             Assert.Equal("skipped", body["results"][2].Value<string>("outcome"));
+        }
+
+        // D12 / FC-B-04 (decision A2): baked macros run through the same executor, so a per-entity error stops a macro too.
+        [Fact]
+        public void D12_FC_B_04_baked_macro_stops_at_a_step_whose_entity_results_report_an_error()
+        {
+            var sequence = new JArray(
+                new JObject { ["cmd"] = "update_texts", ["params"] = new JObject() },
+                new JObject { ["cmd"] = "apply_unicode_style", ["params"] = new JObject() });
+            var macro = new BakedToolRecord
+            {
+                Name = "entity_error_macro",
+                Source = "macro",
+                ParamsSchema = "{}",
+                Sequence = sequence.ToString(),
+                SourceCode = BakedToolRuntimeSource.BuildMacro(new[] { "update_texts", "apply_unicode_style" })
+            };
+            var entities = JArray.Parse("[{\"handle\":\"FF\",\"ok\":false,\"error\":\"handle not found\"}]");
+            var executed = new List<string>();
+            var handler = new RunBakedToolHandler((_, cmd, _) =>
+            {
+                executed.Add(cmd);
+                return CommandResult.Success(cmd == "update_texts" ? entities : new JObject { ["handle"] = cmd });
+            });
+
+            var result = handler.Execute(null, new JObject { ["name"] = macro.Name, ["tool_record"] = JObject.FromObject(macro) });
+
+            Assert.False(result.Ok);
+            Assert.Equal("BATCH_STEP_FAILED: step 0 ('update_texts') failed; 1 step did not run.", result.Error);
+            Assert.Equal(new[] { "update_texts" }, executed);
+            var body = JObject.FromObject(result.Result);
+            Assert.True(body.Value<bool>("partial_failure"));
+            Assert.Equal("failed", body["results"][0].Value<string>("outcome"));
+            Assert.Equal("handle not found", body["results"][0].Value<string>("error"));
+            Assert.True(JToken.DeepEquals(entities, body["results"][0]["result"]));
+            Assert.Equal("skipped", body["results"][1].Value<string>("outcome"));
         }
     }
 }

@@ -230,6 +230,75 @@ namespace Bimwright.Dwg.Tests
             });
         }
 
+        // D12 / FC-B-04 / FC-ERR-02 / FC-ERR-03 (decision A2): an update_texts step whose per-entity results report an
+        // error is a failed step in every mode. Default and atomic skip step 2, continue_on_error runs it; all three return
+        // ok:false, isError=true and partial_failure=true, in sync calls and MCP Tasks alike. Atomic still rolls back.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task D12_FC_B_04_FC_ERR_02_FC_ERR_03_per_entity_error_fails_the_step_in_default_continue_and_atomic_batches(bool asTask)
+        {
+            var startUtc = new DateTime(2026, 12, 13, 10, 0, 0, DateTimeKind.Utc);
+            var token = "entity-error-token-" + Guid.NewGuid().ToString("N");
+            var executed = new List<string>();
+            var txAborts = 0;
+            var txCommits = 0;
+            var entityResults = JArray.Parse("[{\"handle\":\"2A\",\"ok\":true},{\"handle\":\"FF\",\"ok\":false,\"error\":\"handle not found\"}]");
+
+            using var host = new DispatcherWireHost(token, startUtc,
+                executeStep: (cmd, _) =>
+                {
+                    executed.Add(cmd);
+                    return cmd == "update_texts"
+                        ? CommandResult.Success(entityResults.DeepClone())
+                        : CommandResult.Success(new { handle = "H_" + cmd });
+                },
+                beginTx: () => new CountingTx(() => txCommits++, () => txAborts++));
+
+            var store = asTask ? new DwgTaskStore(pollIntervalMs: 25) : null;
+            await WithMcpClientAsync(host.Port, token, startUtc, store, async (client, ct) =>
+            {
+                const string threeSteps =
+                    "[{\"cmd\":\"create_line\",\"params\":{}},{\"cmd\":\"update_texts\",\"params\":{}},{\"cmd\":\"create_point\",\"params\":{}}]";
+
+                // 1. Default: stops at the per-entity error and skips step 2.
+                executed.Clear();
+                var (defaultReply, defaultStatus) = await CallBatchAsync(client,
+                    new Dictionary<string, object> { ["commands"] = threeSteps }, asTask, ct);
+                Assert.Equal(new[] { "create_line", "update_texts" }, executed);
+                var defaultBody = AssertFailedBatch(defaultReply, defaultStatus, asTask,
+                    "BATCH_STEP_FAILED: step 1 ('update_texts') failed; 1 step did not run.");
+                Assert.False(defaultBody["result"].Value<bool>("transactional"));
+                Assert.Equal(new[] { "succeeded", "failed", "skipped" }, Outcomes(defaultBody));
+                AssertEntityErrorStep(defaultBody["result"]["results"][1], entityResults, expectMutationApplied: null);
+
+                // 2. continue_on_error=true: step 2 still runs.
+                executed.Clear();
+                var (continueReply, continueStatus) = await CallBatchAsync(client,
+                    new Dictionary<string, object> { ["commands"] = threeSteps, ["continue_on_error"] = true }, asTask, ct);
+                Assert.Equal(new[] { "create_line", "update_texts", "create_point" }, executed);
+                var continueBody = AssertFailedBatch(continueReply, continueStatus, asTask,
+                    "BATCH_STEP_FAILED: step 1 ('update_texts') failed; 0 steps did not run.");
+                Assert.False(continueBody["result"].Value<bool>("transactional"));
+                Assert.Equal(new[] { "succeeded", "failed", "succeeded" }, Outcomes(continueBody));
+                AssertEntityErrorStep(continueBody["result"]["results"][1], entityResults, expectMutationApplied: null);
+
+                // 3. atomic=true: aborts the transaction once, rolls back step 0 and skips step 2.
+                executed.Clear();
+                var (atomicReply, atomicStatus) = await CallBatchAsync(client,
+                    new Dictionary<string, object> { ["commands"] = threeSteps, ["atomic"] = true }, asTask, ct);
+                Assert.Equal(new[] { "create_line", "update_texts" }, executed);
+                Assert.Equal(1, txAborts);
+                Assert.Equal(0, txCommits);
+                var atomicBody = AssertFailedBatch(atomicReply, atomicStatus, asTask,
+                    "BATCH_ROLLED_BACK: step 1 ('update_texts') failed; transaction rolled back; 1 step did not run.");
+                Assert.True(atomicBody["result"].Value<bool>("transactional"));
+                Assert.True(atomicBody["result"].Value<bool>("rolled_back"));
+                Assert.Equal(new[] { "rolled_back", "failed", "skipped" }, Outcomes(atomicBody));
+                AssertEntityErrorStep(atomicBody["result"]["results"][1], entityResults, expectMutationApplied: false);
+            });
+        }
+
         [Fact]
         public async Task D12_FC_B_04_FC_ERR_02_FC_ERR_03_21_commands_and_atomic_continue_refused_with_isError_and_no_plugin_call()
         {
@@ -450,6 +519,51 @@ namespace Bimwright.Dwg.Tests
 
         private static JObject Body(CallToolResult result)
             => JObject.Parse(((TextContentBlock)result.Content[0]).Text);
+
+        private static async Task<(CallToolResult Reply, string StatusMessage)> CallBatchAsync(
+            McpClient client, Dictionary<string, object> args, bool asTask, CancellationToken ct)
+        {
+            if (!asTask)
+                return (await client.CallToolAsync("dwg_batch_execute", args, cancellationToken: ct), null);
+
+            var taskArgs = args.ToDictionary(a => a.Key, a => System.Text.Json.JsonSerializer.SerializeToElement(a.Value));
+            var raw = await client.CallToolAsTaskAsync(
+                new CallToolRequestParams { Name = "dwg_batch_execute", Arguments = taskArgs }, ct);
+            Assert.True(raw.IsTask);
+            var completed = await WaitForCompletionAsync(client, raw.TaskCreated.TaskId, ct);
+            var reply = System.Text.Json.JsonSerializer.Deserialize<CallToolResult>(
+                completed.Result.GetRawText(), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+            Assert.NotNull(reply);
+            return (reply, completed.StatusMessage);
+        }
+
+        private static JObject AssertFailedBatch(CallToolResult reply, string statusMessage, bool asTask, string expectedError)
+        {
+            Assert.True(reply.IsError == true);
+            if (asTask)
+                Assert.StartsWith("Completed with error (requestId=", statusMessage, StringComparison.Ordinal);
+            var body = Body(reply);
+            Assert.False(body.Value<bool>("ok"));
+            Assert.Equal(expectedError, body.Value<string>("error"));
+            Assert.True(body["result"].Value<bool>("partial_failure"));
+            Assert.Equal(3, ((JArray)body["result"]["results"]).Count);
+            return body;
+        }
+
+        private static string[] Outcomes(JObject body)
+            => body["result"]["results"].Select(step => step.Value<string>("outcome")).ToArray();
+
+        private static void AssertEntityErrorStep(JToken step, JArray entityResults, bool? expectMutationApplied)
+        {
+            Assert.Equal(1, step.Value<int>("index"));
+            Assert.Equal("update_texts", step.Value<string>("cmd"));
+            Assert.True(step.Value<bool>("command_ok"));
+            Assert.False(step.Value<bool>("ok"));
+            Assert.Equal("failed", step.Value<string>("outcome"));
+            Assert.Equal("handle not found", step.Value<string>("error"));
+            Assert.True(JToken.DeepEquals(entityResults, step["result"]));
+            Assert.Equal(expectMutationApplied, step.Value<bool?>("mutation_applied"));
+        }
 
         private static async Task<CompletedTaskResult> WaitForCompletionAsync(McpClient client, string taskId, CancellationToken ct)
         {
