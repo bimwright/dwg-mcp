@@ -105,6 +105,18 @@ namespace Bimwright.Dwg.Plugin
             return ReadShowBranding(FilePath) ?? DefaultShowBranding;
         }
 
+        /// <summary>Glass opacity (70-100, step 2); missing or malformed is the default 80.</summary>
+        public static int LoadToastOpacity()
+        {
+            return PreferenceValues.ToastOpacityPercent(ReadToastOpacity(FilePath));
+        }
+
+        /// <summary>Toast and Reports appearance: "light" (default) or "dark"; legacy "auto" reads as "light".</summary>
+        public static string LoadToastTheme()
+        {
+            return PreferenceValues.ToastTheme(ReadToastTheme(FilePath));
+        }
+
         public static string LoadToastSnoozedDate()
         {
             return ReadToastSnoozedDate(FilePath);
@@ -141,6 +153,18 @@ namespace Bimwright.Dwg.Plugin
         public static bool SaveShowBranding(bool show)
         {
             return TryUpdate(root => root["showBranding"] = show, "SaveShowBranding");
+        }
+
+        public static bool SaveToastOpacity(int percent)
+        {
+            var normalized = PreferenceValues.ToastOpacityPercent(percent);
+            return TryUpdate(root => root["toastOpacity"] = normalized, "SaveToastOpacity");
+        }
+
+        public static bool SaveToastTheme(string theme)
+        {
+            var normalized = PreferenceValues.ToastTheme(theme);
+            return TryUpdate(root => root["toastTheme"] = normalized, "SaveToastTheme");
         }
 
         /// <summary>Saves the pause date ("yyyy-MM-dd"), or removes the key when <paramref name="date"/> is null.</summary>
@@ -245,6 +269,36 @@ namespace Bimwright.Dwg.Plugin
                 if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
                     return null;
                 return JObject.Parse(File.ReadAllText(path))["showBranding"]?.Value<bool?>();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static int? ReadToastOpacity(string path)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                    return null;
+                var value = JObject.Parse(File.ReadAllText(path))["toastOpacity"];
+                return value?.Type == JTokenType.Integer ? (int?)value : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static string ReadToastTheme(string path)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                    return null;
+                var value = JObject.Parse(File.ReadAllText(path))["toastTheme"];
+                return value?.Type == JTokenType.String ? (string)value : null;
             }
             catch
             {

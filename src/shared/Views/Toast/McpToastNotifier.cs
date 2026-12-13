@@ -14,7 +14,6 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         private readonly McpToastHost _host;
         private readonly ActivityAggregator _activity;
         private readonly Func<bool> _isEnabled;
-        private readonly ToastReportRoute _reportRoute = new ToastReportRoute();
         private IntPtr _ownerHwnd;
 
         public McpToastNotifier(McpToastHost host, Func<bool> isEnabled)
@@ -36,15 +35,104 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
 
         public ToastPositionOptions Position => _host.Position;
         public bool SetPosition(ToastPositionOptions value) => _host.SetPosition(value);
+
+        /// <summary>Raised on the toast thread after a drag release was saved; the argument is the save result.</summary>
+        public event Action<bool> PositionSaved
+        {
+            add { _host.PositionSaved += value; }
+            remove { _host.PositionSaved -= value; }
+        }
+
         public bool ShowBranding => _host.ShowBranding;
         public ActivityHistory History => _host.History;
 
-        public void SetActivityClickHandler(Action<long> handler) => _host.SetActivityClickHandler(handler);
+        /// <summary>
+        /// Only a report row in the expanded card opens a report: <paramref name="handler"/> receives its report id.
+        /// History stays on MCPHISTORY and Settings; the card body opens nothing. Runs on the toast thread.
+        /// </summary>
+        public void SetReportOpenHandler(Action<string> handler) => _host.SetReportOpenHandler(handler);
 
-        /// <summary>The report a click on <paramref name="cardId"/> opens, or null to open History.</summary>
-        public string ReportFor(long cardId) => _reportRoute.ReportFor(cardId);
+        /// <summary>The footer gear of the expanded card: the host opens Settings on its Toast tab. Runs on the toast thread.</summary>
+        public void SetSettingsOpenHandler(Action handler) => _host.SetSettingsOpenHandler(handler);
 
         public void SetShowBranding(bool show) => _host.SetShowBranding(show);
+
+        /// <summary>Current frosted glass background opacity percentage (70-100, step 2).</summary>
+        public int GlassOpacity => _host.GlassOpacity;
+
+        /// <summary>
+        /// Applies <paramref name="opacityPercent"/> immediately. When <paramref name="showPreview"/> is true,
+        /// either updates an already-visible card in place (re-arming its timer) or opens a short preview toast
+        /// so the user can judge the translucency live over AutoCAD while adjusting the Settings slider.
+        /// </summary>
+        public void SetGlassOpacity(int opacityPercent, bool showPreview = false)
+        {
+            var normalized = PreferenceValues.ToastOpacityPercent(opacityPercent);
+            _host.SetGlassOpacity(normalized);
+            if (!showPreview)
+                return;
+
+            Func<ActivityStatusText> localize = () => new ActivityStatusText(
+                StatusText("settings.toast.opacity", "Glass opacity"),
+                _host.GlassOpacity + "%");
+
+            if (_activity.IsShowingStatus)
+            {
+                var copy = localize();
+                if (_activity.UpdateVisibleStatus(copy.Title, copy.Body, 4, localize))
+                    _host.Post(manager => manager.Render());
+                return;
+            }
+            if (_activity.HasVisibleCard)
+            {
+                _activity.RearmVisible();
+                return;
+            }
+            var initial = localize();
+            ShowStatus(initial.Title, initial.Body, 4, allowWhenDisabled: true, statusTextProvider: localize);
+        }
+
+        /// <summary>Current toast glass theme preference ("light" or "dark").</summary>
+        public string ToastTheme => _host.ToastTheme;
+
+        /// <summary>
+        /// Applies <paramref name="theme"/> immediately. When <paramref name="showPreview"/> is true,
+        /// updates an open card in place or opens a short preview capsule so the user sees Dark Smoked vs
+        /// Sculpted Light directly over AutoCAD.
+        /// </summary>
+        public void SetToastTheme(string theme, bool showPreview = false)
+        {
+            var normalized = PreferenceValues.ToastTheme(theme);
+            _host.SetToastTheme(normalized);
+            if (!showPreview)
+                return;
+
+            Func<ActivityStatusText> localize = () => new ActivityStatusText(
+                StatusText("settings.toast.theme", "Appearance"),
+                ToastThemeLabel(_host.ToastTheme));
+
+            if (_activity.IsShowingStatus)
+            {
+                var copy = localize();
+                if (_activity.UpdateVisibleStatus(copy.Title, copy.Body, 4, localize))
+                    _host.Post(manager => manager.Render());
+                return;
+            }
+            if (_activity.HasVisibleCard)
+            {
+                _activity.RearmVisible();
+                return;
+            }
+            var initial = localize();
+            ShowStatus(initial.Title, initial.Body, 4, allowWhenDisabled: true, statusTextProvider: localize);
+        }
+
+        private static string ToastThemeLabel(string theme)
+        {
+            return PreferenceValues.ResolveToastDark(theme)
+                ? StatusText("settings.toast.theme.dark", "Dark")
+                : StatusText("settings.toast.theme.light", "Light");
+        }
 
         public void SetIdleSeconds(int seconds) => _host.SetIdleSeconds(seconds);
 
@@ -116,9 +204,9 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 return;
 
             var imagePath = ToastContentBuilder.IsSafeImagePath(vm.ThumbnailPath) ? vm.ThumbnailPath : null;
-            Record(vm.Title, vm.Body, vm.Success, vm.Success && (vm.CommandName == "capture_view_image" || imagePath != null), imagePath, vm.DurationMs);
-            // A click opens the report only while it is the card's latest result; every other click opens History.
-            _reportRoute.Recorded(_activity.CurrentCardId, ToastReportRoute.ReportIdFrom(toolName, success, resultJson));
+            // A report keeps its id for its row; a click on that row (expanded card only) opens it.
+            Record(vm.Title, vm.Body, vm.Success, vm.Success && (vm.CommandName == "capture_view_image" || imagePath != null), imagePath, vm.DurationMs,
+                ToastReportRoute.ReportIdFrom(toolName, success, resultJson));
         }
 
         /// <summary>One-shot connection confirmation. Does not cover an open activity card.</summary>
@@ -173,9 +261,10 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             _host.Shutdown();
         }
 
-        private void Record(string title, string body, bool success, bool hasImage, string imagePath, long? durationMs = null)
+        private void Record(string title, string body, bool success, bool hasImage, string imagePath, long? durationMs = null,
+            string reportId = null)
         {
-            if (_activity.RecordResult(title, body, success, hasImage, IsOwnerFrameUsable(), imagePath, durationMs))
+            if (_activity.RecordResult(title, body, success, hasImage, IsOwnerFrameUsable(), imagePath, durationMs, reportId))
                 _host.Post(manager => manager.Render());
         }
 

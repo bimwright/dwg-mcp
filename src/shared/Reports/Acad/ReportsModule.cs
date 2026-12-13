@@ -20,6 +20,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Acad
         private static AcadNavigationService _navigation;
         private static ReportsViewModel _viewModel;
         private static ReportsWindow _window;
+        // The toast appearance preference ("light" / "dark") themes this window too; read once, then kept by Settings.
+        private static string _themePreference;
 
         /// <summary>Add-in startup: remove reports older than the retention period, off the main thread.</summary>
         internal static void CleanupInBackground()
@@ -30,6 +32,23 @@ namespace Bimwright.Dwg.Plugin.Reports.Acad
                 Task.Run(() => ReportRetention.Cleanup(ReportStore.DefaultDirectory, retention, DateTime.UtcNow, PluginLog.Debug));
             }
             catch (Exception ex) { PluginLog.Debug("Reports: retention cleanup did not start: " + ex.Message); }
+        }
+
+        /// <summary>Settings changed the toast appearance: re-theme the open window now, and the next one it creates.</summary>
+        internal static void SetTheme(string theme)
+        {
+            _themePreference = PreferenceValues.ToastTheme(theme);
+            var window = _window;
+            if (window == null) return;
+            var isDark = PreferenceValues.ResolveToastDark(_themePreference);
+            if (window.Dispatcher.CheckAccess()) window.SetDarkTheme(isDark);
+            else window.Dispatcher.BeginInvoke(new Action(() => window.SetDarkTheme(isDark)));
+        }
+
+        private static bool ResolveIsDark()
+        {
+            if (_themePreference == null) _themePreference = PluginSettings.LoadToastTheme();
+            return PreferenceValues.ResolveToastDark(_themePreference);
         }
 
         /// <summary>Create the window on first use, then show, restore and activate it.</summary>
@@ -43,13 +62,17 @@ namespace Bimwright.Dwg.Plugin.Reports.Acad
                 var state = PluginSettings.LoadReportsWindow();
                 _viewModel = new ReportsViewModel(_runtime, _navigation,
                     state.Mode == ReportsWindowMode.Compact ? DisplayMode.Compact : DisplayMode.Wide);
-                _window = new ReportsWindow(_viewModel, state, SaveState);
+                _window = new ReportsWindow(_viewModel, state, SaveState, isDarkTheme: ResolveIsDark());
                 var owner = Application.MainWindow?.Handle ?? IntPtr.Zero;
                 if (owner != IntPtr.Zero) new WindowInteropHelper(_window).Owner = owner;
                 _window.Closed += OnWindowClosed;
                 _window.Show();
             }
-            else if (!_window.IsVisible) _window.Show();
+            else
+            {
+                _window.SetDarkTheme(ResolveIsDark());
+                if (!_window.IsVisible) _window.Show();
+            }
             if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
             _window.Activate();
         }

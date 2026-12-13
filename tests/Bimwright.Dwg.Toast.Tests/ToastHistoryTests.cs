@@ -115,19 +115,20 @@ internal static class ToastHistoryTests
     {
         var activity = new ActivityAggregator();
         var manager = new McpToastManager(Dispatcher.CurrentDispatcher, activity,
-            motionEnabled: () => false, onClick: _ => throw new InvalidOperationException("History cannot open"));
+            motionEnabled: () => false, onOpenReport: _ => throw new InvalidOperationException("Reports cannot open"));
         try
         {
             activity.RecordResult("List Layers", "Done", true, false, true);
             manager.Render();
             var window = Field<McpToastWindow>(manager, "_window");
-            typeof(McpToastManager).GetMethod("OnCardClicked", BindingFlags.NonPublic | BindingFlags.Instance)
-                .Invoke(manager, new object[] { window.CardId });
-            if (Field<McpToastWindow>(manager, "_window") != null)
-                throw new Exception("A failed History open must still dismiss the toast.");
+            typeof(McpToastManager).GetMethod("OnReportClicked", BindingFlags.NonPublic | BindingFlags.Instance)
+                .Invoke(manager, new object[] { "0123456789abcdef0123456789abcdef" });
+            // Q11-Toast: a report row opens Reports and the card stays; only × or idle dismisses it.
+            if (!ReferenceEquals(Field<McpToastWindow>(manager, "_window"), window))
+                throw new Exception("A failed Reports open must be contained and keep the toast open.");
         }
         finally { manager.DismissAllImmediate(); manager.Dispose(); }
-        Console.WriteLine("PASS: a failed History callback still dismisses the card");
+        Console.WriteLine("PASS: a failed Reports callback is contained and keeps the card");
     }
 
     private static T Field<T>(object owner, string name) => (T)owner.GetType()

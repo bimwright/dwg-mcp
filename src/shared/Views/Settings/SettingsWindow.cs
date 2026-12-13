@@ -37,6 +37,14 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
         private readonly ListView _tools;
         private readonly DispatcherTimer _refresh;
         private readonly Action _snoozeChangedHandler;
+        private readonly Action<bool> _positionSavedHandler;
+        private readonly TabControl _tabs;
+        private readonly TabItem _toastTab;
+        private ComboBox _toastTheme;
+        private Slider _toastOpacity;
+        private TextBlock _toastOpacityValue, _appearanceNote;
+        private ToastPositionControls _position;
+        private int _savedOpacity;
         private int _savedIdle;
         private bool _closing;
         private bool _suppressToastEvents;
@@ -57,9 +65,10 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
             FontSize = 13;
 
             _savedIdle = PluginSettings.LoadToastIdleSeconds();
-            var tabs = new TabControl { Margin = new Thickness(12, 12, 12, 0) };
+            var tabs = _tabs = new TabControl { Margin = new Thickness(12, 12, 12, 0) };
             tabs.Items.Add(Page(L.T("settings.tab.general"), BuildGeneral(out _transportText, out _clientText, out _copiedText, out _copyPort, out _listener, out _startupText, out _startupSaveNote)));
-            tabs.Items.Add(Page(L.T("settings.tab.toast"), BuildToast(out _toastEnabled, out _toastSnoozed, out _showBranding, out _idle, out _brandingNote, out _snoozeNote)));
+            _toastTab = Page(L.T("settings.tab.toast"), BuildToast(out _toastEnabled, out _toastSnoozed, out _showBranding, out _idle, out _brandingNote, out _snoozeNote));
+            tabs.Items.Add(_toastTab);
             tabs.Items.Add(Page(L.T("settings.tab.tools"), BuildTools(out _search, out _toolsStatus, out _tools)));
             tabs.Items.Add(Page(L.T("settings.tab.about"), BuildAbout()));
 
@@ -102,6 +111,19 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
                     Dispatcher.BeginInvoke(new Action(SyncSnoozeCheckbox));
             };
             ToastSnooze.Changed += _snoozeChangedHandler;
+            // A drag release is saved off the toast thread; show a failed save here like a Settings change.
+            _positionSavedHandler = saved =>
+            {
+                if (_closing || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+                    return;
+                if (Dispatcher.CheckAccess())
+                    _position?.ShowSaveResult(saved);
+                else
+                    Dispatcher.BeginInvoke(new Action(() => _position?.ShowSaveResult(saved)));
+            };
+            var notifier = App.ToastNotifier;
+            if (notifier != null)
+                notifier.PositionSaved += _positionSavedHandler;
             _refresh = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             _refresh.Tick += (_, __) => RefreshLive();
             Loaded += (_, __) =>
@@ -109,12 +131,25 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
                 RefreshLive();
                 _refresh.Start();
             };
+            Closing += (_, __) => CommitToastOpacity();
             Closed += (_, __) =>
             {
                 _refresh.Stop();
                 ToastSnooze.Changed -= _snoozeChangedHandler;
+                if (notifier != null)
+                    notifier.PositionSaved -= _positionSavedHandler;
             };
         }
+
+        /// <summary>Shows the Toast tab, as the toast's footer gear asks.</summary>
+        internal void SelectToastTab()
+        {
+            _tabs.SelectedItem = _toastTab;
+        }
+
+        internal ComboBox ToastThemeChoice => _toastTheme;
+        internal Slider ToastOpacitySlider => _toastOpacity;
+        internal TextBlock AppearanceNote => _appearanceNote;
 
         private UIElement BuildGeneral(
             out TextBlock transport,
@@ -313,6 +348,7 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
                 Margin = new Thickness(0, 4, 0, 0)
             };
             panel.Children.Add(brandingNote);
+            AddAppearanceSettings(panel);
             panel.Children.Add(new TextBlock
             {
                 Text = L.T("settings.toast.idle"),
@@ -331,9 +367,10 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
             SelectIdle(idle, _savedIdle);
             panel.Children.Add(idle);
             panel.Children.Add(Help(L.T("settings.toast.idle.help")));
-            panel.Children.Add(new ToastPositionControls(
+            _position = new ToastPositionControls(
                 () => App.ToastNotifier?.Position ?? PluginSettings.LoadToastPosition(),
-                value => App.ToastNotifier != null ? App.ToastNotifier.SetPosition(value) : PluginSettings.SaveToastPosition(value)));
+                value => App.ToastNotifier != null ? App.ToastNotifier.SetPosition(value) : PluginSettings.SaveToastPosition(value));
+            panel.Children.Add(_position);
             var env = Environment.GetEnvironmentVariable(PluginSettings.EnvEnableToast);
             if (!string.IsNullOrEmpty(env))
             {
@@ -353,6 +390,108 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
                 SyncApply();
             };
             return new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        }
+
+        /// <summary>
+        /// Appearance (Light / Dark, one preference for the toast and the Reports window) and glass opacity
+        /// (70-100 %, 2 % steps): both preview live; the theme saves at once, the opacity when the slider is released.
+        /// </summary>
+        private void AddAppearanceSettings(Panel panel)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = L.T("settings.toast.theme"),
+                Margin = new Thickness(0, 12, 0, 4),
+                FontWeight = FontWeights.SemiBold
+            });
+            var savedTheme = App.ToastNotifier?.ToastTheme ?? PluginSettings.LoadToastTheme();
+            _toastTheme = new ComboBox { Width = 160, HorizontalAlignment = HorizontalAlignment.Left, SelectedValuePath = nameof(ComboBoxItem.Tag) };
+            System.Windows.Automation.AutomationProperties.SetName(_toastTheme, L.T("settings.toast.theme"));
+            _toastTheme.Items.Add(new ComboBoxItem { Content = L.T("settings.toast.theme.light"), Tag = PreferenceValues.ToastThemeLight });
+            _toastTheme.Items.Add(new ComboBoxItem { Content = L.T("settings.toast.theme.dark"), Tag = PreferenceValues.ToastThemeDark });
+            _toastTheme.SelectedValue = PreferenceValues.ToastTheme(savedTheme);
+            _toastTheme.SelectionChanged += (_, __) =>
+            {
+                if (!(_toastTheme.SelectedValue is string theme) || theme == savedTheme) return;
+                savedTheme = theme;
+                ShowAppearanceResult(App.SetToastTheme(theme));
+            };
+            panel.Children.Add(_toastTheme);
+            panel.Children.Add(Help(L.T("settings.toast.theme.help")));
+
+            panel.Children.Add(new TextBlock
+            {
+                Text = L.T("settings.toast.opacity"),
+                Margin = new Thickness(0, 12, 0, 4),
+                FontWeight = FontWeights.SemiBold
+            });
+            _savedOpacity = App.ToastNotifier?.GlassOpacity ?? PluginSettings.LoadToastOpacity();
+            _toastOpacity = new Slider
+            {
+                Minimum = PreferenceValues.MinToastOpacityPercent,
+                Maximum = PreferenceValues.MaxToastOpacityPercent,
+                TickFrequency = PreferenceValues.ToastOpacityStepPercent,
+                SmallChange = PreferenceValues.ToastOpacityStepPercent,
+                LargeChange = 10,
+                IsSnapToTickEnabled = true,
+                IsMoveToPointEnabled = true,
+                Width = 160,
+                Value = _savedOpacity,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            System.Windows.Automation.AutomationProperties.SetName(_toastOpacity, L.T("settings.toast.opacity"));
+            _toastOpacityValue = new TextBlock
+            {
+                Width = 40,
+                TextAlignment = TextAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0),
+                Foreground = Brushes.DimGray,
+                Text = _savedOpacity + "%"
+            };
+            _toastOpacity.ValueChanged += (_, __) =>
+            {
+                var percent = PreferenceValues.ToastOpacityPercent((int)Math.Round(_toastOpacity.Value));
+                _toastOpacityValue.Text = percent + "%";
+                // Live preview on the card while the slider moves; saved once on release.
+                App.ToastNotifier?.SetGlassOpacity(percent, showPreview: App.ToastEnabled);
+            };
+            _toastOpacity.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,
+                new System.Windows.Controls.Primitives.DragCompletedEventHandler((_, __) => CommitToastOpacity()));
+            _toastOpacity.PreviewMouseLeftButtonUp += (_, __) => CommitToastOpacity();
+            _toastOpacity.KeyUp += (_, __) => CommitToastOpacity();
+            _toastOpacity.LostKeyboardFocus += (_, __) => CommitToastOpacity();
+            var opacityRow = new StackPanel { Orientation = Orientation.Horizontal };
+            opacityRow.Children.Add(_toastOpacity);
+            opacityRow.Children.Add(_toastOpacityValue);
+            panel.Children.Add(opacityRow);
+            panel.Children.Add(Help(L.T("settings.toast.opacity.help")));
+            _appearanceNote = new TextBlock
+            {
+                Foreground = McpToastTheme.Error, TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            panel.Children.Add(_appearanceNote);
+        }
+
+        /// <summary>Saves the glass opacity if the slider moved since the last save.</summary>
+        private void CommitToastOpacity()
+        {
+            if (_toastOpacity == null)
+                return;
+            var percent = PreferenceValues.ToastOpacityPercent((int)Math.Round(_toastOpacity.Value));
+            if (percent == _savedOpacity)
+                return;
+            var saved = PluginSettings.SaveToastOpacity(percent);
+            if (saved)
+                _savedOpacity = percent;
+            ShowAppearanceResult(saved);
+        }
+
+        private void ShowAppearanceResult(bool saved)
+        {
+            if (_appearanceNote != null)
+                _appearanceNote.Text = saved ? string.Empty : L.T("toast.status.saveFailed");
         }
 
         private UIElement BuildTools(out TextBox search, out TextBlock status, out ListView tools)

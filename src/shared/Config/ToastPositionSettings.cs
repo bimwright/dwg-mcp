@@ -16,7 +16,8 @@ namespace Bimwright.Dwg.Plugin
             return new ToastPositionOptions(
                 root["toastHorizontalAlign"]?.Type == JTokenType.String && (string)root["toastHorizontalAlign"] == "right",
                 root["toastVerticalAlign"]?.Type == JTokenType.String && (string)root["toastVerticalAlign"] == "bottom",
-                root["toastDragEnabled"]?.Type == JTokenType.Boolean && (bool)root["toastDragEnabled"],
+                // Drag is on unless the file turns it off explicitly.
+                root["toastDragEnabled"]?.Type != JTokenType.Boolean || (bool)root["toastDragEnabled"],
                 Number(offset?["x"]), Number(offset?["y"]));
         }
         public static bool SaveToastPosition(ToastPositionOptions value) => TryUpdate(root =>

@@ -251,6 +251,17 @@ namespace Bimwright.Dwg.Plugin
             ToastNotifier?.OnToastEnabledChanged(enabled, saved);
         }
 
+        /// <summary>Settings: one appearance for the toast and the Reports window, applied live and saved.</summary>
+        internal static bool SetToastTheme(string theme)
+        {
+            var normalized = PreferenceValues.ToastTheme(theme);
+            // Preview only while toasts are on; the Reports window follows the preference either way.
+            ToastNotifier?.SetToastTheme(normalized, showPreview: _toastEnabled);
+            try { Reports.Acad.ReportsModule.SetTheme(normalized); }
+            catch (System.Exception ex) { PluginLog.Debug("Reports theme change failed: " + ex.Message); }
+            return PluginSettings.SaveToastTheme(normalized);
+        }
+
         internal static void StartListener()
         {
             McpStart();
@@ -271,15 +282,31 @@ namespace Bimwright.Dwg.Plugin
             WriteLine("Bimwright DWG stopped.");
         }
 
-        internal static void ShowOrFocusSettings()
+        /// <summary>Open or focus Settings; <paramref name="toastTab"/> selects its Toast tab (the toast's gear).</summary>
+        internal static void ShowOrFocusSettings(bool toastTab = false)
         {
+            var dispatcher = _uiDispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                    dispatcher.BeginInvoke(new System.Action(() => ShowOrFocusSettings(toastTab)));
+                return;
+            }
             if (_settings != null)
             {
-                try { _settings.Activate(); } catch { }
+                try
+                {
+                    if (toastTab) _settings.SelectToastTab();
+                    if (_settings.WindowState == System.Windows.WindowState.Minimized)
+                        _settings.WindowState = System.Windows.WindowState.Normal;
+                    _settings.Activate();
+                }
+                catch { }
                 return;
             }
 
             var window = new SettingsWindow();
+            if (toastTab) window.SelectToastTab();
             window.ReleaseNotificationsChanged += enabled => _releaseNotice?.SetEnabled(enabled);
             window.Closed += (_, __) =>
             {
@@ -345,13 +372,10 @@ namespace Bimwright.Dwg.Plugin
             var host = new McpToastHost();
             ToastNotifier = new McpToastNotifier(host, () => _toastEnabled);
             ToastNotifier.SetInstanceInfo(ToastTitle);
-            // A card whose latest result is an agent report opens that report; any other card opens History.
-            ToastNotifier.SetActivityClickHandler(cardId =>
-            {
-                var reportId = ToastNotifier?.ReportFor(cardId);
-                if (reportId != null) ShowReports(reportId);
-                else ShowOrFocusHistory();
-            });
+            // Only a report row in the expanded card opens a report; the footer gear opens Settings on its Toast tab.
+            // History stays on MCPHISTORY and Settings. Both run on the toast thread and marshal to AutoCAD's UI dispatcher.
+            ToastNotifier.SetReportOpenHandler(ShowReports);
+            ToastNotifier.SetSettingsOpenHandler(() => ShowOrFocusSettings(toastTab: true));
 
             // Anchor toasts to the AutoCAD window and reuse the host WPF dispatcher
             // when AutoCAD already runs one (its ribbon is WPF).

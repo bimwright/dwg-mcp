@@ -7,6 +7,8 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
 {
     internal sealed class ToastPositionControls : StackPanel
     {
+        private readonly TextBlock _feedback;
+
         internal ToastPositionControls(Func<ToastPositionOptions> read, Func<ToastPositionOptions, bool> save)
         {
             var options = read();
@@ -20,17 +22,14 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             vertical.SelectedIndex = options.Bottom ? 1 : 0;
             var drag = new CheckBox { Content = L.T("settings.toast.drag"), IsChecked = options.DragEnabled };
             var reset = new Button { Content = L.T("settings.toast.reset"), HorizontalAlignment = HorizontalAlignment.Left };
-            var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = McpToastTheme.Error };
-            void Apply(ToastPositionOptions value)
-            {
-                options = value;
-                feedback.Text = save(value) ? string.Empty : L.T("toast.status.saveFailed");
-            }
-            horizontal.SelectionChanged += (_, __) => Apply(options.WithCorner(horizontal.SelectedIndex == 1, vertical.SelectedIndex == 1));
-            vertical.SelectionChanged += (_, __) => Apply(options.WithCorner(horizontal.SelectedIndex == 1, vertical.SelectedIndex == 1));
-            drag.Checked += (_, __) => Apply(options.WithDrag(true));
-            drag.Unchecked += (_, __) => Apply(options.WithDrag(false));
-            reset.Click += (_, __) => Apply(options.WithOffset(null, null));
+            var feedback = _feedback = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = McpToastTheme.Error };
+            // Drag is on by default, so the card may have moved since this tab opened: start from the current options.
+            void Apply(ToastPositionOptions value) => ShowSaveResult(save(value));
+            horizontal.SelectionChanged += (_, __) => Apply(read().WithCorner(horizontal.SelectedIndex == 1, vertical.SelectedIndex == 1));
+            vertical.SelectionChanged += (_, __) => Apply(read().WithCorner(horizontal.SelectedIndex == 1, vertical.SelectedIndex == 1));
+            drag.Checked += (_, __) => Apply(read().WithDrag(true));
+            drag.Unchecked += (_, __) => Apply(read().WithDrag(false));
+            reset.Click += (_, __) => Apply(read().WithOffset(null, null));
             Children.Add(new TextBlock { Text = L.T("settings.toast.horizontal"), Margin = new Thickness(0, 12, 0, 4) });
             Children.Add(horizontal);
             Children.Add(new TextBlock { Text = L.T("settings.toast.vertical"), Margin = new Thickness(0, 8, 0, 4) });
@@ -38,6 +37,12 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             Children.Add(drag);
             Children.Add(reset);
             Children.Add(feedback);
+        }
+
+        /// <summary>Shows a failed save (a Settings change or a toast drag release), or clears the note.</summary>
+        internal void ShowSaveResult(bool saved)
+        {
+            _feedback.Text = saved ? string.Empty : L.T("toast.status.saveFailed");
         }
     }
 }
