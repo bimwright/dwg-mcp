@@ -499,7 +499,7 @@ namespace Bimwright.Dwg.Tests
             await pluginClient.SwitchTargetAsync("pid:" + Environment.ProcessId, verify: true);
             ToolGateway.Client = pluginClient;
 
-            var builder = Host.CreateApplicationBuilder();
+            var builder = Host.CreateEmptyApplicationBuilder(null);
             builder.Logging.ClearProviders();
 
             var c2s = new Pipe();
@@ -509,7 +509,8 @@ namespace Bimwright.Dwg.Tests
                 .WithStreamServerTransport(c2s.Reader.AsStream(), s2c.Writer.AsStream());
             Program.RegisterMcpSurface(mcp, ToolsetFilter.Resolve(cfg), cfg, store);
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            // Exceed PluginClient's 30 s request timeout so a genuine wire hang surfaces as the server's timeout error.
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             using var host = builder.Build();
             await host.StartAsync(cts.Token);
             try
@@ -559,9 +560,14 @@ namespace Bimwright.Dwg.Tests
         {
             private readonly TcpListener _listener;
             private readonly CancellationTokenSource _cts = new();
-            private readonly Task _acceptLoop;
+            private readonly CancellationToken _token;
+            private readonly object _gate = new();
+            private readonly HashSet<TcpClient> _clients = new();
+            private readonly List<Thread> _workerThreads = new();
+            private readonly Thread _acceptThread;
             private readonly CommandDispatcher _dispatcher;
-            public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+            private volatile bool _disposed;
+            public int Port { get; }
             public ConcurrentQueue<JObject> Requests { get; } = new();
 
             public DispatcherWireHost(
@@ -610,43 +616,134 @@ namespace Bimwright.Dwg.Tests
                         return action(new Document());
                     });
 
+                _token = _cts.Token;
                 _listener = new TcpListener(IPAddress.Loopback, 0);
                 _listener.Start();
-                _acceptLoop = Task.Run(AcceptLoopAsync);
+                Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+                _acceptThread = new Thread(AcceptLoop)
+                {
+                    IsBackground = true,
+                    Name = "DispatcherWireHost.Accept"
+                };
+                _acceptThread.Start();
             }
 
-            private async Task AcceptLoopAsync()
+            private bool IsListenerOpen()
             {
-                while (!_cts.IsCancellationRequested)
+                try { return !_disposed && _listener.Server != null && _listener.Server.IsBound; }
+                catch (ObjectDisposedException) { return false; }
+            }
+
+            private void AcceptLoop()
+            {
+                while (!_token.IsCancellationRequested)
                 {
                     TcpClient client;
-                    try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
-                    catch { break; }
-                    _ = Task.Run(() => HandleClientAsync(client));
+                    try
+                    {
+                        client = _listener.AcceptTcpClient();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        break;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        break;
+                    }
+                    catch (Exception)
+                    {
+                        if (_token.IsCancellationRequested || !IsListenerOpen())
+                            break;
+                        continue;
+                    }
+
+                    lock (_gate)
+                    {
+                        if (_disposed || _token.IsCancellationRequested)
+                        {
+                            try { client.Dispose(); } catch { }
+                            break;
+                        }
+                        _clients.Add(client);
+                        var worker = new Thread(() => HandleClient(client))
+                        {
+                            IsBackground = true,
+                            Name = "DispatcherWireHost.Conn"
+                        };
+                        _workerThreads.Add(worker);
+                        worker.Start();
+                    }
                 }
             }
 
-            private async Task HandleClientAsync(TcpClient client)
+            private void HandleClient(TcpClient client)
             {
-                using (client)
-                using (var stream = client.GetStream())
-                using (var reader = new StreamReader(stream, new UTF8Encoding(false), leaveOpen: true))
-                using (var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true })
+                try
                 {
-                    var line = await reader.ReadLineAsync();
-                    if (string.IsNullOrWhiteSpace(line)) return;
-                    Requests.Enqueue(JObject.Parse(line));
-                    var reply = _dispatcher.Dispatch(line);
-                    await writer.WriteLineAsync(reply);
+                    using (client)
+                    using (var stream = client.GetStream())
+                    using (var reader = new StreamReader(stream, new UTF8Encoding(false), leaveOpen: true))
+                    using (var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true })
+                    {
+                        var line = reader.ReadLine();
+                        if (string.IsNullOrWhiteSpace(line)) return;
+                        Requests.Enqueue(JObject.Parse(line));
+                        var reply = _dispatcher.Dispatch(line);
+                        writer.WriteLine(reply);
+                    }
+                }
+                catch (Exception)
+                {
+                    // Expected on shutdown/disconnect; socket disposal signals the client.
+                }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        _clients.Remove(client);
+                        _workerThreads.Remove(Thread.CurrentThread);
+                    }
                 }
             }
 
             public void Dispose()
             {
+                TcpClient[] clients;
+                Thread[] workers;
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    _disposed = true;
+                    clients = _clients.ToArray();
+                    workers = _workerThreads.ToArray();
+                }
+
                 try { _cts.Cancel(); } catch { }
                 try { _listener.Stop(); } catch { }
-                try { _acceptLoop.Wait(TimeSpan.FromSeconds(2)); } catch { }
+
+                foreach (var client in clients)
+                {
+                    try { client.Close(); } catch { }
+                    try { client.Dispose(); } catch { }
+                }
+
+                var deadline = DateTime.UtcNow.AddSeconds(5);
+                JoinBounded(_acceptThread, deadline);
+                foreach (var worker in workers)
+                    JoinBounded(worker, deadline);
+
                 _cts.Dispose();
+            }
+
+            private static void JoinBounded(Thread thread, DateTime deadline)
+            {
+                if (thread == null || thread == Thread.CurrentThread) return;
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining > TimeSpan.Zero)
+                {
+                    try { thread.Join(remaining); } catch { }
+                }
             }
         }
     }

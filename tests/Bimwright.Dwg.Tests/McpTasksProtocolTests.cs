@@ -478,7 +478,7 @@ namespace Bimwright.Dwg.Tests
             configureClient?.Invoke(pluginClient);
             ToolGateway.Client = pluginClient;
 
-            var builder = Host.CreateApplicationBuilder();
+            var builder = Host.CreateEmptyApplicationBuilder(null);
             builder.Logging.ClearProviders();
 
             var c2s = new Pipe();
@@ -488,7 +488,8 @@ namespace Bimwright.Dwg.Tests
                 .WithStreamServerTransport(c2s.Reader.AsStream(), s2c.Writer.AsStream());
             Program.RegisterMcpSurface(mcp, ToolsetFilter.Resolve(cfg), cfg, store);
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            // Exceed PluginClient's 30 s request timeout so a genuine wire hang surfaces as the server's timeout error.
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             using var host = builder.Build();
             await host.StartAsync(cts.Token);
             try
@@ -506,7 +507,7 @@ namespace Bimwright.Dwg.Tests
             }
             finally
             {
-                await host.StopAsync(CancellationToken.None);
+                await host.StopAsync(TimeSpan.FromSeconds(5));
             }
         }
 
@@ -514,57 +515,164 @@ namespace Bimwright.Dwg.Tests
         {
             private readonly TcpListener _listener = new TcpListener(IPAddress.Loopback, 0);
             private readonly CancellationTokenSource _cts = new CancellationTokenSource();
+            private readonly CancellationToken _token;
+            private readonly object _gate = new object();
+            private readonly HashSet<TcpClient> _clients = new HashSet<TcpClient>();
+            private readonly List<Thread> _workerThreads = new List<Thread>();
             private readonly Action<JObject, Action<JObject>> _onRequest;
-            private readonly Task _acceptLoop;
+            private readonly Thread _acceptThread;
+            private volatile bool _disposed;
             public int Port { get; }
             public ConcurrentQueue<JObject> Requests { get; } = new ConcurrentQueue<JObject>();
 
             public FakeAcadWireHost(Action<JObject, Action<JObject>> onRequest)
             {
                 _onRequest = onRequest;
+                _token = _cts.Token;
                 _listener.Start();
                 Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-                _acceptLoop = Task.Run(AcceptAsync);
+                _acceptThread = new Thread(AcceptLoop)
+                {
+                    IsBackground = true,
+                    Name = "FakeAcadWireHost.Accept"
+                };
+                _acceptThread.Start();
             }
 
-            private async Task AcceptAsync()
+            private bool IsListenerOpen()
             {
-                while (!_cts.IsCancellationRequested)
+                try { return !_disposed && _listener.Server != null && _listener.Server.IsBound; }
+                catch (ObjectDisposedException) { return false; }
+            }
+
+            private void AcceptLoop()
+            {
+                while (!_token.IsCancellationRequested)
                 {
                     TcpClient client;
-                    try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
-                    catch { break; }
-
-                    _ = Task.Run(async () =>
+                    try
                     {
-                        using (client)
-                        using (var stream = client.GetStream())
-                        using (var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true))
-                        using (var writer = new StreamWriter(stream, new UTF8Encoding(false), bufferSize: 4096, leaveOpen: true) { AutoFlush = true })
+                        client = _listener.AcceptTcpClient();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        break;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        break;
+                    }
+                    catch (Exception)
+                    {
+                        if (_token.IsCancellationRequested || !IsListenerOpen())
+                            break;
+                        continue;
+                    }
+
+                    lock (_gate)
+                    {
+                        if (_disposed || _token.IsCancellationRequested)
                         {
-                            var line = await reader.ReadLineAsync();
-                            if (string.IsNullOrWhiteSpace(line)) return;
-                            var req = JObject.Parse(line);
-                            Requests.Enqueue(req);
-                            var replied = new TaskCompletionSource<JObject>(TaskCreationOptions.RunContinuationsAsynchronously);
-                            _onRequest(req, resp => replied.TrySetResult(resp));
-                            using var reg = _cts.Token.Register(() => replied.TrySetCanceled());
-                            JObject response;
-                            try { response = await replied.Task; }
-                            catch { return; }
-                            try { await writer.WriteLineAsync(response.ToString(Formatting.None)); }
-                            catch { }
+                            try { client.Dispose(); } catch { }
+                            break;
                         }
-                    });
+                        _clients.Add(client);
+                        var worker = new Thread(() => HandleClient(client))
+                        {
+                            IsBackground = true,
+                            Name = "FakeAcadWireHost.Conn"
+                        };
+                        _workerThreads.Add(worker);
+                        worker.Start();
+                    }
+                }
+            }
+
+            private void HandleClient(TcpClient client)
+            {
+                try
+                {
+                    using (client)
+                    using (var stream = client.GetStream())
+                    using (var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true))
+                    using (var writer = new StreamWriter(stream, new UTF8Encoding(false), bufferSize: 4096, leaveOpen: true) { AutoFlush = true })
+                    {
+                        var line = reader.ReadLine();
+                        if (string.IsNullOrWhiteSpace(line)) return;
+                        var req = JObject.Parse(line);
+                        Requests.Enqueue(req);
+
+                        JObject response = null;
+                        var repliedOnce = 0;
+                        using var replied = new ManualResetEventSlim(false);
+                        _onRequest(req, resp =>
+                        {
+                            if (Interlocked.Exchange(ref repliedOnce, 1) == 0)
+                            {
+                                response = resp;
+                                try { replied.Set(); }
+                                catch (ObjectDisposedException) { }
+                            }
+                        });
+
+                        try { replied.Wait(_token); }
+                        catch (OperationCanceledException) { return; }
+
+                        if (response == null) return;
+                        writer.WriteLine(response.ToString(Formatting.None));
+                    }
+                }
+                catch (Exception)
+                {
+                    // Expected on shutdown/disconnect; socket disposal signals the client.
+                }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        _clients.Remove(client);
+                        _workerThreads.Remove(Thread.CurrentThread);
+                    }
                 }
             }
 
             public void Dispose()
             {
-                _cts.Cancel();
-                _listener.Stop();
-                try { _acceptLoop.Wait(TimeSpan.FromSeconds(2)); } catch { }
+                TcpClient[] clients;
+                Thread[] workers;
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    _disposed = true;
+                    clients = _clients.ToArray();
+                    workers = _workerThreads.ToArray();
+                }
+
+                try { _cts.Cancel(); } catch { }
+                try { _listener.Stop(); } catch { }
+
+                foreach (var client in clients)
+                {
+                    try { client.Close(); } catch { }
+                    try { client.Dispose(); } catch { }
+                }
+
+                var deadline = DateTime.UtcNow.AddSeconds(5);
+                JoinBounded(_acceptThread, deadline);
+                foreach (var worker in workers)
+                    JoinBounded(worker, deadline);
+
                 _cts.Dispose();
+            }
+
+            private static void JoinBounded(Thread thread, DateTime deadline)
+            {
+                if (thread == null || thread == Thread.CurrentThread) return;
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining > TimeSpan.Zero)
+                {
+                    try { thread.Join(remaining); } catch { }
+                }
             }
         }
     }
