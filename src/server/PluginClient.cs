@@ -159,6 +159,10 @@ namespace Bimwright.Dwg.Server
                         if (ScriptTaskContract.IsTaskV1(parameters as JToken ?? JToken.FromObject(parameters)) &&
                             (health.Result as JObject)?.Value<int?>("script_task_contract_version") != ScriptTaskContract.Version)
                             return Error(requestId, "SCRIPT_TASK_CONTRACT_UNSUPPORTED: the plugin did not confirm result_contract=task_v1 support. No script was sent or executed. Update gateway and plugin together.");
+                        // Q9 / 9.2: an older plugin would ignore modules and compile or run the script without them.
+                        if (ScriptModuleContract.HasModules(parameters as JToken ?? JToken.FromObject(parameters)) &&
+                            (health.Result as JObject)?.Value<int?>("script_modules_version") != ScriptModuleContract.Version)
+                            return Error(requestId, "SCRIPT_MODULES_UNSUPPORTED: the plugin did not confirm code module support. No script was sent or executed. Update gateway and plugin together.");
                     }
                     // Older plugins ignore continue_on_error and keep running after a failed step,
                     // or ignore atomic and run an atomic batch non-atomically.

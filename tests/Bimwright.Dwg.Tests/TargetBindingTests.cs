@@ -825,6 +825,35 @@ namespace Bimwright.Dwg.Tests
             if (!supported) Assert.Contains("SCRIPT_TASK_CONTRACT_UNSUPPORTED", result.Error);
         }
 
+        // Q9 / 9.2: a plugin that has not confirmed module support is refused before the script is sent,
+        // so a script never runs without the modules it was given (compile_only included).
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public async Task Q9_module_scripts_probe_module_support_before_sending_code(bool supported, bool compileOnly)
+        {
+            using var host = new Host(100) { ScriptInputsVersion = 1, ScriptModulesVersion = supported ? 1 : (int?)null };
+            var client = Client(host);
+            await client.SwitchTargetAsync("pid:100");
+            var module = new ScriptModule("geom_helper", "public static class Geom { }");
+            var result = await client.SendAsync("send_code", new JObject
+            {
+                ["code"] = "return Geom.ToString();", ["compile_only"] = compileOnly, ["script_inputs_version"] = 1,
+                ["script_modules_version"] = 1, ["modules"] = new JArray("geom_helper"),
+                ["resolved_modules"] = ScriptModuleContract.ToWire(new[] { module })
+            });
+            Assert.Equal(supported, result.Ok);
+            Assert.Equal(supported ? 3 : 2, host.Requests);
+            Assert.Equal(supported ? "send_code" : "health", host.LastRequest.Value<string>("cmd"));
+            if (!supported)
+            {
+                Assert.StartsWith("SCRIPT_MODULES_UNSUPPORTED:", result.Error, StringComparison.Ordinal);
+                Assert.Contains("No script was sent or executed", result.Error, StringComparison.Ordinal);
+            }
+        }
+
         [Fact]
         public async Task SwitchTarget_tool_returns_structured_refusal_when_health_probe_fails_transport()
         {
@@ -878,6 +907,7 @@ namespace Bimwright.Dwg.Tests
             internal int? AtomicBatchVersion;
             internal int? BatchContractVersion = BatchContract.ContractVersion;
             internal int? ScriptTaskContractVersion;
+            internal int? ScriptModulesVersion;
             internal string DocumentId;
             internal string Refusal;
             internal Action BeforeReply;
@@ -900,6 +930,7 @@ namespace Bimwright.Dwg.Tests
                             ["atomic_batch_version"] = AtomicBatchVersion,
                             ["batch_contract_version"] = BatchContractVersion,
                             ["script_task_contract_version"] = ScriptTaskContractVersion,
+                            ["script_modules_version"] = ScriptModulesVersion,
                             ["target"] = Legacy ? null : new JObject
                             {
                                 ["protocol"] = 1, ["pid"] = pid, ["process_start_utc"] = Start,

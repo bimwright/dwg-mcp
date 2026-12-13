@@ -65,6 +65,7 @@
     <Compile Include="..\shared\Infrastructure\BatchContract.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\shared\Infrastructure\HostBusyContract.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\shared\Infrastructure\ScriptTaskContract.cs" LinkBase="Shared\Infrastructure" />
+    <Compile Include="..\shared\Infrastructure\ScriptModuleContract.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\shared\Reports\Model\ReportLimits.cs" LinkBase="Shared\Reports\Model" />
     <Compile Include="..\shared\Reports\Model\ReportChanges.cs" LinkBase="Shared\Reports\Model" />
     <Compile Include="..\shared\Reports\Model\AgentReport.cs" LinkBase="Shared\Reports\Model" />

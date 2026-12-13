@@ -16,6 +16,8 @@ namespace Bimwright.Dwg.Plugin.Scripting
         private readonly MethodInfo _evaluate;
         private readonly MethodInfo _compile;
         private readonly MethodInfo _execute;
+        private readonly MethodInfo _validateModules;
+        private readonly MethodInfo _compileModules;
 
         internal IsolatedScriptRuntime(string directory)
         {
@@ -26,6 +28,8 @@ namespace Bimwright.Dwg.Plugin.Scripting
             _evaluate = type.GetMethod("Evaluate");
             _compile = type.GetMethod("Compile");
             _execute = type.GetMethod("Execute");
+            _validateModules = type.GetMethod("ValidateModules");
+            _compileModules = type.GetMethod("CompileModules");
         }
 
         internal string Validate(string code) => (string)Invoke(_validate, new object[] { code });
@@ -36,6 +40,13 @@ namespace Bimwright.Dwg.Plugin.Scripting
 
         internal Dictionary<string, object> Compile(string code, Type globalsType, Assembly[] references, string[] imports, CancellationToken token)
             => (Dictionary<string, object>)Invoke(_compile, new object[] { code, globalsType, references, imports, token });
+
+        internal string ValidateModules(string[] names, string[] codes)
+            => (string)Invoke(_validateModules, new object[] { names, codes });
+
+        internal Dictionary<string, object> CompileModules(string code, string[] names, string[] codes, Type globalsType,
+            Assembly[] references, string[] imports, CancellationToken token)
+            => (Dictionary<string, object>)Invoke(_compileModules, new object[] { code, names, codes, globalsType, references, imports, token });
 
         internal Dictionary<string, object> Execute(string code, object globals, Assembly[] references, string[] imports, bool compileOnly, CancellationToken token)
             => (Dictionary<string, object>)Invoke(_execute, new object[] { code, globals, references, imports, compileOnly, token });
