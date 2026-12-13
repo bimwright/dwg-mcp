@@ -38,7 +38,7 @@ namespace Bimwright.Dwg.Server.Tools
             "get_workflow"
         };
 
-        [McpServerTool(Name = "dwg_batch_execute", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_batch_execute", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false), Description(
             "Run up to 20 internal DWG commands sequentially as a logical batch. commands must be a JSON array of {cmd, params} (at most 20 commands; split larger batches). " +
             "run_lisp is blocked in this build, including batches; use dwg_inspect_lisp for analysis only. " +
             "Each step reports index, command_ok, effective ok, outcome and nullable mutation_applied; file-output steps also report output_verified. Read nested results/file_receipt and output_artifact for omitted details. _target on a batch is context, not per-step proof (see dwg_get_current_target). " +

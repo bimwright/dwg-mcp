@@ -45,6 +45,10 @@
 - **Behavior change:** a command that AutoCAD could not start because it was busy now returns `HOST_BUSY` instead of `ACAD_BUSY`, the code the other bimwright gateways use. The command was not started and does not run later; retry when AutoCAD is idle. For this release the message still names the former code `ACAD_BUSY`, and the gateway still understands `ACAD_BUSY` from an older plugin and reports it as `HOST_BUSY`. `dwg_health` keeps `UI_BUSY`.
 - Every refusal or failure that carries an error code (any tool result whose JSON has `ok:false`, such as `HOST_BUSY`, `QUEUE_FULL`, `DOCUMENT_CHANGED`, `PAIRING_REQUIRED`, `TARGET_*` or `INVALID_ARGUMENT`) now sets MCP `isError=true`, in synchronous calls and MCP Tasks final results. Before, most tools returned these failures with `isError` unset.
 
+### Permissions
+
+- **Behavior change:** tools that delete or overwrite existing drawing data now advertise `destructiveHint=true`, even when AutoCAD UNDO can restore the change (BW-PERM-001): `dwg_erase_entities`, `dwg_explode_block` (erases the block reference it explodes), `dwg_purge_drawing`, `dwg_batch_execute` (its steps can erase, purge and overwrite), `dwg_set_block_attributes`, `dwg_update_texts`, `dwg_change_layer`, `dwg_change_color`, `dwg_move_entities`, `dwg_rotate_entities`, `dwg_scale_entities`, `dwg_translate_and_rewrite`, `dwg_apply_unicode_style` and `dwg_collapse_and_rewrite`. Their other annotations and their descriptions are unchanged, and `dwg_send_code` still carries no annotations, which MCP clients treat as destructive. MCP clients may ask for confirmation more often.
+
 ### Fixes
 
 - Fix AutoCAD's MCP listener failing to start when the discovery descriptor file is briefly held open by another reader (`Unable to remove the file to be replaced`, affects v2.5.3): discovery file replacement now retries on any `IOException`, matching the other bimwright gateways.

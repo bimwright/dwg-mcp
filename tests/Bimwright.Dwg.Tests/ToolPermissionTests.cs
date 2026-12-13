@@ -10,6 +10,7 @@ using Bimwright.Dwg.Server.Bake;
 using Bimwright.Dwg.Server.Tools;
 using Bimwright.Dwg.Plugin.ToolBaker;
 using Bimwright.Dwg.Tests.Helpers;
+using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Newtonsoft.Json.Linq;
@@ -59,6 +60,84 @@ namespace Bimwright.Dwg.Tests
             Assert.False(tool.Destructive);
             Assert.True(tool.Idempotent);
             Assert.False(tool.OpenWorld);
+        }
+
+        // Owner decision Q5 (BW-PERM-001): a tool that deletes or overwrites existing data advertises
+        // destructiveHint=true, even when AutoCAD UNDO can restore it. These write tools advertised false before Q5.
+        private static readonly string[] MarkedDestructiveUnderQ5 =
+        {
+            "dwg_erase_entities", "dwg_explode_block", "dwg_purge_drawing", "dwg_batch_execute",
+            "dwg_set_block_attributes", "dwg_update_texts", "dwg_change_layer", "dwg_change_color",
+            "dwg_move_entities", "dwg_rotate_entities", "dwg_scale_entities",
+            "dwg_translate_and_rewrite", "dwg_apply_unicode_style", "dwg_collapse_and_rewrite",
+        };
+
+        // Write tools reviewed under Q5 that stay destructiveHint=false: they only add new data, refuse without
+        // effect (run_lisp), or change the gateway binding, the active drawing or the view camera.
+        // A new write tool must be added here or be marked destructive.
+        private static readonly string[] ReviewedNonDestructiveWrites =
+        {
+            "dwg_switch_target", "dwg_open_drawing", "dwg_activate_document", "dwg_record_change", "dwg_run_lisp",
+            "dwg_create_layer", "dwg_create_line", "dwg_create_circle", "dwg_attach_image", "dwg_create_point",
+            "dwg_create_polyline", "dwg_create_rectangle", "dwg_create_arc", "dwg_create_ellipse",
+            "dwg_copy_entities", "dwg_offset_entities", "dwg_insert_block",
+            "dwg_create_text", "dwg_create_mtext", "dwg_create_leader", "dwg_create_table",
+            "dwg_create_linear_dimension", "dwg_create_aligned_dimension", "dwg_create_radial_dimension",
+            "dwg_create_diameter_dimension", "dwg_inspect_view_region", "dwg_restore_view",
+        };
+
+        public static IEnumerable<object[]> ToolsMarkedDestructiveUnderQ5()
+            => MarkedDestructiveUnderQ5.Select(name => new object[] { name });
+
+        [Theory]
+        [MemberData(nameof(ToolsMarkedDestructiveUnderQ5))]
+        public void Tool_that_deletes_or_overwrites_existing_data_publishes_destructive_hint(string name)
+        {
+            var tool = Assert.Single(RegisteredTools(), t => t.ProtocolTool.Name == name).ProtocolTool;
+            Assert.NotNull(tool.Annotations);
+            Assert.False(tool.Annotations.ReadOnlyHint, name);
+            Assert.True(tool.Annotations.DestructiveHint, name);
+        }
+
+        [Fact]
+        public void Every_non_destructive_write_tool_was_reviewed_under_the_destructive_rule()
+        {
+            var tools = RegisteredTools().Select(t => t.ProtocolTool).ToList();
+            Assert.All(ReviewedNonDestructiveWrites, name => Assert.Contains(tools, t => t.Name == name));
+            var unreviewed = tools
+                .Where(t => t.Name != "dwg_send_code" && t.Annotations?.ReadOnlyHint != true && t.Annotations?.DestructiveHint != true)
+                .Select(t => t.Name)
+                .Except(ReviewedNonDestructiveWrites, StringComparer.Ordinal)
+                .ToArray();
+            Assert.True(unreviewed.Length == 0,
+                "Write tools with destructiveHint=false that were not reviewed under Q5: " + string.Join(", ", unreviewed));
+        }
+
+        // The tools the server lists for --toolsets all, built by Program.RegisterToolsets like tools/list.
+        private static IReadOnlyList<McpServerTool> RegisteredTools()
+        {
+            var previousConfig = ServerState.Config;
+            var previousTypes = ServerState.EnabledToolTypes;
+            try
+            {
+                ServerState.Config = new DwgMcpConfig
+                {
+                    Toolsets = new List<string> { "all" }, ReadOnly = false, EnableSendCode = true, EnableToolbaker = true
+                };
+                var register = typeof(Program).GetMethod("RegisterToolsets", BindingFlags.NonPublic | BindingFlags.Static);
+                Assert.NotNull(register);
+                var services = new ServiceCollection();
+                register.Invoke(null, new object[] { services.AddMcpServer(), ToolsetFilter.Resolve(ServerState.Config) });
+                using var provider = services.BuildServiceProvider();
+                var tools = provider.GetServices<McpServerTool>().ToList();
+                Assert.Equal(Methods.Length, tools.Count);
+                return tools;
+            }
+            finally
+            {
+                ServerState.EnabledToolTypes = previousTypes;
+                ServerState.Config = previousConfig;
+            }
         }
 
         public static IEnumerable<object[]> WriteCommands()
