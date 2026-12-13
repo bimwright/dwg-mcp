@@ -76,6 +76,7 @@
 - Fix a result not being saved to the `outputs` folder (`storage_unavailable`) while an old output file was open in another program: a file over 7 days old, or over a cap and older than 36 hours, that cannot be deleted now is skipped and removed by a later save, and the new file is saved.
 - Fix a result not being saved to the `outputs` folder (`storage_unavailable`) when a leftover temporary file was read-only, denied deletion, or held with a lock violation (antivirus or the indexer): such a file is now left for a later save to remove. Other errors, such as a missing folder or a full disk, still report `storage_unavailable`.
 - `dwg_send_code`, `dwg_batch_execute` and `AGENTS.md` now say that output files are kept at least 36 hours and at most 7 days (they said only "7 days").
+- Redact credentials (`sk-...`, `Bearer ...`, `api_key`/`password`/`token`/`secret` assignments and JSON fields), `http://`/`https://` URLs, Windows and UNC paths, and `.dwg`/`.dxf`/`.dwt`/`.dws` filenames from `title`, `description`, and `PayloadJson` in `dwg_create_bake_issue_draft` output while keeping suggestion metadata (`id`, `source`, `score`, `tool` name, and JSON keys) intact.
 
 ## 2.5.3 — 2026-12-09
 
