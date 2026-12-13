@@ -8,8 +8,7 @@ namespace Bimwright.Dwg.Plugin
     // Host-independent queue: the AutoCAD Idle callback is its only consumer.
     internal sealed class MainThreadExecutor
     {
-        internal const string BusyCode = "ACAD_BUSY";
-        internal const string BusyMessage = BusyCode + ": AutoCAD main thread is busy (a modal dialog, an active command or a long operation is in progress); command was not started. Retry when AutoCAD is idle.";
+        internal static readonly string BusyMessage = HostBusyContract.Message("a modal dialog, an active command or a long operation is in progress");
 
         private readonly ConcurrentQueue<Action> pending = new ConcurrentQueue<Action>();
         private readonly int threadId;

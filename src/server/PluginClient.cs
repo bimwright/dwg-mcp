@@ -356,6 +356,8 @@ namespace Bimwright.Dwg.Server
                 if (response == null)
                     return Error(requestId, "unparseable response: empty response envelope");
                 response.ChangeCapture = envelope["_change_capture"] as JObject;
+                // FC-BUSY-01..03: every consumer sees an older plugin's ACAD_BUSY as HOST_BUSY (not started).
+                if (!response.Ok) response.Error = HostBusyContract.Normalize(response.Error);
                 return response;
             }
             catch (JsonException ex)

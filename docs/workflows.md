@@ -17,7 +17,7 @@ Use the built-in MCP prompt `dwg_review_large_drawing`, or run these steps direc
 1. Confirm target and active drawing with `dwg_list_available_targets`, `dwg_switch_target(target="pid:<PID>", verify=true)`, and `dwg_health(check_updates=true)`.
 2. Inspect affected entities (`dwg_query_entities`, `dwg_get_entity_properties`) and call `dwg_survey_change_impact` on existing hex handles before modifying them.
 3. For multi-step edits, use `dwg_batch_execute` with `atomic=true` (single AutoCAD transaction that rolls back on the first failing step).
-4. If a call returns `ACAD_BUSY` or `QUEUE_FULL`, it did not start and can be retried once AutoCAD is idle.
+4. If a call returns `HOST_BUSY` (formerly `ACAD_BUSY`) or `QUEUE_FULL`, it did not start and can be retried once AutoCAD is idle.
 5. Read modified handles back to verify results, then call `dwg_report_task_result`.
 
 ## 3. Drawing Translation and Unicode Text Rewriting

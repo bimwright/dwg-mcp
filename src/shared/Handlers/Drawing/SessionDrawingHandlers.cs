@@ -67,7 +67,7 @@ namespace Bimwright.Dwg.Plugin.Handlers
             foreach (Document document in documents)
             {
                 if (!string.IsNullOrEmpty(document.CommandInProgress))
-                    return CommandResult.Fail("ACAD_BUSY: AutoCAD has a command in progress. No drawing was activated.");
+                    return CommandResult.Fail(HostBusyContract.Message("a command is in progress", "No drawing was activated."));
                 if (string.Equals(DocumentTargetGuard.Id(document), documentId, StringComparison.Ordinal))
                     target = document;
             }

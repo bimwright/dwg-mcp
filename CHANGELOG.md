@@ -38,6 +38,10 @@
 - Batches over 20 commands are refused before anything is sent or started with `INVALID_ARGUMENT:` and `isError=true` at both gateway and plugin. Baked macros run through `dwg_run_baked_tool` keep running regardless of step count so existing saved macros do not break, and now stop at the first failed step with outer `ok:false` (`BATCH_STEP_FAILED:`), `isError=true`, and step results preserved. Any other `dwg_run_baked_tool` result with `ok:false` now also carries MCP `isError=true`.
 - Gateway and plugin must be updated together for `dwg_batch_execute`: the gateway now checks `batch_contract_version` on plugin health before sending any batch (atomic or non-atomic) and refuses older plugins with `BATCH_CONTRACT_UNSUPPORTED:` and `isError=true` before sending any command.
 
+### Errors
+
+- **Behavior change:** a command that AutoCAD could not start because it was busy now returns `HOST_BUSY` instead of `ACAD_BUSY`, the code the other bimwright gateways use. The command was not started and does not run later; retry when AutoCAD is idle. For this release the message still names the former code `ACAD_BUSY`, and the gateway still understands `ACAD_BUSY` from an older plugin and reports it as `HOST_BUSY`. `dwg_health` keeps `UI_BUSY`.
+
 ### Fixes
 
 - Fix AutoCAD's MCP listener failing to start when the discovery descriptor file is briefly held open by another reader (`Unable to remove the file to be replaced`, affects v2.5.3): discovery file replacement now retries on any `IOException`, matching the other bimwright gateways.

@@ -15,7 +15,7 @@ namespace Bimwright.Dwg.Server
             + "Verify drawing before writes: dwg_switch_target(target='pid:<PID>'). If switching is unavailable, start reads with --target pid:<PID>. "
             + "Then, if available, call dwg_health(check_updates=true) once. "
             + "Subagents never switch or rebind the parent's target. "
-            + "Never retry a timed-out write without checking it; ACAD_BUSY/QUEUE_FULL mean not started: retry when idle. "
+            + "Never retry a timed-out write without checking it; HOST_BUSY (was ACAD_BUSY)/QUEUE_FULL: not started; retry when idle. "
             + "Verify output_artifact SHA-256 before reading; never replay a write to recover output. "
             // INSTR-SURVEY-HINT
             + "Before modifying existing entities call dwg_survey_change_impact; afterwards read the result back. "

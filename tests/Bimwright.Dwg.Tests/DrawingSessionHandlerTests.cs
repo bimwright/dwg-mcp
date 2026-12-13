@@ -218,7 +218,7 @@ public sealed class DrawingSessionHandlerTests : IDisposable
 
     [Theory]
     [InlineData("stale-id", "DOCUMENT_NOT_OPEN:")]
-    [InlineData("busy", "ACAD_BUSY:")]
+    [InlineData("busy", "HOST_BUSY:")]
     [InlineData("context", "AutoCAD is not in application context")]
     [InlineData("stale-pin", "DOCUMENT_CHANGED:")]
     public void Refused_activation_keeps_current_document(string condition, string errorPrefix)
@@ -239,6 +239,12 @@ public sealed class DrawingSessionHandlerTests : IDisposable
             ? Assert.Throws<InvalidOperationException>(() => Activate()).Message
             : Activate().Error;
         Assert.StartsWith(errorPrefix, error);
+        if (condition == "busy")
+        {
+            // FC-BUSY-01..03: HOST_BUSY says the command was not started and names the former code for one release.
+            Assert.Contains("not started", error);
+            Assert.Contains("formerly ACAD_BUSY", error);
+        }
         Assert.Same(original, documents.MdiActiveDocument);
         Assert.Equal(0, documents.OpenCalls);
     }
