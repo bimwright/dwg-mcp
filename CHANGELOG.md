@@ -16,6 +16,7 @@
 - Moving the pre-rename data root (`%LOCALAPPDATA%\Bimwright\Dwg\`) while a dwg-mcp server still runs from it now stops with exit 11 (`LEGACY_ROOT_IN_USE`, `next_steps: RESTART_CLIENT`) before any change, instead of failing with exit 50. `-Inspect` warns about it.
 - Claude Code and Grok are configured at user scope only; a project or local entry is reported (`PROJECT_ENTRY_SHADOWS`) and no longer removed.
 - The install writes a receipt (`server\current\manifest.json`) so the next run reports the installed version. The Setup ZIP ships `AGENTS.md` (the install flow for AI agents) and `install-contract.ps1`; `manifest.json` adds `packedYears`/`supportedYears`.
+- `-PruneOldServers` keeps a server copy that a client still starts, however its entry is written (`env` order, `/` separators, JSONC, TOML, array or object command, launcher arguments). When an entry cannot be read, it keeps every copy and warns.
 - The installer recognises a running server after its folder was moved.
 - New `tests/installer/InstallerContract.Tests.ps1` runs the installer as a real process in an isolated profile on Windows PowerShell 5.1 and PowerShell 7.
 
