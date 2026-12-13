@@ -68,7 +68,7 @@ General CAD tools operate on the active document in the confirmed AutoCAD instan
 | `dwg_get_change_records` | Yes | Query per-drawing change history newest first by handle and UTC range |
 | `dwg_get_workflow` | Yes | Read a bundled workflow (`dwg-translate-text`, `dwg-review-large-drawing`, `dwg-safe-edit`); without a name, list them. For clients without MCP Skills |
 | `dwg_survey_change_impact` | Yes | Inspect 1-50 hex handles for owner, layer state, and block definition relationships before editing |
-| `dwg_batch_execute` | No | Run sequential batches or opt in to single-transaction rollback via `atomic=true` |
+| `dwg_batch_execute` | No | Run up to 20 sequential commands (stops at the first failure by default; optional `continue_on_error=true` or single-transaction `atomic=true`) |
 | `dwg_send_code` | No | Execute synchronous Roslyn C# on the AutoCAD .NET API (`data`, `compile_only`, `result_contract="task_v1"`) |
 | `dwg_run_lisp` | No | Compatibility refusal endpoint; always returns `lisp_execution_blocked` |
 

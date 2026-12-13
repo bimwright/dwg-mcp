@@ -10,7 +10,7 @@ namespace Bimwright.Dwg.Server.Tools
     [McpServerToolType]
     public class ModifyTools
     {
-        [McpServerTool(Name = "dwg_update_texts", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_update_texts", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false), Description(
             "Write new text to AutoCAD entities identified by handle. " +
             "Input is a JSON array of {handle, new_text} objects. " +
             "Returns per-item {handle, ok, error} - failures do not abort siblings. " +
@@ -335,7 +335,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("create_ellipse", request, request);
         }
 
-        [McpServerTool(Name = "dwg_change_layer", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_change_layer", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false), Description(
             "Move entities identified by handle to an existing layer. If create_layer=true, " +
             "the layer is ensured first using color_index or default 7. Returns one result " +
             "record per handle; bad handles do not abort siblings." +
@@ -376,7 +376,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("change_layer", request, request);
         }
 
-        [McpServerTool(Name = "dwg_change_color", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_change_color", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false), Description(
             "Apply an AutoCAD ACI color index to entities identified by handle. handles is a JSON array " +
             "of AutoCAD handle strings. color_index is validated by AutoCAD-side handling as ACI range 1-256. " +
             "Returns per-item {handle, ok, error}; bad handles do not abort siblings." +
@@ -400,7 +400,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("change_color", request, request);
         }
 
-        [McpServerTool(Name = "dwg_move_entities", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_move_entities", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false), Description(
             "Move entities identified by handle by a displacement vector. handles is a JSON array " +
             "of AutoCAD handle strings. vector is a JSON point object with numeric x, y, and optional z fields. " +
             "Returns per-item {handle, ok, error}; bad handles do not abort siblings." +
@@ -429,7 +429,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("move_entities", request, request);
         }
 
-        [McpServerTool(Name = "dwg_rotate_entities", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_rotate_entities", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false), Description(
             "Rotate entities identified by handle around basePoint on the Z axis. handles is a JSON array " +
             "of AutoCAD handle strings. basePoint is a JSON point object, and angleDegrees is in degrees. " +
             "Returns per-item {handle, ok, error}; bad handles do not abort siblings." +
@@ -460,7 +460,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("rotate_entities", request, request);
         }
 
-        [McpServerTool(Name = "dwg_scale_entities", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_scale_entities", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false), Description(
             "Scale entities identified by handle around basePoint. handles is a JSON array " +
             "of AutoCAD handle strings. basePoint is a JSON point object. scale must be finite, positive, " +
             "and less than or equal to 1000. Returns per-item {handle, ok, error}; bad handles do not abort siblings." +
@@ -519,7 +519,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("copy_entities", request, request);
         }
 
-        [McpServerTool(Name = "dwg_erase_entities", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_erase_entities", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false), Description(
             "Erase entities identified by handle. handles is a JSON array of AutoCAD handle strings. " +
             "Returns per-item {handle, ok, error}; bad handles do not abort siblings." +
             " Call dwg_survey_change_impact on target handles first and read back after." +
@@ -563,7 +563,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("offset_entities", request, request);
         }
 
-        [McpServerTool(Name = "dwg_translate_and_rewrite", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_translate_and_rewrite", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false), Description(
             "PREFERRED translation tool. Writes translated text back to AutoCAD. " +
             "Input is a JSON array of {id, new_text, render_mode?, width_policy?} where id matches a cluster " +
             "from dwg_get_selected_texts. The tool handles everything automatically: " +
@@ -591,7 +591,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("translate_and_rewrite", request, request);
         }
 
-        [McpServerTool(Name = "dwg_apply_unicode_style", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = true), Description(
+        [McpServerTool(Name = "dwg_apply_unicode_style", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true), Description(
             "Ensure the 'Bimwright_Unicode' text style exists (using Open Sans Condensed Light font, " +
             "using the bundled font or a checksum-validated fallback download) and reassign " +
             "target entities to it. Height normalization is smart and idempotent: SHX " +
@@ -623,7 +623,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("apply_unicode_style", logInput, pluginParams);
         }
 
-        [McpServerTool(Name = "dwg_collapse_and_rewrite", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_collapse_and_rewrite", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false), Description(
             "LOW-LEVEL rewrite primitive. PREFER translate_and_rewrite for the " +
             "standard translation workflow - this tool exists for expert control, " +
             "regression replay from mcp-calls.jsonl, and future non-translation " +

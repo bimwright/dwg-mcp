@@ -159,6 +159,67 @@ public class ResponseBudgetProtocolTests : OutputArtifactTestScope
         Assert.False(h.HasFiles);
     }
 
+    // FC-RSP-01/04 and D6 over the real SDK transport with the default configuration: a text result of any tool gets a
+    // 1 MiB budget. At the budget it is delivered as is; one byte over, a read is refused with RESPONSE_TOO_LARGE and a
+    // completed write returns a short summary, both with the whole result in output_artifact. The tool runs once.
+    [Theory]
+    [InlineData("budget_sized_read", 0)]
+    [InlineData("budget_sized_read", 1)]
+    [InlineData("budget_sized_write", 0)]
+    [InlineData("budget_sized_write", 1)]
+    public async Task Default_text_budget_at_and_one_byte_over_1_MiB(string tool, int over)
+    {
+        const int budget = 1024 * 1024;
+        await using var h = await Harness.StartAsync(new DwgMcpConfig());
+        var reply = await h.CallAsync(tool, new JObject { ["bytes"] = budget + over });
+        Assert.Equal(1, h.Tools.Calls);
+        Assert.Equal(reply.Bytes, ResponseBudget.Measure(reply.Typed()));
+        var body = Body(reply);
+        if (over == 0)
+        {
+            // Delivered as is: the optional warning would not fit.
+            Assert.Equal(budget, reply.Bytes);
+            Assert.True(body.Value<bool>("ok"));
+            Assert.Null(reply.Result["_meta"]);
+            Assert.False(Directory.Exists(ArtifactRoot));
+            return;
+        }
+        Assert.True(reply.Bytes <= budget);
+        Assert.Equal(budget + over, body["_response_budget"].Value<int>("original_bytes"));
+        var artifact = body["output_artifact"];
+        Assert.True(artifact.Value<bool>("complete"));
+        var stored = JObject.Parse(File.ReadAllText(artifact.Value<string>("path")));
+        Assert.True(JObject.Parse(stored["content"][0].Value<string>("text")).Value<bool>("ok"));
+        if (tool == "budget_sized_read")
+        {
+            Assert.True(reply.Result.Value<bool>("isError"));
+            Assert.False(body.Value<bool>("ok"));
+            Assert.StartsWith("RESPONSE_TOO_LARGE:", body.Value<string>("error"));
+            Assert.Equal("RESPONSE_TOO_LARGE", body["_response_budget"].Value<string>("code"));
+        }
+        else
+        {
+            Assert.False(reply.Result.Value<bool?>("isError") ?? false);
+            Assert.True(body.Value<bool>("ok"));
+            Assert.Null(body["_response_budget"]["code"]);
+            Assert.Contains("Do not replay", body["_response_budget"].Value<string>("guidance"));
+        }
+    }
+
+    // FC-RSP-01: a change-history page is fitted to max_response_bytes (default 128 KiB, never above the text budget)
+    // and then gets the same 64 KiB warning as every other result.
+    [Theory]
+    [InlineData(64 * 1024 - 1, null)]
+    [InlineData(64 * 1024, "warning")]
+    public async Task Change_history_page_gets_the_text_warning(int bytes, string level)
+    {
+        await using var h = await Harness.StartAsync(new DwgMcpConfig());
+        var reply = await h.CallAsync("dwg_get_change_records", new JObject { ["bytes"] = bytes });
+        Assert.Equal(level, reply.Result["_meta"]?["bimwright/dwg-mcp/response_budget"]?.Value<string>("level"));
+        Assert.True(Body(reply).Value<bool>("ok"));
+        Assert.Equal(1, h.Tools.Calls);
+    }
+
     private static DwgMcpConfig Limits(int budget = 4096) => new()
     { ResponseWarnBytes = 1024, ResponseStrongWarnBytes = 2048, ResponseBudgetBytes = budget };
 
@@ -215,6 +276,16 @@ public class ResponseBudgetProtocolTests : OutputArtifactTestScope
                 }
             }, failed);
         }
+
+        [McpServerTool(Name = "budget_sized_read", ReadOnly = true)]
+        public CallToolResult SizedRead(int bytes) { Calls++; return ResponseBudgetThresholdTests.Sized(bytes); }
+
+        [McpServerTool(Name = "budget_sized_write", ReadOnly = false)]
+        public CallToolResult SizedWrite(int bytes) { Calls++; return ResponseBudgetThresholdTests.Sized(bytes); }
+
+        // Named like a change-history tool: the gateway fits its pages to max_response_bytes.
+        [McpServerTool(Name = "dwg_get_change_records", ReadOnly = true)]
+        public CallToolResult ChangeRecords(int bytes) { Calls++; return ResponseBudgetThresholdTests.Sized(bytes); }
 
         [McpServerTool(Name = "budget_read", ReadOnly = true)]
         public CallToolResult Read()

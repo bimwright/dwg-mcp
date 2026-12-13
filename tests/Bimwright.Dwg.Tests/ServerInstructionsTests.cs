@@ -152,7 +152,7 @@ namespace Bimwright.Dwg.Tests
             var text = ServerInstructions.Compose(true);
             Assert.Contains("Subagents never switch or rebind", text, StringComparison.Ordinal);
             Assert.Contains("Never retry a timed-out write without checking it", text, StringComparison.Ordinal);
-            Assert.Contains("ACAD_BUSY/QUEUE_FULL mean not started", text, StringComparison.Ordinal);
+            Assert.Contains("HOST_BUSY (was ACAD_BUSY)/QUEUE_FULL: not started", text, StringComparison.Ordinal);
             Assert.Contains("call dwg_report_task_result once before your final answer", text, StringComparison.Ordinal);
             Assert.Contains("--toolsets all", text, StringComparison.Ordinal);
         }

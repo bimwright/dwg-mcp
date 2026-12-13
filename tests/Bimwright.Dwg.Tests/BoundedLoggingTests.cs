@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Bimwright.Dwg.Plugin;
@@ -336,6 +337,196 @@ namespace Bimwright.Dwg.Tests
                 Assert.Contains("[repeated=1]", File.ReadAllText(path));
                 Assert.False(Directory.Exists(secondProfile));
             });
+        }
+
+        [Fact]
+        public void CompactDiagnostics_retries_when_log_is_briefly_held_open()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+
+            InRoot(root =>
+            {
+                Directory.CreateDirectory(root);
+                var path = Path.Combine(root, "debug.log");
+                const long budget = 64 * 1024;
+                var lastLine = WriteNumberedLog(path, 100 * 1024);
+                Assert.True(new FileInfo(path).Length > budget);
+
+                using var held = new ManualResetEventSlim(false);
+                Exception holderError = null;
+                var holder = new Thread(() =>
+                {
+                    try
+                    {
+                        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        {
+                            held.Set();
+                            Thread.Sleep(30);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        holderError = ex;
+                        held.Set();
+                    }
+                })
+                { IsBackground = true };
+
+                holder.Start();
+                try
+                {
+                    Assert.True(held.Wait(TimeSpan.FromSeconds(5)));
+                    Assert.Null(holderError);
+                    BoundedLogFile.CompactDiagnostics(path, budget);
+                }
+                finally
+                {
+                    Assert.True(holder.Join(TimeSpan.FromSeconds(5)));
+                }
+
+                Assert.Null(holderError);
+                Assert.InRange(new FileInfo(path).Length, 1, budget);
+                Assert.EndsWith(lastLine + "\n", File.ReadAllText(path));
+                Assert.Empty(Directory.GetFiles(root, "*.compact-*"));
+            });
+        }
+
+        [Fact]
+        public void CompactDiagnostics_moves_tail_into_place_when_log_vanishes_during_retry()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+
+            InRoot(root =>
+            {
+                Directory.CreateDirectory(root);
+                var path = Path.Combine(root, "debug.log");
+                const long budget = 64 * 1024;
+                var lastLine = WriteNumberedLog(path, 100 * 1024);
+                Assert.True(new FileInfo(path).Length > budget);
+
+                using var held = new ManualResetEventSlim(false);
+                using var compactionFinished = new ManualResetEventSlim(false);
+                Exception holderError = null;
+                var holder = new Thread(() =>
+                {
+                    FileStream logHold = null;
+                    FileStream tempHold = null;
+                    try
+                    {
+                        // Hold the log with FileShare.Read so CompactDiagnostics can read it and write
+                        // its .compact-* tail, while File.Replace fails on attempt 1.
+                        logHold = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        held.Set();
+
+                        // Once CompactDiagnostics finishes writing and closes its .compact-* file, hold
+                        // that temp file too so neither File.Replace nor File.Move can succeed while we
+                        // remove the log — leaving zero window where the log exists unlocked.
+                        var deadline = Stopwatch.StartNew();
+                        var spin = new SpinWait();
+                        while (tempHold == null && !compactionFinished.IsSet && deadline.Elapsed < TimeSpan.FromSeconds(5))
+                        {
+                            foreach (var candidate in Directory.GetFiles(root, "*.compact-*"))
+                            {
+                                try
+                                {
+                                    tempHold = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.Read);
+                                    break;
+                                }
+                                catch (IOException) { }
+                            }
+                            if (tempHold == null) spin.SpinOnce();
+                        }
+
+                        if (tempHold == null)
+                            throw new TimeoutException("Timed out waiting to hold the .compact-* temp file.");
+
+                        // Hold briefly so attempt 1 fails against the open handles (~20-30 ms total),
+                        // then delete the log before releasing tempHold.
+                        Thread.Sleep(20);
+
+                        logHold.Dispose();
+                        logHold = null;
+
+                        var deleteDeadline = Stopwatch.StartNew();
+                        while (File.Exists(path) && deleteDeadline.Elapsed < TimeSpan.FromSeconds(2))
+                        {
+                            try { File.Delete(path); }
+                            catch (IOException) { spin.SpinOnce(); }
+                        }
+                        if (File.Exists(path))
+                            throw new IOException("Expected log file to be deleted before releasing the temp file.");
+                    }
+                    catch (Exception ex)
+                    {
+                        holderError = ex;
+                        held.Set();
+                    }
+                    finally
+                    {
+                        logHold?.Dispose();
+                        tempHold?.Dispose();
+                    }
+                })
+                { IsBackground = true };
+
+                holder.Start();
+                try
+                {
+                    Assert.True(held.Wait(TimeSpan.FromSeconds(5)));
+                    Assert.Null(holderError);
+                    BoundedLogFile.CompactDiagnostics(path, budget);
+                }
+                finally
+                {
+                    compactionFinished.Set();
+                    Assert.True(holder.Join(TimeSpan.FromSeconds(5)));
+                }
+
+                Assert.Null(holderError);
+                Assert.True(File.Exists(path));
+                Assert.InRange(new FileInfo(path).Length, 1, budget);
+                Assert.EndsWith(lastLine + "\n", File.ReadAllText(path));
+                Assert.Empty(Directory.GetFiles(root, "*.compact-*"));
+            });
+        }
+
+        [Fact]
+        public void CompactDiagnostics_throws_and_keeps_log_when_log_stays_held_open()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+
+            InRoot(root =>
+            {
+                Directory.CreateDirectory(root);
+                var path = Path.Combine(root, "debug.log");
+                const long budget = 64 * 1024;
+                WriteNumberedLog(path, 100 * 1024);
+                var originalBytes = File.ReadAllBytes(path);
+                Assert.True(originalBytes.Length > budget);
+
+                using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    Assert.Throws<IOException>(() => BoundedLogFile.CompactDiagnostics(path, budget));
+                }
+
+                Assert.Equal(originalBytes, File.ReadAllBytes(path));
+                Assert.Empty(Directory.GetFiles(root, "*.compact-*"));
+            });
+        }
+
+        private static string WriteNumberedLog(string path, int minimumBytes)
+        {
+            var builder = new StringBuilder(minimumBytes + 256);
+            var lineNumber = 0;
+            var lastLine = string.Empty;
+            while (builder.Length < minimumBytes)
+            {
+                lastLine = "line-" + lineNumber.ToString("000000") + " " + new string('x', 80);
+                builder.Append(lastLine).Append('\n');
+                lineNumber++;
+            }
+            File.WriteAllText(path, builder.ToString());
+            return lastLine;
         }
 
         private static void SetSize(string path, long size)

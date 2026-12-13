@@ -153,6 +153,40 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(new[] { "handle", "attributes", "strict_tags" }, method.GetParameters().Select(p => p.Name).ToArray());
         }
 
+        // D12 / FC-B-04: dwg_batch_execute exposes atomic and continue_on_error (default false) and documents stop-on-error, 20-command cap, skipped steps, and ok:false / isError.
+        [Fact]
+        public void BatchExecuteWrapperExposesAtomicAndContinueOnErrorParameters()
+        {
+            var method = typeof(BatchTools).GetMethod(nameof(BatchTools.BatchExecute));
+
+            Assert.NotNull(method);
+            var parameters = method.GetParameters();
+            Assert.Equal(new[] { "commands", "atomic", "continue_on_error" }, parameters.Select(p => p.Name).ToArray());
+            Assert.Equal(new[] { typeof(string), typeof(bool), typeof(bool) }, parameters.Select(p => p.ParameterType).ToArray());
+            Assert.True(parameters[1].HasDefaultValue);
+            Assert.Equal(false, parameters[1].DefaultValue);
+            Assert.True(parameters[2].HasDefaultValue);
+            Assert.Equal(false, parameters[2].DefaultValue);
+
+            var desc = method.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description ?? "";
+            Assert.Contains("20", desc, StringComparison.Ordinal);
+            Assert.Contains("stops at the first failed step", desc, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("continue_on_error=true", desc, StringComparison.Ordinal);
+            Assert.Contains("skipped", desc, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("ok:false", desc, StringComparison.Ordinal);
+            Assert.Contains("isError=true", desc, StringComparison.Ordinal);
+        }
+
+        // FC-RSP-02 / FC-RSP-03 and owner decision #17: agents are told the real retention window.
+        [Theory]
+        [InlineData(typeof(BatchTools), nameof(BatchTools.BatchExecute))]
+        [InlineData(typeof(CodeTools), nameof(CodeTools.SendCode))]
+        public void Output_artifact_retention_is_described_as_at_least_36_hours_and_at_most_7_days(Type toolType, string methodName)
+        {
+            var desc = toolType.GetMethod(methodName).GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description ?? "";
+            Assert.Contains("kept at least 36 hours and at most 7 days", desc, StringComparison.Ordinal);
+        }
+
         [Fact]
         public void CreateLinearDimensionWrapperForwardsRotationParameter()
         {

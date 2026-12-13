@@ -27,7 +27,8 @@ internal sealed class AgentReportReminder
         if (response?.Ok == true && command == "report_task_result")
             Interlocked.Exchange(ref _writeReminded, 0);
 
-        if (response?.Ok != true || !_enabled() || !IsWrite(command))
+        var allowPartialBatch = command == "batch_execute" && response?.Result != null;
+        if ((response?.Ok != true && !allowPartialBatch) || !_enabled() || !IsWrite(command))
             return JsonConvert.SerializeObject(response);
 
         var data = JObject.FromObject(response);
@@ -72,7 +73,12 @@ internal sealed class AgentReportReminder
     private static bool SuccessfulWriteStep(JObject step)
     {
         var command = step["cmd"]?.Type == JTokenType.String ? step.Value<string>("cmd") : null;
-        return IsBoolean(step["ok"], true) && !IsBoolean(step["mutation_applied"], false)
+        // The command ran (command_ok; ok for a step without command_ok). A step that ran but reported a per-entity
+        // error has ok:false yet may have changed entities; Succeeded still excludes send_code failures.
+        var ran = step["command_ok"]?.Type == JTokenType.Boolean
+            ? IsBoolean(step["command_ok"], true)
+            : IsBoolean(step["ok"], true);
+        return ran && !IsBoolean(step["mutation_applied"], false)
             && IsWrite(command) && Succeeded(command, step["result"]);
     }
 

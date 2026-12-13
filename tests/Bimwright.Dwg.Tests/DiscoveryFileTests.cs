@@ -213,6 +213,152 @@ namespace Bimwright.Dwg.Tests
             }
         }
 
+        [Fact]
+        public void Publish_RetriesSwapOnUnableToRemoveReplaced_AndWritesNewContent()
+        {
+            using var temp = new TempDiscoveryRoot();
+            var token = Bimwright.Dwg.Plugin.TransportAuth.GenerateToken();
+            var publisher = new Bimwright.Dwg.Plugin.TransportDiscovery("2027", token, temp.Root);
+            publisher.Publish("pipe", null, "dwg-retry-pipe-1");
+            var previous = Bimwright.Dwg.Plugin.TransportDiscovery.ReplaceFileOverride.Value;
+            try
+            {
+                var dir = Path.Combine(temp.Root, "dwg-mcp");
+                var pidPath = Path.Combine(dir, "acad-2027-" + Process.GetCurrentProcess().Id + ".json");
+                var aliasPath = Path.Combine(dir, "acad-2027.json");
+
+                var pidAttempts = 0;
+                Bimwright.Dwg.Plugin.TransportDiscovery.ReplaceFileOverride.Value = (tmp, dst) =>
+                {
+                    if (string.Equals(dst, pidPath, StringComparison.OrdinalIgnoreCase) && ++pidAttempts < 3)
+                        throw new IOException("Unable to remove the file to be replaced.", unchecked((int)0x80070497));
+                    File.Replace(tmp, dst, null);
+                };
+
+                publisher.Publish("pipe", null, "dwg-retry-pipe-2");
+
+                Assert.Equal(3, pidAttempts);
+                Assert.Equal("dwg-retry-pipe-2", Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(pidPath)).Value<string>("pipe_name"));
+                Assert.Equal("dwg-retry-pipe-2", Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(aliasPath)).Value<string>("pipe_name"));
+                Assert.Empty(Directory.GetFiles(dir, "*.tmp-*"));
+            }
+            finally
+            {
+                Bimwright.Dwg.Plugin.TransportDiscovery.ReplaceFileOverride.Value = previous;
+                publisher.Close();
+            }
+        }
+
+        [Fact]
+        public void Publish_ReChecksFileExistenceOnRetry_AndFallsBackToMoveWhenDeleted()
+        {
+            using var temp = new TempDiscoveryRoot();
+            var token = Bimwright.Dwg.Plugin.TransportAuth.GenerateToken();
+            var publisher = new Bimwright.Dwg.Plugin.TransportDiscovery("2027", token, temp.Root);
+            publisher.Publish("pipe", null, "dwg-deleted-pipe-1");
+            var previous = Bimwright.Dwg.Plugin.TransportDiscovery.ReplaceFileOverride.Value;
+            try
+            {
+                var dir = Path.Combine(temp.Root, "dwg-mcp");
+                var pidPath = Path.Combine(dir, "acad-2027-" + Process.GetCurrentProcess().Id + ".json");
+                var aliasPath = Path.Combine(dir, "acad-2027.json");
+
+                var pidReplaceCalls = 0;
+                Bimwright.Dwg.Plugin.TransportDiscovery.ReplaceFileOverride.Value = (tmp, dst) =>
+                {
+                    if (string.Equals(dst, pidPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        pidReplaceCalls++;
+                        File.Delete(pidPath);
+                        throw new IOException("Unable to remove the file to be replaced.", unchecked((int)0x80070497));
+                    }
+                    File.Replace(tmp, dst, null);
+                };
+
+                publisher.Publish("pipe", null, "dwg-deleted-pipe-2");
+
+                Assert.Equal(1, pidReplaceCalls);
+                Assert.Equal("dwg-deleted-pipe-2", Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(pidPath)).Value<string>("pipe_name"));
+                Assert.Equal("dwg-deleted-pipe-2", Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(aliasPath)).Value<string>("pipe_name"));
+                Assert.Empty(Directory.GetFiles(dir, "*.tmp-*"));
+            }
+            finally
+            {
+                Bimwright.Dwg.Plugin.TransportDiscovery.ReplaceFileOverride.Value = previous;
+                publisher.Close();
+            }
+        }
+
+        [Fact]
+        public void Publish_ThrowsOriginalUnableToRemoveReplacedAfterAllRetries()
+        {
+            using var temp = new TempDiscoveryRoot();
+            var token = Bimwright.Dwg.Plugin.TransportAuth.GenerateToken();
+            var publisher = new Bimwright.Dwg.Plugin.TransportDiscovery("2027", token, temp.Root);
+            publisher.Publish("pipe", null, "dwg-stuck-497-1");
+            var previous = Bimwright.Dwg.Plugin.TransportDiscovery.ReplaceFileOverride.Value;
+            try
+            {
+                var dir = Path.Combine(temp.Root, "dwg-mcp");
+                var pidPath = Path.Combine(dir, "acad-2027-" + Process.GetCurrentProcess().Id + ".json");
+                var aliasPath = Path.Combine(dir, "acad-2027.json");
+
+                var attempts = 0;
+                Bimwright.Dwg.Plugin.TransportDiscovery.ReplaceFileOverride.Value = (tmp, dst) =>
+                {
+                    if (string.Equals(dst, pidPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        attempts++;
+                        throw new IOException("Unable to remove the file to be replaced.", unchecked((int)0x80070497));
+                    }
+                    File.Replace(tmp, dst, null);
+                };
+
+                var caught = Assert.Throws<IOException>(() => publisher.Publish("pipe", null, "dwg-stuck-497-2"));
+
+                Assert.Equal(unchecked((int)0x80070497), caught.HResult);
+                Assert.Equal(5, attempts);
+                Assert.Equal("dwg-stuck-497-1", Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(pidPath)).Value<string>("pipe_name"));
+                Assert.Equal("dwg-stuck-497-1", Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(aliasPath)).Value<string>("pipe_name"));
+                Assert.Empty(Directory.GetFiles(dir, "*.tmp-*"));
+            }
+            finally
+            {
+                Bimwright.Dwg.Plugin.TransportDiscovery.ReplaceFileOverride.Value = previous;
+                publisher.Close();
+            }
+        }
+
+        [Fact]
+        public void Publish_ThrowsIOExceptionWhenDescriptorHandleRemainsOpen()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+
+            using var temp = new TempDiscoveryRoot();
+            var token = Bimwright.Dwg.Plugin.TransportAuth.GenerateToken();
+            var publisher = new Bimwright.Dwg.Plugin.TransportDiscovery("2027", token, temp.Root);
+            publisher.Publish("pipe", null, "dwg-stuck-pipe-1");
+            try
+            {
+                var dir = Path.Combine(temp.Root, "dwg-mcp");
+                var pidPath = Path.Combine(dir, "acad-2027-" + Process.GetCurrentProcess().Id + ".json");
+                var aliasPath = Path.Combine(dir, "acad-2027.json");
+
+                using (new FileStream(pidPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    Assert.Throws<IOException>(() => publisher.Publish("pipe", null, "dwg-stuck-pipe-2"));
+                }
+
+                Assert.Equal("dwg-stuck-pipe-1", Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(pidPath)).Value<string>("pipe_name"));
+                Assert.Equal("dwg-stuck-pipe-1", Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(aliasPath)).Value<string>("pipe_name"));
+                Assert.Empty(Directory.GetFiles(dir, "*.tmp-*"));
+            }
+            finally
+            {
+                publisher.Close();
+            }
+        }
+
         private sealed class TempDiscoveryRoot : IDisposable
         {
             public string Root { get; } = Path.Combine(Path.GetTempPath(), "dwg-discovery-" + Guid.NewGuid().ToString("N"));

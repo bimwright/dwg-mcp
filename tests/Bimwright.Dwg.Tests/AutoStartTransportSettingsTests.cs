@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using Bimwright.Dwg.Plugin;
 using Newtonsoft.Json.Linq;
 using Xunit;
@@ -110,6 +111,76 @@ public sealed class AutoStartTransportSettingsTests : IDisposable
         Assert.Null(retryError);
         Assert.False(PluginSettings.LoadAutoStartTransport(out _));
         Assert.Equal(42, JObject.Parse(File.ReadAllText(SettingsPath)).Value<int>("keep"));
+    }
+
+    [Fact]
+    public void Save_retries_when_settings_file_is_briefly_held_by_another_reader()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        File.WriteAllText(SettingsPath, "{\"autoStartTransport\":true,\"keep\":42}");
+        using var held = new ManualResetEventSlim(false);
+        Exception holderError = null;
+        var holder = new Thread(() =>
+        {
+            try
+            {
+                using (new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    held.Set();
+                    Thread.Sleep(30);
+                }
+            }
+            catch (Exception ex)
+            {
+                holderError = ex;
+                held.Set();
+            }
+        })
+        { IsBackground = true };
+
+        holder.Start();
+        bool saved;
+        string error;
+        try
+        {
+            Assert.True(held.Wait(TimeSpan.FromSeconds(5)));
+            Assert.Null(holderError);
+            saved = PluginSettings.SaveAutoStartTransport(false, out error);
+        }
+        finally
+        {
+            Assert.True(holder.Join(TimeSpan.FromSeconds(5)));
+        }
+
+        Assert.Null(holderError);
+        Assert.True(saved, "Expected SaveAutoStartTransport to succeed after retry, error: " + error);
+        Assert.Null(error);
+        Assert.False(PluginSettings.LoadAutoStartTransport(out var source));
+        Assert.Equal("settings.json", source);
+        var root = JObject.Parse(File.ReadAllText(SettingsPath));
+        Assert.False(root.Value<bool>("autoStartTransport"));
+        Assert.Equal(42, root.Value<int>("keep"));
+        Assert.Empty(Directory.GetFiles(_folder, "*.tmp"));
+    }
+
+    [Fact]
+    public void Save_returns_false_with_error_and_preserves_content_when_settings_file_stays_held()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        const string original = "{\"autoStartTransport\":true,\"keep\":77}";
+        File.WriteAllText(SettingsPath, original);
+        using (new FileStream(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.False(PluginSettings.SaveAutoStartTransport(false, out var error));
+            Assert.NotNull(error);
+            Assert.False(string.IsNullOrWhiteSpace(error));
+        }
+
+        Assert.Equal(original, File.ReadAllText(SettingsPath));
+        Assert.True(PluginSettings.LoadAutoStartTransport(out _));
+        Assert.Empty(Directory.GetFiles(_folder, "*.tmp"));
     }
 
     public void Dispose()

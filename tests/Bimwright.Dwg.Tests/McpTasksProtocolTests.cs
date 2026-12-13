@@ -301,6 +301,91 @@ namespace Bimwright.Dwg.Tests
             }, configureConfig: cfg => cfg.ResponseBudgetBytes = budget);
         }
 
+        // FC-RSP-01/04 with MCP Tasks and the default configuration: a text write result one byte under, at and one byte
+        // over each threshold is delivered the same way synchronously and as a task. The padding is calibrated per mode to
+        // the exact bytes the response budget measures. No task-capable tool returns an image, and the two task-capable
+        // reads (profile, bands) fit their own pages of at most 64 KiB, so this path is a write.
+        [Theory]
+        [InlineData(64 * 1024)]
+        [InlineData(256 * 1024)]
+        [InlineData(1024 * 1024)]
+        public async Task Text_write_result_around_each_default_threshold_is_delivered_the_same_way_synchronously_and_as_a_task(int threshold)
+        {
+            var startUtc = new DateTime(2026, 11, 27, 10, 0, 0, DateTimeKind.Utc);
+            var padding = 0;
+            using var host = new FakeAcadWireHost((req, reply) =>
+            {
+                if (req.Value<string>("cmd") == "export_dxf")
+                    reply(new JObject
+                    {
+                        ["id"] = req["id"],
+                        ["ok"] = true,
+                        ["result"] = new JObject { ["ok"] = true, ["output_path"] = Path.Combine(_root, "out.dxf"), ["detail"] = new string('x', Volatile.Read(ref padding)) }
+                    });
+                else
+                    reply(BuildWireReply(req, startUtc));
+            });
+            OutputArtifactStore.RootOverride = Path.Combine(_root, "artifacts");
+
+            var store = new DwgTaskStore(pollIntervalMs: 25);
+            await WithPipeClientAsync(host.Port, startUtc, store, protocolVersion: null, async (client, ct) =>
+            {
+                foreach (var asTask in new[] { false, true })
+                {
+                    async Task<CallToolResult> Call()
+                    {
+                        if (!asTask) return await client.CallToolAsync("dwg_export_dxf", SampleObjectArgs("dwg_export_dxf"), cancellationToken: ct);
+                        var raw = await client.CallToolAsTaskAsync(
+                            new CallToolRequestParams { Name = "dwg_export_dxf", Arguments = SampleArgs("dwg_export_dxf") }, ct);
+                        Assert.True(raw.IsTask);
+                        var completed = await WaitForCompletionAsync(client, raw.TaskCreated.TaskId, ct);
+                        return System.Text.Json.JsonSerializer.Deserialize<CallToolResult>(
+                            completed.Result.GetRawText(), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+                    }
+
+                    // Below 64 KiB the result is delivered as is, so its size is the measured size for this padding.
+                    Volatile.Write(ref padding, 1000);
+                    var calibration = BudgetedBytes(await Call());
+                    foreach (var offset in new[] { -1, 0, 1 })
+                    {
+                        var size = threshold + offset;
+                        Volatile.Write(ref padding, 1000 + size - calibration);
+                        var result = await Call();
+                        var mode = (asTask ? "task" : "sync") + " " + size;
+                        var body = JObject.Parse(((TextContentBlock)result.Content[0]).Text);
+                        var warning = result.Meta?["bimwright/dwg-mcp/response_budget"];
+                        Assert.False(result.IsError == true, mode);
+                        var expected = threshold switch
+                        {
+                            64 * 1024 => offset < 0 ? "plain" : "warning",
+                            256 * 1024 => offset < 0 ? "warning" : "strong_warning",
+                            _ => offset > 0 ? "over_budget" : "plain"
+                        };
+                        if (expected == "over_budget")
+                        {
+                            Assert.True(BudgetedBytes(result) <= 1024 * 1024, mode);
+                            Assert.Equal(size, body["_response_budget"].Value<int>("original_bytes"));
+                            Assert.True(body.Value<bool>("ok"), mode);
+                            Assert.Null(body["_response_budget"]["code"]);
+                            Assert.Contains("Do not replay", body["_response_budget"].Value<string>("guidance"));
+                            Assert.True(body["output_artifact"].Value<bool>("complete"), mode);
+                        }
+                        else if (expected == "plain")
+                        {
+                            Assert.Equal(size, BudgetedBytes(result));
+                            Assert.Null(warning);
+                            Assert.Null(body["_response_budget"]);
+                        }
+                        else
+                        {
+                            Assert.Equal(expected, warning?["level"]?.GetValue<string>());
+                            Assert.Equal(size, warning["original_bytes"].GetValue<int>());
+                        }
+                    }
+                }
+            });
+        }
+
         // TASK-TIMING: deterministic clock verifies SweepExpired never evicts Working tasks, measures terminal
         // TTL from completion (LastUpdatedAt), and distinguishes error completions from clean completions.
         [Fact]
@@ -354,6 +439,8 @@ namespace Bimwright.Dwg.Tests
                     ["result"] = new JObject
                     {
                         ["ok"] = true,
+                        ["atomic_batch_version"] = BatchContract.AtomicVersion,
+                        ["batch_contract_version"] = BatchContract.ContractVersion,
                         ["target"] = new JObject
                         {
                             ["protocol"] = 1,
@@ -405,6 +492,21 @@ namespace Bimwright.Dwg.Tests
                 ["ok"] = true,
                 ["result"] = new JObject { ["ok"] = true, ["cmd"] = cmd }
             };
+        }
+
+        // The bytes the response budget measured on the server: the SDK adds resultType and _meta serverInfo to the
+        // result after the call-tool filters, and the budget warning itself is not part of the measured result.
+        private static int BudgetedBytes(CallToolResult result)
+        {
+            var node = System.Text.Json.JsonSerializer.SerializeToNode(result, ModelContextProtocol.McpJsonUtilities.DefaultOptions).AsObject();
+            node.Remove("resultType");
+            if (node["_meta"] is System.Text.Json.Nodes.JsonObject meta)
+            {
+                meta.Remove("io.modelcontextprotocol/serverInfo");
+                meta.Remove("bimwright/dwg-mcp/response_budget");
+                if (meta.Count == 0) node.Remove("_meta");
+            }
+            return Encoding.UTF8.GetByteCount(node.ToJsonString(ModelContextProtocol.McpJsonUtilities.DefaultOptions));
         }
 
         private Dictionary<string, object> SampleObjectArgs(string toolName) => toolName switch
@@ -476,7 +578,7 @@ namespace Bimwright.Dwg.Tests
             configureClient?.Invoke(pluginClient);
             ToolGateway.Client = pluginClient;
 
-            var builder = Host.CreateApplicationBuilder();
+            var builder = Host.CreateEmptyApplicationBuilder(null);
             builder.Logging.ClearProviders();
 
             var c2s = new Pipe();
@@ -486,7 +588,8 @@ namespace Bimwright.Dwg.Tests
                 .WithStreamServerTransport(c2s.Reader.AsStream(), s2c.Writer.AsStream());
             Program.RegisterMcpSurface(mcp, ToolsetFilter.Resolve(cfg), cfg, store);
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            // Exceed PluginClient's 30 s request timeout so a genuine wire hang surfaces as the server's timeout error.
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             using var host = builder.Build();
             await host.StartAsync(cts.Token);
             try
@@ -504,7 +607,7 @@ namespace Bimwright.Dwg.Tests
             }
             finally
             {
-                await host.StopAsync(CancellationToken.None);
+                await host.StopAsync(TimeSpan.FromSeconds(5));
             }
         }
 
@@ -512,57 +615,164 @@ namespace Bimwright.Dwg.Tests
         {
             private readonly TcpListener _listener = new TcpListener(IPAddress.Loopback, 0);
             private readonly CancellationTokenSource _cts = new CancellationTokenSource();
+            private readonly CancellationToken _token;
+            private readonly object _gate = new object();
+            private readonly HashSet<TcpClient> _clients = new HashSet<TcpClient>();
+            private readonly List<Thread> _workerThreads = new List<Thread>();
             private readonly Action<JObject, Action<JObject>> _onRequest;
-            private readonly Task _acceptLoop;
+            private readonly Thread _acceptThread;
+            private volatile bool _disposed;
             public int Port { get; }
             public ConcurrentQueue<JObject> Requests { get; } = new ConcurrentQueue<JObject>();
 
             public FakeAcadWireHost(Action<JObject, Action<JObject>> onRequest)
             {
                 _onRequest = onRequest;
+                _token = _cts.Token;
                 _listener.Start();
                 Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-                _acceptLoop = Task.Run(AcceptAsync);
+                _acceptThread = new Thread(AcceptLoop)
+                {
+                    IsBackground = true,
+                    Name = "FakeAcadWireHost.Accept"
+                };
+                _acceptThread.Start();
             }
 
-            private async Task AcceptAsync()
+            private bool IsListenerOpen()
             {
-                while (!_cts.IsCancellationRequested)
+                try { return !_disposed && _listener.Server != null && _listener.Server.IsBound; }
+                catch (ObjectDisposedException) { return false; }
+            }
+
+            private void AcceptLoop()
+            {
+                while (!_token.IsCancellationRequested)
                 {
                     TcpClient client;
-                    try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
-                    catch { break; }
-
-                    _ = Task.Run(async () =>
+                    try
                     {
-                        using (client)
-                        using (var stream = client.GetStream())
-                        using (var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true))
-                        using (var writer = new StreamWriter(stream, new UTF8Encoding(false), bufferSize: 4096, leaveOpen: true) { AutoFlush = true })
+                        client = _listener.AcceptTcpClient();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        break;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        break;
+                    }
+                    catch (Exception)
+                    {
+                        if (_token.IsCancellationRequested || !IsListenerOpen())
+                            break;
+                        continue;
+                    }
+
+                    lock (_gate)
+                    {
+                        if (_disposed || _token.IsCancellationRequested)
                         {
-                            var line = await reader.ReadLineAsync();
-                            if (string.IsNullOrWhiteSpace(line)) return;
-                            var req = JObject.Parse(line);
-                            Requests.Enqueue(req);
-                            var replied = new TaskCompletionSource<JObject>(TaskCreationOptions.RunContinuationsAsynchronously);
-                            _onRequest(req, resp => replied.TrySetResult(resp));
-                            using var reg = _cts.Token.Register(() => replied.TrySetCanceled());
-                            JObject response;
-                            try { response = await replied.Task; }
-                            catch { return; }
-                            try { await writer.WriteLineAsync(response.ToString(Formatting.None)); }
-                            catch { }
+                            try { client.Dispose(); } catch { }
+                            break;
                         }
-                    });
+                        _clients.Add(client);
+                        var worker = new Thread(() => HandleClient(client))
+                        {
+                            IsBackground = true,
+                            Name = "FakeAcadWireHost.Conn"
+                        };
+                        _workerThreads.Add(worker);
+                        worker.Start();
+                    }
+                }
+            }
+
+            private void HandleClient(TcpClient client)
+            {
+                try
+                {
+                    using (client)
+                    using (var stream = client.GetStream())
+                    using (var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true))
+                    using (var writer = new StreamWriter(stream, new UTF8Encoding(false), bufferSize: 4096, leaveOpen: true) { AutoFlush = true })
+                    {
+                        var line = reader.ReadLine();
+                        if (string.IsNullOrWhiteSpace(line)) return;
+                        var req = JObject.Parse(line);
+                        Requests.Enqueue(req);
+
+                        JObject response = null;
+                        var repliedOnce = 0;
+                        using var replied = new ManualResetEventSlim(false);
+                        _onRequest(req, resp =>
+                        {
+                            if (Interlocked.Exchange(ref repliedOnce, 1) == 0)
+                            {
+                                response = resp;
+                                try { replied.Set(); }
+                                catch (ObjectDisposedException) { }
+                            }
+                        });
+
+                        try { replied.Wait(_token); }
+                        catch (OperationCanceledException) { return; }
+
+                        if (response == null) return;
+                        writer.WriteLine(response.ToString(Formatting.None));
+                    }
+                }
+                catch (Exception)
+                {
+                    // Expected on shutdown/disconnect; socket disposal signals the client.
+                }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        _clients.Remove(client);
+                        _workerThreads.Remove(Thread.CurrentThread);
+                    }
                 }
             }
 
             public void Dispose()
             {
-                _cts.Cancel();
-                _listener.Stop();
-                try { _acceptLoop.Wait(TimeSpan.FromSeconds(2)); } catch { }
+                TcpClient[] clients;
+                Thread[] workers;
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    _disposed = true;
+                    clients = _clients.ToArray();
+                    workers = _workerThreads.ToArray();
+                }
+
+                try { _cts.Cancel(); } catch { }
+                try { _listener.Stop(); } catch { }
+
+                foreach (var client in clients)
+                {
+                    try { client.Close(); } catch { }
+                    try { client.Dispose(); } catch { }
+                }
+
+                var deadline = DateTime.UtcNow.AddSeconds(5);
+                JoinBounded(_acceptThread, deadline);
+                foreach (var worker in workers)
+                    JoinBounded(worker, deadline);
+
                 _cts.Dispose();
+            }
+
+            private static void JoinBounded(Thread thread, DateTime deadline)
+            {
+                if (thread == null || thread == Thread.CurrentThread) return;
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining > TimeSpan.Zero)
+                {
+                    try { thread.Join(remaining); } catch { }
+                }
             }
         }
     }

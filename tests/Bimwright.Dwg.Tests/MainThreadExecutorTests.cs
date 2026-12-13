@@ -34,8 +34,9 @@ namespace Bimwright.Dwg.Tests
             int mutations = 0;
             var task = Workers.StartNew(() => executor.Invoke(() => ++mutations));
             var error = Assert.Throws<TimeoutException>(() => task.GetAwaiter().GetResult());
-            Assert.StartsWith("ACAD_BUSY: ", error.Message);
+            Assert.StartsWith("HOST_BUSY: ", error.Message);
             Assert.Contains("not started", error.Message);
+            Assert.Contains("formerly ACAD_BUSY", error.Message);
             executor.RunPending();
             Assert.Equal(0, mutations);
         }

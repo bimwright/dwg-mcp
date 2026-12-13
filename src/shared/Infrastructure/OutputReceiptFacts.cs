@@ -10,7 +10,7 @@ namespace Bimwright.Dwg.Plugin
         {
             var result = new JObject();
             if (data == null) return result;
-            foreach (var key in new[] { "index", "cmd", "ok", "command_ok", "outcome", "output_verified", "partial_failure", "transactional", "rollback", "counts_complete",
+            foreach (var key in new[] { "index", "cmd", "ok", "command_ok", "outcome", "output_verified", "partial_failure", "transactional", "rolled_back", "rollback", "counts_complete",
                 "mutation_applied", "error", "output_path", "saved_path", "count", "created_count", "modified_count", "failed_count" })
             {
                 var value = data[key];
@@ -57,7 +57,7 @@ namespace Bimwright.Dwg.Plugin
             if (previewLimit > 0 && data?["retention"] is JObject retention)
             {
                 var policy = new JObject();
-                foreach (var key in new[] { "max_age_days", "group_max_bytes", "max_files", "eviction" })
+                foreach (var key in new[] { "max_age_days", "min_retention_hours", "group_max_bytes", "max_files", "eviction" })
                     if (retention[key] is JValue value && value.ToString().Length <= 128) policy[key] = value.DeepClone();
                 result["retention"] = policy;
             }

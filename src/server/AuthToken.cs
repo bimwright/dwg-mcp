@@ -12,6 +12,8 @@ namespace Bimwright.Dwg.Server
     public static class AuthToken
     {
         public static readonly string[] AllVersions = { "2022", "2023", "2024", "2025", "2026", "2027" };
+        internal const string InvalidTargetSelectorCode = "INVALID_TARGET_SELECTOR";
+        internal const string AcceptedTargetSelectorForms = "auto, a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>";
 
         /// <summary>Test seam: discovery root for the current async flow only.</summary>
         internal static readonly System.Threading.AsyncLocal<string> RootOverride = new System.Threading.AsyncLocal<string>();
@@ -191,15 +193,25 @@ namespace Bimwright.Dwg.Server
             }
 
             target = target.Trim();
-            if (AllVersions.Any(version => string.Equals(version, target, StringComparison.Ordinal))
-                || Regex.IsMatch(target, @"^pid:[1-9][0-9]*$") && int.TryParse(target.Substring(4), out _)
-                || Regex.IsMatch(target, @"^id:acad-202[2-7]-[1-9][0-9]*$"))
+            if (string.Equals(target, "auto", StringComparison.OrdinalIgnoreCase))
             {
-                return target;
+                return null;
+            }
+
+            // FC-TGT-06: the pid:/id: prefix is case-insensitive and is returned in lowercase; the value keeps
+            // its exact rules (discovery compares target_id ordinally). ASCII classes keep culture casing out of it.
+            var canonical = Regex.IsMatch(target, "^[Pp][Ii][Dd]:") ? "pid:" + target.Substring(4)
+                : Regex.IsMatch(target, "^[Ii][Dd]:") ? "id:" + target.Substring(3)
+                : target;
+            if (AllVersions.Any(version => string.Equals(version, canonical, StringComparison.Ordinal))
+                || Regex.IsMatch(canonical, @"^pid:[1-9][0-9]*$") && int.TryParse(canonical.Substring(4), out _)
+                || Regex.IsMatch(canonical, @"^id:acad-202[2-7]-[1-9][0-9]*$"))
+            {
+                return canonical;
             }
 
             throw new ArgumentException(
-                "Invalid --target value '" + target + "'. Expected a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>.",
+                InvalidTargetSelectorCode + ": Invalid --target value '" + target + "'. Expected " + AcceptedTargetSelectorForms + ".",
                 nameof(target));
         }
 

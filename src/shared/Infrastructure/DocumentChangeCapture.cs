@@ -44,9 +44,9 @@ namespace Bimwright.Dwg.Plugin
 
             if (!string.Equals(key, DrawingKey(doc), StringComparison.Ordinal))
                 Result = Envelope("identity_unavailable", null, "none");
-            else if (command == "batch_execute" && (result.Result as JObject)?.Value<bool?>("rolled_back") == true)
+            else if (command == "batch_execute" && BatchContract.IsRolledBack(result.Result))
                 Result = Envelope("no_committed_changes", key, "none");
-            else if (!result.Ok)
+            else if (!result.Ok && !(command == "batch_execute" && BatchContract.IsPartialFailure(result.Result)))
                 Result = Envelope("outcome_unknown", key, "none");
             else if (_deltas.Count > 0)
             {

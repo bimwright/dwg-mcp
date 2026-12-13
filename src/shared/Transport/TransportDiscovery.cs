@@ -157,21 +157,27 @@ namespace Bimwright.Dwg.Plugin
             }
         }
 
-        private const int ErrorSharingViolation = unchecked((int)0x80070020);
-        private const int ErrorLockViolation = unchecked((int)0x80070021);
+        /// <summary>Test seam: overrides File.Replace inside CommitTempFile for the current async flow only.</summary>
+        internal static readonly AsyncLocal<Action<string, string>> ReplaceFileOverride =
+            new AsyncLocal<Action<string, string>>();
 
         private static void CommitTempFile(string path, string temporary)
         {
             BoundedLogFile.RefuseLink(path);
+            var replace = ReplaceFileOverride.Value;
             for (var attempt = 1; ; attempt++)
             {
                 try
                 {
-                    if (File.Exists(path)) File.Replace(temporary, path, null);
+                    if (File.Exists(path))
+                    {
+                        if (replace != null) replace(temporary, path);
+                        else File.Replace(temporary, path, null);
+                    }
                     else File.Move(temporary, path);
                     break;
                 }
-                catch (IOException ex) when (attempt < 5 && (ex.HResult == ErrorSharingViolation || ex.HResult == ErrorLockViolation))
+                catch (IOException) when (attempt < 5)
                 {
                     Thread.Sleep(attempt * 10);
                 }

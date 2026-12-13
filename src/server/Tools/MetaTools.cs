@@ -50,7 +50,7 @@ namespace Bimwright.Dwg.Server.Tools
         }
 
         [McpServerTool(Name = "dwg_switch_target", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
-            "Bind this gateway to one AutoCAD instance. A different bound instance requires pid:<PID> or id:acad-<year>-<PID>; an initial year must be unambiguous. " +
+            "Bind this gateway to one AutoCAD instance. A different bound instance requires pid:<PID> or id:acad-<year>-<PID>; auto (picks the only running instance) or a year (2022-2027) is refused when several match and never moves an existing binding. " +
             "verify=true (default) authenticates health and confirms the current drawing before allowing writes. verify=false permits reads only. " +
             "Without rebind=true, selecting the same process preserves its drawing lifetime pin, including with verify=false. expected_document_id explicitly sets that pin, even without verification. " +
             "Leaving a live confirmed instance requires rebind=true. A changed drawing must match an explicit expected_document_id or be intentionally accepted with rebind=true. " +
@@ -60,12 +60,15 @@ namespace Bimwright.Dwg.Server.Tools
             "Update gateway and plugin together: an old plugin cannot be verified for writes. " +
             "Subagents must not call this; they report a needed instance or drawing change to the parent.")]
         public static async Task<string> SwitchTarget(
-            [Description("pid:<PID> or id:acad-<year>-<PID> for a different bound instance; an unambiguous AutoCAD year (2022-2027) is accepted for initial selection.")] string target,
+            [Description("auto, a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>. auto picks the only running instance, is refused when several match, and never moves an existing binding; moving a binding requires pid:<PID> or id:acad-<year>-<PID>.")] string target,
             [Description("Verify host and active drawing before allowing writes; default true.")] bool verify = true,
             [Description("Optional drawing lifetime pin observed from health. Sets the pin even with verify=false; verification must match it.")] string expected_document_id = null,
             [Description("Explicitly accept an intended instance or drawing change; default false. Does not bypass an expected_document_id mismatch.")] bool rebind = false)
         {
             if (ServerState.IsReadOnly) return ServerState.ReadOnlyError("dwg_switch_target");
+            // FC-TGT-06: an explicit blank selector is not auto (only a missing --target is); refuse before discovery or any host contact.
+            if (string.IsNullOrWhiteSpace(target))
+                return await Refuse(AuthToken.InvalidTargetSelectorCode + ": Empty target selector. Expected " + AuthToken.AcceptedTargetSelectorForms + ". The binding was not changed.");
             try
             {
                 var selected = await ToolGateway.Client.SwitchTargetAsync(target, verify, expected_document_id, rebind);

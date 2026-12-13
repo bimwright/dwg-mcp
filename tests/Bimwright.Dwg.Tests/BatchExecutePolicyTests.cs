@@ -417,5 +417,44 @@ namespace Bimwright.Dwg.Tests
             Assert.False(response.Value<bool>("ok"));
             Assert.Contains("JSON", response.Value<string>("error"), StringComparison.OrdinalIgnoreCase);
         }
+
+        // D12 / FC-B-04 / FC-ERR-02: server refuses >20 commands and atomic+continue_on_error before dispatch.
+        [Fact]
+        public async Task D12_FC_B_04_FC_ERR_02_BatchExecute_Accepts20_Refuses21_AndRefusesAtomicWithContinueOnError()
+        {
+            ServerState.Config = new DwgMcpConfig { Toolsets = new List<string> { "all" } };
+            JToken captured = null;
+            var dispatched = 0;
+            ToolGateway.SendOverride = (cmd, p) =>
+            {
+                dispatched++;
+                captured = p as JToken;
+                return Task.FromResult(new McpResponse { Ok = true, Result = new JObject { ["results"] = new JArray() } });
+            };
+
+            var twenty = new JArray();
+            for (var i = 0; i < 20; i++) twenty.Add(new JObject { ["cmd"] = "list_layers", ["params"] = new JObject() });
+            var ok20 = JObject.Parse(await BatchTools.BatchExecute(twenty.ToString(Formatting.None), continue_on_error: true));
+            Assert.True(ok20.Value<bool>("ok"));
+            Assert.Equal(1, dispatched);
+            Assert.True(captured.Value<bool>("continue_on_error"));
+
+            twenty.Add(new JObject { ["cmd"] = "list_layers", ["params"] = new JObject() });
+            var fail21 = JObject.Parse(await BatchTools.BatchExecute(twenty.ToString(Formatting.None)));
+            Assert.False(fail21.Value<bool>("ok"));
+            Assert.Equal(1, dispatched);
+            var err21 = fail21.Value<string>("error") ?? "";
+            Assert.StartsWith("INVALID_ARGUMENT:", err21, StringComparison.Ordinal);
+            Assert.Contains("20", err21, StringComparison.Ordinal);
+            Assert.Contains("21", err21, StringComparison.Ordinal);
+            Assert.Contains("Split", err21, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Nothing was sent or started", err21, StringComparison.OrdinalIgnoreCase);
+
+            var conflict = JObject.Parse(await BatchTools.BatchExecute(
+                "[{\"cmd\":\"list_layers\",\"params\":{}}]", atomic: true, continue_on_error: true));
+            Assert.False(conflict.Value<bool>("ok"));
+            Assert.Equal(1, dispatched);
+            Assert.StartsWith("INVALID_ARGUMENT:", conflict.Value<string>("error") ?? "", StringComparison.Ordinal);
+        }
     }
 }

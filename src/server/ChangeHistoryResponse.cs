@@ -19,7 +19,7 @@ internal static class ChangeHistoryResponse
     }
 
     internal static int Cap(int? requested, DwgMcpConfig config)
-        => Math.Min(requested ?? DefaultCap, config?.ResponseBudgetBytesOrDefault ?? DwgMcpConfig.DefaultResponseBudgetBytes);
+        => Math.Min(requested ?? DefaultCap, ResponseBudget.TextBudget(config));
 
     internal static int RequestCap(CallToolRequestParams request, DwgMcpConfig config)
         => Cap(request.Arguments != null && request.Arguments.TryGetValue("max_response_bytes", out var arg)

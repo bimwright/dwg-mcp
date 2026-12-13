@@ -222,7 +222,10 @@ namespace Bimwright.Dwg.Plugin
 
         internal static bool IsTransientMaintenanceFailure(Exception error)
             => error is TimeoutException || error is IOException
-                && (error.HResult == unchecked((int)0x80070020) || error.HResult == unchecked((int)0x80070021));
+                && (error.HResult == unchecked((int)0x80070020)
+                    || error.HResult == unchecked((int)0x80070021)
+                    || error.HResult == unchecked((int)0x80070497)
+                    || error.HResult == unchecked((int)0x80070498));
 
         private static string MaintenanceFailureReason(Exception error)
         {

@@ -758,12 +758,17 @@ function Get-LeftoverServerCopies([string]$ServerParent) {
 function Remove-StaleServerVersions {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param([string]$InstallRoot)
-    $states = @(Get-DwgClientStates (Join-Path $InstallRoot 'dwg-mcp.exe'))
-    foreach ($dir in Get-OtherServerVersions -InstallRoot $InstallRoot) {
+    $dirs = @(Get-OtherServerVersions -InstallRoot $InstallRoot)
+    if ($dirs.Count -eq 0) { return }
+    $refsByCopy = Get-DwgOldServerReferences -InstallRoot $InstallRoot -CopyDirs @($dirs | ForEach-Object { $_.FullName })
+    foreach ($dir in $dirs) {
         # IC-LAY-04: a copy a client still names, or one that runs, stays.
-        $prefix = $dir.FullName.TrimEnd('\') + '\'
-        $refs = @($states | Where-Object { $_.command -and $_.command.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.id })
-        if ($refs.Count -or (Test-BwExecutableRunning (Join-Path $dir.FullName 'dwg-mcp.exe'))) {
+        $normDir = ConvertTo-DwgNormalizedPath $dir.FullName
+        $refs = @()
+        if ($normDir -and $refsByCopy.ContainsKey($normDir)) { $refs = @($refsByCopy[$normDir].ToArray()) }
+        $isRunning = (Test-BwExecutableRunning (Join-Path $dir.FullName 'dwg-mcp.exe')) -or
+            (Test-BwExecutableRunning (Join-Path $dir.FullName 'Bimwright.Dwg.Server.exe'))
+        if ($refs.Count -or $isRunning) {
             Write-Warning ("[server] kept {0}: {1}" -f $dir.FullName, $(if ($refs.Count) { "still used by $($refs -join ', ')" } else { 'running' }))
             continue
         }
@@ -839,6 +844,7 @@ function Get-McpEntryText([string]$EntryKind, [string]$Exe) {
 }
 
 # Next index in $Text that is not whitespace or a // / /* */ comment.
+# Never past $Text.Length, so callers can Substring the span they get.
 function Skip-JsonSpace([string]$Text, [int]$i) {
     while ($i -lt $Text.Length) {
         $c = $Text[$i]
@@ -850,7 +856,8 @@ function Skip-JsonSpace([string]$Text, [int]$i) {
         if ($c -eq '/' -and $i + 1 -lt $Text.Length -and $Text[$i + 1] -eq '*') {
             $i += 2
             while ($i + 1 -lt $Text.Length -and -not ($Text[$i] -eq '*' -and $Text[$i + 1] -eq '/')) { $i++ }
-            $i += 2
+            # An unterminated /* runs to the end of the text.
+            $i = [Math]::Min($i + 2, $Text.Length)
             continue
         }
         break
@@ -871,7 +878,7 @@ function Get-JsonValueEnd([string]$Text, [int]$i) {
             if ($Text[$i] -eq '"') { return $i + 1 }
             $i++
         }
-        return $i
+        return [Math]::Min($i, $Text.Length)
     }
     if ($Text[$i] -eq '{' -or $Text[$i] -eq '[') {
         $open = $Text[$i]; $close = $(if ($open -eq '{') { '}' } else { ']' })
@@ -900,6 +907,7 @@ function Get-JsonMemberSpan([string]$Text, [int]$ObjOpen, [string]$Name) {
         if ($Text[$i] -eq '"') {
             $strStart = $i
             $i = Get-JsonValueEnd $Text $i
+            if ($i -le $strStart + 1 -or $Text[$i - 1] -ne '"') { return $null }
             $member = $Text.Substring($strStart + 1, $i - $strStart - 2)
             $afterColon = Skip-JsonSpace $Text $i
             if ($member -eq $Name -and $afterColon -lt $Text.Length -and $Text[$afterColon] -eq ':') {
@@ -955,22 +963,40 @@ function Skip-JsonSpaceBack([string]$Text, [int]$i) {
     return $i
 }
 
-# Strips // and /* */ comments so ConvertFrom-Json can verify JSONC files.
+# Strips // and /* */ comments and valid trailing commas so ConvertFrom-Json
+# can parse JSONC files on both Windows PowerShell 5.1 and PowerShell 7.
 function ConvertFrom-JsoncText([string]$Text) {
     $out = New-Object Text.StringBuilder
+    $lastSig = [char]0
     $i = 0
     while ($i -lt $Text.Length) {
         $c = $Text[$i]
         if ($c -eq '"') {
             $end = Get-JsonValueEnd $Text $i
-            [void]$out.Append($Text.Substring($i, $end - $i)); $i = $end; continue
+            [void]$out.Append($Text.Substring($i, $end - $i)); $lastSig = '"'; $i = $end; continue
         }
-        if ($c -eq '/' -and $i + 1 -lt $Text.Length -and ($Text[$i + 1] -eq '/' -or $Text[$i + 1] -eq '*')) {
-            $i = Skip-JsonSpace $Text $i; continue
+        if ($c -eq '/' -and $i + 1 -lt $Text.Length -and $Text[$i + 1] -eq '/') {
+            while ($i -lt $Text.Length -and $Text[$i] -ne "`n") { $i++ }
+            [void]$out.Append(' '); continue
         }
+        if ($c -eq '/' -and $i + 1 -lt $Text.Length -and $Text[$i + 1] -eq '*') {
+            $close = $Text.IndexOf('*/', $i + 2)
+            if ($close -lt 0) { throw 'Unterminated block comment in JSONC.' }
+            $i = $close + 2
+            [void]$out.Append(' '); continue
+        }
+        if ($c -eq ',') {
+            $next = Skip-JsonSpace $Text ($i + 1)
+            if ($next -lt $Text.Length -and ($Text[$next] -eq '}' -or $Text[$next] -eq ']') -and
+                $lastSig -ne [char]0 -and $lastSig -ne ',' -and $lastSig -ne '{' -and $lastSig -ne '[') {
+                $i++; continue
+            }
+        }
+        if ($c -ne ' ' -and $c -ne "`t" -and $c -ne "`r" -and $c -ne "`n") { $lastSig = $c }
         [void]$out.Append($c); $i++
     }
     $json = $out.ToString()
+    if ($json -notmatch '\S') { throw 'Empty JSON document.' }
     try { return ($json | ConvertFrom-Json) }
     catch {
         # Keys that differ only in case (Claude Code's per-project Windows
@@ -1186,8 +1212,8 @@ function Set-CodexConfigCommand {
     $commands = [regex]::Matches($table.Groups['body'].Value, '(?m)^[ \t]*command[ \t]*=[ \t]*(?<value>"(?:[^"\\]|\\.)*"|''[^'']*'')[ \t]*(?:#.*)?\r?$')
     if ($commands.Count -ne 1) { return 'custom' }
     $value = $commands[0].Groups['value']
-    $command = if ($value.Value.StartsWith('"')) { $value.Value | ConvertFrom-Json } else { $value.Value.Substring(1, $value.Value.Length - 2) }
-    if ($command -eq $Exe) { return 'already' }
+    $command = try { if ($value.Value.StartsWith('"')) { $value.Value | ConvertFrom-Json } else { $value.Value.Substring(1, $value.Value.Length - 2) } } catch { return 'custom' }
+    if (Test-SamePath $command $Exe) { return 'already' }
     if ($command -notmatch '(?i)[\\/]Bimwright[\\/](?:Dwg|dwg-mcp)[\\/]server[\\/][^\\/]+[\\/]dwg-mcp\.exe$') { return 'custom' }
     if (-not $PSCmdlet.ShouldProcess($Path, 'Repoint only the Codex dwg-mcp command; keep args/env/other tables')) { return 'previewed' }
     $offset = $table.Groups['body'].Index + $value.Index
@@ -1324,12 +1350,14 @@ function Remove-CliClientEntry {
         Add-BwClientResult $Spec.Name 'unchanged' $before.Path 'no dwg-mcp entry'
         return
     }
-    if (-not $PSCmdlet.ShouldProcess($Spec.Name, 'remove dwg-mcp from the client')) {
+    $preview = -not $PSCmdlet.ShouldProcess($Spec.Name, 'remove dwg-mcp from the client')
+    # A config that cannot be read fails the run below; a preview reports it the same way.
+    if ($preview -and $null -ne $before.HasEntry) {
         $Report.Add("$($Spec.Name): previewed")
         Add-BwClientResult $Spec.Name 'skipped' $before.Path 'dry_run'
         return
     }
-    if ($Cli) {
+    if ($Cli -and -not $preview) {
         switch ($Spec.Name) {
             'claude' { $null = Invoke-ClientCli claude @('mcp', 'remove', 'dwg-mcp', '-s', 'user') -AllowFailure }
             'codex'  { $null = Invoke-ClientCli codex @('mcp', 'remove', 'dwg-mcp') -AllowFailure }
@@ -1337,16 +1365,18 @@ function Remove-CliClientEntry {
         }
     }
     $after = Get-DwgClientEntry $Spec
+    $fileStatus = $null
     if ($after.HasEntry -and $after.Path) {
-        if ($after.Path -match '(?i)\.toml$') { $null = Remove-TomlMcpTable -Path $after.Path }
-        else { $null = Set-McpConfigEntry -Path $after.Path -RootKey $Spec.RootKey -EntryKind $Spec.EntryKind -Remove }
+        if ($after.Path -match '(?i)\.toml$') { $fileStatus = Remove-TomlMcpTable -Path $after.Path }
+        else { $fileStatus = Set-McpConfigEntry -Path $after.Path -RootKey $Spec.RootKey -EntryKind $Spec.EntryKind -Remove }
         $after = Get-DwgClientEntry $Spec
     }
     if ($after.HasEntry -eq $false) {
         $Report.Add("$($Spec.Name): removed")
         Add-BwClientResult $Spec.Name 'removed' $after.Path $null
     } else {
-        $reason = if ($Cli) { "$($Spec.Cli) mcp remove left the dwg-mcp entry in place" } else { "$($Spec.Cli) CLI not on PATH and the entry could not be removed from the file" }
+        $reason = if ($null -eq $after.HasEntry -or $fileStatus -eq 'skipped') { 'config file could not be read; cannot confirm the dwg-mcp entry is removed' }
+            elseif ($Cli) { "$($Spec.Cli) mcp remove left the dwg-mcp entry in place" } else { "$($Spec.Cli) CLI not on PATH and the entry could not be removed from the file" }
         $Report.Add("$($Spec.Name): failed - $reason")
         Add-BwClientResult $Spec.Name 'failed' $after.Path $reason
     }
@@ -1460,7 +1490,12 @@ function Invoke-McpClientWiring {
                     }
                     $status = Set-McpConfigEntry -Path $path -RootKey $spec.RootKey -EntryKind $spec.EntryKind -Exe $Exe -Remove:($Mode -eq 'Remove')
                     $report.Add("$($spec.Name): $status -> $path")
-                    Add-BwClientResult $spec.Name (ConvertTo-BwClientAction $status) $path $(if ($status -eq 'custom') { 'custom entry left unchanged' } elseif ($status -eq 'skipped') { 'config is not valid JSON' } else { $null })
+                    if ($Mode -eq 'Remove' -and $status -eq 'skipped') {
+                        # IC-CLI-07: an unreadable config cannot confirm the entry is gone; -WhatIf predicts the same.
+                        Add-BwClientResult $spec.Name 'failed' $path 'config file could not be read; cannot confirm the dwg-mcp entry is removed'
+                    } else {
+                        Add-BwClientResult $spec.Name (ConvertTo-BwClientAction $status) $path $(if ($status -eq 'custom') { 'custom entry left unchanged' } elseif ($status -eq 'skipped') { 'config is not valid JSON' } else { $null })
+                    }
                     # Some apps (Claude Desktop) persist their config from
                     # memory on quit - an edit made while the app runs can be
                     # overwritten. Surface it instead of silently losing the entry.
@@ -1569,39 +1604,431 @@ function Get-ManagedYears {
     return @(Get-BundleYears $script:bundleTargetRoot)
 }
 
-# The dwg-mcp entry a client has now: config path, whether it exists, and the
-# command it launches. Read only; JSON/JSONC by text scan, TOML by table match.
+# One path normalizer used for every path comparison: accept / or \, resolve
+# via GetFullPath, strip trailing \ (except roots), and reject non-rooted or
+# malformed strings without throwing.
+function ConvertTo-DwgNormalizedPath([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $candidate = $Path.Trim()
+    if ($candidate -notmatch '^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])') { return $null }
+    try { $full = [IO.Path]::GetFullPath($candidate.Replace('/', '\')) } catch { return $null }
+    $root = [IO.Path]::GetPathRoot($full)
+    if ($root -and $full.Length -gt $root.Length) { $full = $full.TrimEnd('\') }
+    return $full
+}
+
+function Test-SamePath([string]$A, [string]$B) {
+    $na = ConvertTo-DwgNormalizedPath $A
+    $nb = ConvertTo-DwgNormalizedPath $B
+    if (-not $na -or -not $nb) { return $false }
+    return [string]::Equals($na, $nb, [StringComparison]::OrdinalIgnoreCase)
+}
+
+# True when $Path is inside $Folder (by full path segment, case-insensitive).
+# When -AllowEqual is set, $Path equal to $Folder also matches.
+function Test-DwgPathInFolder([string]$Path, [string]$Folder, [switch]$AllowEqual) {
+    $np = ConvertTo-DwgNormalizedPath $Path
+    $nf = ConvertTo-DwgNormalizedPath $Folder
+    if (-not $np -or -not $nf) { return $false }
+    if ($AllowEqual -and [string]::Equals($np, $nf, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    $prefix = $nf.TrimEnd('\') + '\'
+    return $np.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-DwgServerExeCommand([string]$Command) {
+    if ([string]::IsNullOrWhiteSpace($Command)) { return $false }
+    try { $leaf = [IO.Path]::GetFileName($Command.Trim().Replace('/', '\')) } catch { return $false }
+    return ($leaf -in @('dwg-mcp.exe', 'Bimwright.Dwg.Server.exe'))
+}
+
+function Get-DwgCandidateArgPaths([string[]]$EntryArgs) {
+    $paths = New-Object System.Collections.Generic.List[string]
+    foreach ($arg in @($EntryArgs)) {
+        if ([string]::IsNullOrWhiteSpace($arg)) { continue }
+        $trimmed = $arg.Trim()
+        $unquoted = $trimmed
+        if ($unquoted.Length -ge 2 -and (($unquoted.StartsWith('"') -and $unquoted.EndsWith('"')) -or ($unquoted.StartsWith("'") -and $unquoted.EndsWith("'")))) {
+            $unquoted = $unquoted.Substring(1, $unquoted.Length - 2)
+        }
+        $norm = ConvertTo-DwgNormalizedPath $unquoted
+        if ($norm) { $paths.Add($norm); continue }
+        $eq = $trimmed.IndexOf('=')
+        if ($eq -gt 0 -and $eq + 1 -lt $trimmed.Length) {
+            $rhs = $trimmed.Substring($eq + 1).Trim()
+            if ($rhs.Length -ge 2 -and (($rhs.StartsWith('"') -and $rhs.EndsWith('"')) -or ($rhs.StartsWith("'") -and $rhs.EndsWith("'")))) {
+                $rhs = $rhs.Substring(1, $rhs.Length - 2)
+            }
+            $norm = ConvertTo-DwgNormalizedPath $rhs
+            if ($norm) { $paths.Add($norm) }
+        }
+    }
+    return @($paths.ToArray())
+}
+
+function Test-JsonObject($Value) {
+    if ($null -eq $Value) { return $false }
+    if ($Value -is [System.Collections.IDictionary]) { return $true }
+    if (($Value -is [string]) -or ($Value -is [ValueType]) -or ($Value -is [System.Collections.IEnumerable])) { return $false }
+    return ($Value -is [psobject])
+}
+
+function Get-JsonProperty($Object, [string]$Name) {
+    if ($null -eq $Object) { return [pscustomobject]@{ Found = $false; Value = $null } }
+    if ($Object -is [System.Collections.IDictionary]) {
+        foreach ($k in $Object.Keys) {
+            if ($k -ceq $Name) { return [pscustomobject]@{ Found = $true; Value = $Object[$k] } }
+        }
+        return [pscustomobject]@{ Found = $false; Value = $null }
+    }
+    $prop = $Object.PSObject.Properties[$Name]
+    if ($null -ne $prop -and $prop.Name -ceq $Name) { return [pscustomobject]@{ Found = $true; Value = $prop.Value } }
+    return [pscustomobject]@{ Found = $false; Value = $null }
+}
+
+function ConvertTo-StringArray($Value) {
+    if ($null -eq $Value) { return [pscustomobject]@{ Valid = $true; Items = @() } }
+    if (($Value -is [string]) -or ($Value -is [System.Collections.IDictionary]) -or -not ($Value -is [System.Collections.IEnumerable])) {
+        return [pscustomobject]@{ Valid = $false; Items = @() }
+    }
+    $items = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $Value) {
+        if (-not ($item -is [string])) { return [pscustomobject]@{ Valid = $false; Items = @() } }
+        $items.Add($item)
+    }
+    return [pscustomobject]@{ Valid = $true; Items = @($items.ToArray()) }
+}
+
+function Read-DwgJsonEntryObject($EntryObj, [string]$EntryKind) {
+    if (-not (Test-JsonObject $EntryObj)) {
+        return [pscustomobject]@{ Command = $null; Args = @(); UnreadableReason = 'dwg-mcp entry is not a JSON object' }
+    }
+    $cmdProp = Get-JsonProperty $EntryObj 'command'
+    if (-not $cmdProp.Found) {
+        return [pscustomobject]@{ Command = $null; Args = @(); UnreadableReason = 'dwg-mcp entry has no command' }
+    }
+    switch ($EntryKind) {
+        'opencode' {
+            $arr = ConvertTo-StringArray $cmdProp.Value
+            if (-not $arr.Valid -or $arr.Items.Count -eq 0 -or [string]::IsNullOrWhiteSpace($arr.Items[0])) {
+                return [pscustomobject]@{ Command = $null; Args = @(); UnreadableReason = 'dwg-mcp entry command is not a non-empty string array' }
+            }
+            $entryArgs = @()
+            if ($arr.Items.Count -gt 1) { $entryArgs = @($arr.Items[1..($arr.Items.Count - 1)]) }
+            return [pscustomobject]@{ Command = $arr.Items[0]; Args = $entryArgs; UnreadableReason = $null }
+        }
+        'zed' {
+            if (Test-JsonObject $cmdProp.Value) {
+                $pathProp = Get-JsonProperty $cmdProp.Value 'path'
+                if (-not $pathProp.Found -or -not ($pathProp.Value -is [string]) -or [string]::IsNullOrWhiteSpace($pathProp.Value)) {
+                    return [pscustomobject]@{ Command = $null; Args = @(); UnreadableReason = 'dwg-mcp entry command object has no string path' }
+                }
+                $argsProp = Get-JsonProperty $cmdProp.Value 'args'
+                $entryArgs = @()
+                if ($argsProp.Found -and $null -ne $argsProp.Value) {
+                    $arr = ConvertTo-StringArray $argsProp.Value
+                    if (-not $arr.Valid) {
+                        return [pscustomobject]@{ Command = $null; Args = @(); UnreadableReason = 'dwg-mcp entry command.args is not a string array' }
+                    }
+                    $entryArgs = $arr.Items
+                }
+                return [pscustomobject]@{ Command = $pathProp.Value; Args = $entryArgs; UnreadableReason = $null }
+            }
+            if (($cmdProp.Value -is [string]) -and -not [string]::IsNullOrWhiteSpace($cmdProp.Value)) {
+                $argsProp = Get-JsonProperty $EntryObj 'args'
+                $entryArgs = @()
+                if ($argsProp.Found -and $null -ne $argsProp.Value) {
+                    $arr = ConvertTo-StringArray $argsProp.Value
+                    if (-not $arr.Valid) {
+                        return [pscustomobject]@{ Command = $null; Args = @(); UnreadableReason = 'dwg-mcp entry args is not a string array' }
+                    }
+                    $entryArgs = $arr.Items
+                }
+                return [pscustomobject]@{ Command = $cmdProp.Value; Args = $entryArgs; UnreadableReason = $null }
+            }
+            return [pscustomobject]@{ Command = $null; Args = @(); UnreadableReason = 'dwg-mcp entry command is not a string or path object' }
+        }
+        default {
+            if (-not ($cmdProp.Value -is [string]) -or [string]::IsNullOrWhiteSpace($cmdProp.Value)) {
+                return [pscustomobject]@{ Command = $null; Args = @(); UnreadableReason = 'dwg-mcp entry has no string command' }
+            }
+            $argsProp = Get-JsonProperty $EntryObj 'args'
+            $entryArgs = @()
+            if ($argsProp.Found -and $null -ne $argsProp.Value) {
+                $arr = ConvertTo-StringArray $argsProp.Value
+                if (-not $arr.Valid) {
+                    return [pscustomobject]@{ Command = $null; Args = @(); UnreadableReason = 'dwg-mcp entry args is not a string array' }
+                }
+                $entryArgs = $arr.Items
+            }
+            return [pscustomobject]@{ Command = $cmdProp.Value; Args = $entryArgs; UnreadableReason = $null }
+        }
+    }
+}
+
+function Read-DwgJsonClientEntry([string]$Text, [string]$Path, $Spec) {
+    $rootKey = if ($Spec.RootKey) { $Spec.RootKey } else { 'mcpServers' }
+    $entryKind = if ($Spec.EntryKind) { $Spec.EntryKind } else { 'standard' }
+    $rootOpen = Skip-JsonSpace $Text 0
+    if ($rootOpen -ge $Text.Length) {
+        try { $null = ConvertFrom-JsoncText $Text } catch {
+            if ($_.Exception.Message -match 'Unterminated block comment') {
+                return [pscustomobject]@{ Id = $Spec.Name; Path = $Path; HasEntry = $null; Command = $null; Args = @(); UnreadableReason = 'config file is not valid JSON' }
+            }
+        }
+        return [pscustomobject]@{ Id = $Spec.Name; Path = $Path; HasEntry = $false; Command = $null; Args = @(); UnreadableReason = $null }
+    }
+    if ($Text[$rootOpen] -ne '{') {
+        return [pscustomobject]@{ Id = $Spec.Name; Path = $Path; HasEntry = $null; Command = $null; Args = @(); UnreadableReason = 'config file is not a JSON object' }
+    }
+    # The whole file must be valid JSONC: syntax errors elsewhere could hide an
+    # entry, and an entry read from a broken file is not known for sure.
+    try { $doc = ConvertFrom-JsoncText $Text }
+    catch {
+        return [pscustomobject]@{ Id = $Spec.Name; Path = $Path; HasEntry = $null; Command = $null; Args = @(); UnreadableReason = 'config file is not valid JSON' }
+    }
+    $keySpan = Get-JsonMemberSpan $Text $rootOpen $rootKey
+    if ($null -ne $keySpan -and $keySpan.ValueStart -lt $Text.Length -and $Text[$keySpan.ValueStart] -eq '{') {
+        $entrySpan = Get-JsonMemberSpan $Text $keySpan.ValueStart 'dwg-mcp'
+        if ($null -ne $entrySpan) {
+            $member = $Text.Substring($entrySpan.ValueStart, $entrySpan.MemberEnd - $entrySpan.ValueStart)
+            try { $parsed = ConvertFrom-JsoncText $member }
+            catch {
+                return [pscustomobject]@{ Id = $Spec.Name; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'could not parse dwg-mcp entry' }
+            }
+            $read = Read-DwgJsonEntryObject $parsed $entryKind
+            return [pscustomobject]@{ Id = $Spec.Name; Path = $Path; HasEntry = $true; Command = $read.Command; Args = @($read.Args); UnreadableReason = $read.UnreadableReason }
+        }
+    }
+    # Entry not found by span scan: still read escaped keys.
+    if (-not (Test-JsonObject $doc)) {
+        return [pscustomobject]@{ Id = $Spec.Name; Path = $Path; HasEntry = $null; Command = $null; Args = @(); UnreadableReason = 'config file is not a JSON object' }
+    }
+    $rootProp = Get-JsonProperty $doc $rootKey
+    if ($rootProp.Found -and (Test-JsonObject $rootProp.Value)) {
+        $entryProp = Get-JsonProperty $rootProp.Value 'dwg-mcp'
+        if ($entryProp.Found) {
+            $read = Read-DwgJsonEntryObject $entryProp.Value $entryKind
+            return [pscustomobject]@{ Id = $Spec.Name; Path = $Path; HasEntry = $true; Command = $read.Command; Args = @($read.Args); UnreadableReason = $read.UnreadableReason }
+        }
+    }
+    return [pscustomobject]@{ Id = $Spec.Name; Path = $Path; HasEntry = $false; Command = $null; Args = @(); UnreadableReason = $null }
+}
+
+function Read-TomlStringToken([string]$Text, [int]$Index) {
+    if ($Index -lt 0 -or $Index -ge $Text.Length) { return $null }
+    $quote = $Text[$Index]
+    if ($quote -eq '"') {
+        if ($Index + 2 -lt $Text.Length -and $Text.Substring($Index, 3) -eq '"""') { return $null }
+        $i = $Index + 1
+        while ($i -lt $Text.Length) {
+            $c = $Text[$i]
+            if ($c -eq "`r" -or $c -eq "`n") { return $null }
+            if ($c -eq '\') { $i += 2; continue }
+            if ($c -eq '"') {
+                $raw = $Text.Substring($Index, $i - $Index + 1)
+                try { $val = $raw | ConvertFrom-Json } catch { return $null }
+                if (-not ($val -is [string])) { return $null }
+                return [pscustomobject]@{ Value = $val; NextIndex = $i + 1 }
+            }
+            $i++
+        }
+        return $null
+    }
+    if ($quote -eq "'") {
+        if ($Index + 2 -lt $Text.Length -and $Text.Substring($Index, 3) -eq "'''") { return $null }
+        $i = $Index + 1
+        while ($i -lt $Text.Length) {
+            $c = $Text[$i]
+            if ($c -eq "`r" -or $c -eq "`n") { return $null }
+            if ($c -eq "'") {
+                return [pscustomobject]@{ Value = $Text.Substring($Index + 1, $i - $Index - 1); NextIndex = $i + 1 }
+            }
+            $i++
+        }
+        return $null
+    }
+    return $null
+}
+
+function Skip-TomlArraySpace([string]$Text, [int]$Index) {
+    while ($Index -lt $Text.Length) {
+        $c = $Text[$Index]
+        if ($c -eq ' ' -or $c -eq "`t" -or $c -eq "`r" -or $c -eq "`n") { $Index++; continue }
+        if ($c -eq '#') {
+            while ($Index -lt $Text.Length -and $Text[$Index] -ne "`n") { $Index++ }
+            continue
+        }
+        break
+    }
+    return $Index
+}
+
+function Test-TomlLineEnd([string]$Text, [int]$Index) {
+    while ($Index -lt $Text.Length) {
+        $c = $Text[$Index]
+        if ($c -eq ' ' -or $c -eq "`t") { $Index++; continue }
+        if ($c -eq '#') { return $true }
+        if ($c -eq "`r" -or $c -eq "`n") { return $true }
+        return $false
+    }
+    return $true
+}
+
+function Read-DwgTomlClientEntry([string]$Text, [string]$Path, [string]$ClientId) {
+    $tables = [regex]::Matches($Text, '(?ms)^[ \t]*\[mcp_servers\.(?:"dwg-mcp"|''dwg-mcp''|dwg-mcp)\][ \t]*(?:#[^\r\n]*)?\r?$(?<body>.*?)(?=^[ \t]*\[|\z)')
+    if ($tables.Count -eq 0) {
+        if ($Text -match '(?m)^[ \t]*(?:\[mcp_servers\.(?:"dwg-mcp"|''dwg-mcp''|dwg-mcp)(?![A-Za-z0-9_-])|(?:mcp_servers\.)?(?:"dwg-mcp"|''dwg-mcp''|dwg-mcp)(?:\.[A-Za-z0-9_-]+)*[ \t]*=)') {
+            return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'could not parse TOML dwg-mcp entry' }
+        }
+        return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $false; Command = $null; Args = @(); UnreadableReason = $null }
+    }
+    if ($tables.Count -gt 1) {
+        return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'multiple TOML dwg-mcp tables' }
+    }
+    $body = $tables[0].Groups['body'].Value
+    $cmdMatches = [regex]::Matches($body, '(?m)^[ \t]*command[ \t]*=[ \t]*')
+    if ($cmdMatches.Count -eq 0) {
+        return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'TOML dwg-mcp entry has no command' }
+    }
+    if ($cmdMatches.Count -gt 1) {
+        return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'TOML dwg-mcp entry has multiple command keys' }
+    }
+    $cmdTok = Read-TomlStringToken $body ($cmdMatches[0].Index + $cmdMatches[0].Length)
+    if ($null -eq $cmdTok -or -not (Test-TomlLineEnd $body $cmdTok.NextIndex) -or [string]::IsNullOrWhiteSpace($cmdTok.Value)) {
+        return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'TOML dwg-mcp entry has no valid string command' }
+    }
+
+    $entryArgs = New-Object System.Collections.Generic.List[string]
+    $argsMatches = [regex]::Matches($body, '(?m)^[ \t]*args[ \t]*=[ \t]*')
+    if ($argsMatches.Count -gt 1) {
+        return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'TOML dwg-mcp entry has multiple args keys' }
+    }
+    if ($argsMatches.Count -eq 1) {
+        $pos = $argsMatches[0].Index + $argsMatches[0].Length
+        if ($pos -ge $body.Length -or $body[$pos] -ne '[') {
+            return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'TOML dwg-mcp args is not an array' }
+        }
+        $pos++
+        $closed = $false
+        while ($pos -lt $body.Length) {
+            $pos = Skip-TomlArraySpace $body $pos
+            if ($pos -ge $body.Length) { break }
+            if ($body[$pos] -eq ']') {
+                $pos++
+                if (-not (Test-TomlLineEnd $body $pos)) {
+                    return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'TOML dwg-mcp args has unexpected trailing content' }
+                }
+                $closed = $true
+                break
+            }
+            $argTok = Read-TomlStringToken $body $pos
+            if ($null -eq $argTok) {
+                return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'TOML dwg-mcp args contains an invalid element' }
+            }
+            $entryArgs.Add($argTok.Value)
+            $pos = Skip-TomlArraySpace $body $argTok.NextIndex
+            if ($pos -lt $body.Length -and $body[$pos] -eq ',') { $pos++; continue }
+            if ($pos -lt $body.Length -and $body[$pos] -eq ']') { continue }
+            return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'TOML dwg-mcp args array is malformed' }
+        }
+        if (-not $closed) {
+            return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $null; Args = @(); UnreadableReason = 'TOML dwg-mcp args array is unterminated' }
+        }
+    }
+    return [pscustomobject]@{ Id = $ClientId; Path = $Path; HasEntry = $true; Command = $cmdTok.Value; Args = @($entryArgs.ToArray()); UnreadableReason = $null }
+}
+
+# The dwg-mcp entry a client has now: config path, whether it exists, command
+# and args read by the client's shape (never env or other members), and any
+# reason the entry could not be read.
 function Get-DwgClientEntry($Spec) {
     $path = $null
     if ($Spec.Kind -eq 'file') { $path = Resolve-McpConfigPath $Spec }
     elseif ($Spec.Kind -eq 'cli' -and $Spec.Paths) { $path = $Spec.Paths[0] }
-    if ($Spec.Kind -eq 'deeplink') { return [pscustomobject]@{ Path = $null; HasEntry = $null; Command = $null } }
-    if (-not $path -or -not [IO.File]::Exists($path)) { return [pscustomobject]@{ Path = $path; HasEntry = $false; Command = $null } }
-    try { $text = [IO.File]::ReadAllText($path) } catch { return [pscustomobject]@{ Path = $path; HasEntry = $null; Command = $null } }
-    if ($path -match '(?i)\.toml$') {
-        $table = [regex]::Match($text, '(?ms)^\[mcp_servers\.(?:"dwg-mcp"|dwg-mcp)\][ \t]*\r?$(?<body>.*?)(?=^\[|\z)')
-        if (-not $table.Success) { return [pscustomobject]@{ Path = $path; HasEntry = $false; Command = $null } }
-        $value = [regex]::Match($table.Groups['body'].Value, '(?m)^[ \t]*command[ \t]*=[ \t]*(?:"(?<d>(?:[^"\\]|\\.)*)"|''(?<s>[^'']*)'')')
-        $command = if ($value.Groups['d'].Success) { [regex]::Unescape($value.Groups['d'].Value) } elseif ($value.Groups['s'].Success) { $value.Groups['s'].Value } else { $null }
-        return [pscustomobject]@{ Path = $path; HasEntry = $true; Command = $command }
-    }
-    $rootKey = if ($Spec.RootKey) { $Spec.RootKey } else { 'mcpServers' }
-    $rootOpen = Skip-JsonSpace $text 0
-    if ($rootOpen -ge $text.Length -or $text[$rootOpen] -ne '{') { return [pscustomobject]@{ Path = $path; HasEntry = $false; Command = $null } }
-    $keySpan = Get-JsonMemberSpan $text $rootOpen $rootKey
-    if ($null -eq $keySpan -or $text[$keySpan.ValueStart] -ne '{') { return [pscustomobject]@{ Path = $path; HasEntry = $false; Command = $null } }
-    $entry = Get-JsonMemberSpan $text $keySpan.ValueStart 'dwg-mcp'
-    if ($null -eq $entry) { return [pscustomobject]@{ Path = $path; HasEntry = $false; Command = $null } }
-    $member = $text.Substring($entry.ValueStart, $entry.MemberEnd - $entry.ValueStart)
-    $exe = [regex]::Match($member, '"(?<p>(?:[^"\\]|\\.)*?\.exe)"')
-    $command = if ($exe.Success) { $exe.Groups['p'].Value -replace '\\\\', '\' } else { $null }
-    return [pscustomobject]@{ Path = $path; HasEntry = $true; Command = $command }
+    if ($Spec.Kind -eq 'deeplink') { return [pscustomobject]@{ Id = $Spec.Name; Path = $null; HasEntry = $null; Command = $null; Args = @(); UnreadableReason = $null } }
+    if (-not $path -or -not [IO.File]::Exists($path)) { return [pscustomobject]@{ Id = $Spec.Name; Path = $path; HasEntry = $false; Command = $null; Args = @(); UnreadableReason = $null } }
+    try { $text = [IO.File]::ReadAllText($path) }
+    catch { return [pscustomobject]@{ Id = $Spec.Name; Path = $path; HasEntry = $null; Command = $null; Args = @(); UnreadableReason = 'config file could not be read' } }
+    if ($text -notmatch '\S') { return [pscustomobject]@{ Id = $Spec.Name; Path = $path; HasEntry = $false; Command = $null; Args = @(); UnreadableReason = $null } }
+    if ($path -match '(?i)\.toml$') { return Read-DwgTomlClientEntry $text $path $Spec.Name }
+    return Read-DwgJsonClientEntry $text $path $Spec
 }
 
-function Test-SamePath([string]$A, [string]$B) {
-    if (-not $A -or -not $B) { return $false }
-    try { return [string]::Equals([IO.Path]::GetFullPath($A), [IO.Path]::GetFullPath($B), [StringComparison]::OrdinalIgnoreCase) }
-    catch { return $false }
+function Add-DwgUnknownReferenceWarning([string]$ClientId, [string]$Reason) {
+    if (-not $script:bwResult) { return }
+    $prefix = "${ClientId}: "
+    if (@($script:bwResult.warnings | Where-Object { $_.code -eq 'CLIENT_REFERENCE_UNKNOWN' -and $_.message -like ($prefix + '*') }).Count) { return }
+    Add-BwWarning 'CLIENT_REFERENCE_UNKNOWN' ("{0}: {1}" -f $ClientId, $Reason)
+}
+
+# Shared reference decision used by both -Inspect (Get-DwgOldServerCopies) and
+# prune (Remove-StaleServerVersions). Returns normalized copy path -> List[clientId].
+# When a client's entry cannot be read or uses an unknown launcher with no path
+# under the product's server\ folder, every old copy counts as referenced by it
+# and one CLIENT_REFERENCE_UNKNOWN warning is recorded per client.
+function Get-DwgOldServerReferences([string]$InstallRoot, [string[]]$CopyDirs, $ClientEntries = $null) {
+    $refsByCopy = @{}
+    $normalizedCopies = @()
+    foreach ($dir in @($CopyDirs)) {
+        $norm = ConvertTo-DwgNormalizedPath $dir
+        if (-not $norm) { continue }
+        if (-not $refsByCopy.ContainsKey($norm)) {
+            $refsByCopy[$norm] = New-Object System.Collections.Generic.List[string]
+            $normalizedCopies += $norm
+        }
+    }
+    if ($normalizedCopies.Count -eq 0) { return $refsByCopy }
+
+    $normInstall = ConvertTo-DwgNormalizedPath $InstallRoot
+    $serverParent = if ($normInstall) { ConvertTo-DwgNormalizedPath (Split-Path -Parent $normInstall) } else { $null }
+    if ($null -eq $ClientEntries) {
+        $ClientEntries = @(foreach ($spec in @(Get-McpClientSpecs)) { Get-DwgClientEntry $spec })
+    }
+
+    foreach ($entry in @($ClientEntries)) {
+        if ($null -eq $entry) { continue }
+        $clientId = [string]$entry.Id
+
+        if ($entry.UnreadableReason) {
+            foreach ($copy in $normalizedCopies) {
+                if (-not $refsByCopy[$copy].Contains($clientId)) { $refsByCopy[$copy].Add($clientId) }
+            }
+            Add-DwgUnknownReferenceWarning $clientId ("{0}; keeping all old server copies." -f $entry.UnreadableReason)
+            continue
+        }
+
+        if (-not $entry.HasEntry) { continue }
+
+        $allPaths = New-Object System.Collections.Generic.List[string]
+        $cmdNorm = ConvertTo-DwgNormalizedPath $entry.Command
+        if ($cmdNorm) { $allPaths.Add($cmdNorm) }
+        foreach ($ap in @(Get-DwgCandidateArgPaths $entry.Args)) { $allPaths.Add($ap) }
+
+        $isProductExe = Test-DwgServerExeCommand $entry.Command
+        $underServerParent = $false
+        if ($serverParent) {
+            foreach ($p in $allPaths) {
+                if (Test-DwgPathInFolder $p $serverParent) { $underServerParent = $true; break }
+            }
+        }
+        if (-not $isProductExe -and -not $underServerParent) {
+            foreach ($copy in $normalizedCopies) {
+                if (-not $refsByCopy[$copy].Contains($clientId)) { $refsByCopy[$copy].Add($clientId) }
+            }
+            Add-DwgUnknownReferenceWarning $clientId ("unknown launcher '{0}' does not name a path under {1}; keeping all old server copies." -f $entry.Command, $serverParent)
+            continue
+        }
+
+        foreach ($copy in $normalizedCopies) {
+            foreach ($p in $allPaths) {
+                if (Test-DwgPathInFolder $p $copy -AllowEqual) {
+                    if (-not $refsByCopy[$copy].Contains($clientId)) { $refsByCopy[$copy].Add($clientId) }
+                    break
+                }
+            }
+        }
+    }
+    return $refsByCopy
 }
 
 # Detected clients and clients that already have a dwg-mcp entry.
@@ -1612,7 +2039,8 @@ function Get-DwgClientStates([string]$Exe) {
         if (-not $detected -and -not $entry.HasEntry) { continue }
         $points = if ($entry.HasEntry -and $entry.Command) { Test-SamePath $entry.Command $Exe } elseif ($entry.HasEntry) { $false } else { $null }
         [ordered]@{ id = $spec.Name; detected = $detected; has_entry = $entry.HasEntry; points_to_current = $points
-            command = $entry.Command; action = 'skipped'; scope = 'user'; path = $entry.Path; reason = 'not requested' }
+            command = $entry.Command; action = 'skipped'; scope = 'user'; path = $entry.Path
+            reason = $(if ($entry.UnreadableReason) { $entry.UnreadableReason } else { 'not requested' }) }
     }
 }
 
@@ -1620,12 +2048,18 @@ function Get-DwgClientStates([string]$Exe) {
 function Get-DwgOldServerCopies([string]$InstallRoot, $ClientStates) {
     $parent = Split-Path -Parent $InstallRoot
     if (-not $parent -or -not (Test-Path -LiteralPath $parent -PathType Container)) { return }
-    foreach ($dir in Get-ChildItem -LiteralPath $parent -Directory) {
-        if (Test-SamePath $dir.FullName $InstallRoot) { continue }
-        if (-not (Test-ServerCopy $dir.FullName)) { continue }
-        $prefix = $dir.FullName.TrimEnd('\') + '\'
-        $refs = @($ClientStates | Where-Object { $_.command -and $_.command.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.id })
-        [ordered]@{ path = $dir.FullName; running = (Test-BwExecutableRunning (Join-Path $dir.FullName 'dwg-mcp.exe')); referenced_by = $refs }
+    $dirs = @(Get-ChildItem -LiteralPath $parent -Directory | Where-Object {
+        -not (Test-SamePath $_.FullName $InstallRoot) -and (Test-ServerCopy $_.FullName)
+    })
+    if ($dirs.Count -eq 0) { return }
+    $refsByCopy = Get-DwgOldServerReferences -InstallRoot $InstallRoot -CopyDirs @($dirs | ForEach-Object { $_.FullName })
+    foreach ($dir in $dirs) {
+        $normDir = ConvertTo-DwgNormalizedPath $dir.FullName
+        $refs = @()
+        if ($normDir -and $refsByCopy.ContainsKey($normDir)) { $refs = @($refsByCopy[$normDir].ToArray()) }
+        $running = (Test-BwExecutableRunning (Join-Path $dir.FullName 'dwg-mcp.exe')) -or
+            (Test-BwExecutableRunning (Join-Path $dir.FullName 'Bimwright.Dwg.Server.exe'))
+        [ordered]@{ path = $dir.FullName; running = $running; referenced_by = $refs }
     }
 }
 
@@ -1670,7 +2104,7 @@ function Add-DwgPluginResults([int[]]$Selected, [int[]]$Refresh, [int[]]$Drop, [
 }
 
 function Add-DwgClientNextSteps($States, [string]$Exe) {
-    $stale = @($States | Where-Object { $_.has_entry -and $_.points_to_current -eq $false -and $_.command -match '(?i)(dwg-mcp|Bimwright\.Dwg\.Server)\.exe$' })
+    $stale = @($States | Where-Object { $_.has_entry -and $_.points_to_current -eq $false -and (Test-DwgServerExeCommand $_.command) })
     if ($stale.Count) {
         $detail = "{0} still start an older dwg-mcp server; point them at {1}" -f (($stale | ForEach-Object { $_.id }) -join ', '), $Exe
         if (@($stale | Where-Object { $_.id -ne 'claude-desktop' }).Count) { $detail += ' (or run install.ps1 -Client <name>)' }
@@ -2095,10 +2529,13 @@ if ($script:bwResult) {
     }
     if (-not $clientRequested) { foreach ($state in $states) { Add-BwResultItem 'clients' $state } }
     elseif ($Uninstall) {
-        $left = @($states | Where-Object { $_.has_entry })
-        if ($left.Count) { Add-BwNextStep 'UNCONFIGURE_CLIENT' ("These clients still have a dwg-mcp entry: {0}" -f (($left | ForEach-Object { $_.id }) -join ', ')) }
+        # IC-CLI-07: a failed client (for example one whose config could not be read) may still have its entry.
+        $left = @(@($states | Where-Object { $_.has_entry } | ForEach-Object { $_.id }) +
+            @($script:bwResult.clients | Where-Object { $_.action -eq 'failed' } | ForEach-Object { $_.id }) | Select-Object -Unique)
+        if ($left.Count) { Add-BwNextStep 'UNCONFIGURE_CLIENT' ("These clients still have a dwg-mcp entry, or their config could not be read: {0}" -f ($left -join ', ')) }
     }
-    if (@($script:bwResult.clients | Where-Object { $_.action -eq 'failed' }).Count -or
+    # IC-OUT-04: -WhatIf changes nothing, so clients it predicts to fail do not make it partial.
+    if ((-not $WhatIfPreference -and @($script:bwResult.clients | Where-Object { $_.action -eq 'failed' }).Count) -or
         @($script:bwResult.plugins | Where-Object { $_.action -eq 'failed' }).Count -or
         @($script:bwResult.errors | Where-Object { $_.code -eq 'REMOVE_FAILED' }).Count) { $outcome = 'partial' }
 }

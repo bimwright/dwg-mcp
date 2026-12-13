@@ -71,8 +71,9 @@ namespace Bimwright.Dwg.Server
                 "Usage: dwg-mcp [options]\n" +
                 "\n" +
                 "Options:\n" +
-                "  --target <selector>    AutoCAD year (2022-2027), pid:<PID> or id:acad-<year>-<PID>.\n" +
-                "                         Verify with dwg_switch_target before writes.\n" +
+                "  --target <selector>    auto, AutoCAD year (2022-2027), pid:<PID> or id:acad-<year>-<PID>.\n" +
+                "                         auto picks the only running instance, is refused when several match,\n" +
+                "                         and never moves an existing binding. Verify with dwg_switch_target before writes.\n" +
                 "  --toolsets <csv>       Toolsets to register (default: query,modify,meta,view).\n" +
                 "                         'all' enables the full surface.\n" +
                 "  --read-only            Strip every write/execute tool, including dwg_switch_target.\n" +
@@ -81,9 +82,9 @@ namespace Bimwright.Dwg.Server
                 "  --enable-send-code / --disable-send-code (default: enabled).\n" +
                 "  --enable-call-log / --disable-call-log (default: disabled).\n" +
                 "  --enable-toolbaker / --disable-toolbaker\n" +
-                "  --response-budget-bytes <n>       Final MCP tool-result budget (default: 83886080).\n" +
-                "  --response-warn-bytes <n>         Warning threshold (default: 1048576, capped by budget).\n" +
-                "  --response-strong-warn-bytes <n>  Strong warning threshold (default: 8388608, capped by budget).\n" +
+                "  --response-budget-bytes <n>       Final MCP tool-result budget (default: 1048576 text, 83886080 image).\n" +
+                "  --response-warn-bytes <n>         Warning threshold (default: 65536 text, 1048576 image; capped by budget).\n" +
+                "  --response-strong-warn-bytes <n>  Strong warning threshold (default: 262144 text, 8388608 image; capped).\n" +
                 "                         ASCII decimal bytes; budget >= 4096 and 0 < warn <= strong <= budget.\n" +
                 "                         Per tool result, excluding the JSON-RPC envelope; no automatic retry.\n" +
                 "  --allow-lan-bind       Parsed but not yet implemented (loopback only).\n" +

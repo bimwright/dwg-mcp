@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using Bimwright.Dwg.Plugin.Localization;
 using Newtonsoft.Json.Linq;
 
@@ -194,8 +195,23 @@ namespace Bimwright.Dwg.Plugin
                 try
                 {
                     File.WriteAllText(temporary, root.ToString(Newtonsoft.Json.Formatting.Indented, Array.Empty<Newtonsoft.Json.JsonConverter>()));
-                    if (File.Exists(path)) File.Replace(temporary, path, null);
-                    else File.Move(temporary, path);
+                    for (var attempt = 1; ; attempt++)
+                    {
+                        try
+                        {
+                            if (File.Exists(path)) File.Replace(temporary, path, null);
+                            else File.Move(temporary, path);
+                            break;
+                        }
+                        catch (IOException) when (attempt < 5)
+                        {
+                            Thread.Sleep(attempt * 10);
+                        }
+                        catch (UnauthorizedAccessException) when (attempt < 5)
+                        {
+                            Thread.Sleep(attempt * 10);
+                        }
+                    }
                 }
                 finally { if (File.Exists(temporary)) File.Delete(temporary); }
                 return true;

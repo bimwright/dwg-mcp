@@ -25,7 +25,8 @@ namespace Bimwright.Dwg.Plugin
             if (expected?.Value<int?>("protocol") != 1 || expected.Value<bool?>("selection_confirmed") != true
                 || string.IsNullOrEmpty(expected.Value<string>("document_id")))
                 throw new InvalidOperationException("DOCUMENT_UNCONFIRMED: verify the intended active drawing with dwg_switch_target before this operation.");
-            CheckDocument(expected, documentId, false);
+            // These reads are defined on the verified drawing, so a changed drawing is refused as for a write.
+            CheckDocument(expected, documentId, true);
         }
 
         public static void CheckInstance(JObject expected, int pid, DateTime startUtc, bool write)
@@ -44,10 +45,13 @@ namespace Bimwright.Dwg.Plugin
 
         public static void CheckDocument(JObject expected, string actualDocumentId, bool write)
         {
+            // FC-DOC-04 / FC-DOC-05: only writes need the confirmed drawing. Reads run on the active drawing and
+            // report it in _target, so a drawing change never blocks them.
+            if (!write) return;
             var documentId = expected?.Value<string>("document_id");
-            if (write && string.IsNullOrEmpty(documentId))
+            if (string.IsNullOrEmpty(documentId))
                 throw new InvalidOperationException("DOCUMENT_UNCONFIRMED: verify the active drawing with dwg_switch_target before writes.");
-            if (documentId != null && !string.Equals(documentId, actualDocumentId, StringComparison.Ordinal))
+            if (!string.Equals(documentId, actualDocumentId, StringComparison.Ordinal))
                 throw new InvalidOperationException("DOCUMENT_CHANGED: the active drawing changed; command was not started. Inspect and verify the intended drawing again.");
         }
     }

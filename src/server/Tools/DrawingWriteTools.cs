@@ -42,7 +42,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("save_drawing", request, request);
         }
 
-        [McpServerTool(Name = "dwg_purge_drawing", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_purge_drawing", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false), Description(
             "Purge unused named objects (layers, blocks, styles) from the current drawing." +
             " dry_run=true only previews candidates; actual purge requires confirm=true. Use AutoCAD UNDO immediately to restore purged drawing objects before saving.")]
         public static Task<string> PurgeDrawing(

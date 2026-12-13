@@ -178,7 +178,7 @@ namespace Bimwright.Dwg.Plugin
                         _isAccepting, expectedTarget, cmd, target => actualTarget = target, cancellationToken);
 
                 string resultJson = null;
-                if (result.Ok)
+                if (result.Result != null)
                 {
                     try
                     {
@@ -272,7 +272,7 @@ namespace Bimwright.Dwg.Plugin
             {
                 id,
                 ok = result.Ok,
-                result = result.Ok ? (resultPrepared ? result.Result : McpResponsePrivacy.FilterResult(cmd, result.Result)) : null,
+                result = result.Result != null ? (resultPrepared ? result.Result : McpResponsePrivacy.FilterResult(cmd, result.Result)) : null,
                 error = result.Ok ? null : McpResponsePrivacy.SanitizeError(result.Error)
             }, actualTarget, capture);
         }

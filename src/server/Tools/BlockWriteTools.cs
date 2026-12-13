@@ -46,7 +46,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("insert_block", request, request);
         }
 
-        [McpServerTool(Name = "dwg_set_block_attributes", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_set_block_attributes", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false), Description(
             "Set attribute values on a block reference identified by handle. attributes is a JSON object." +
             " Call dwg_survey_change_impact on target handles first and read back after." +
             " Changes the current drawing; use AutoCAD UNDO immediately to reverse drawing edits before saving. Disabled in read-only mode.")]
@@ -70,7 +70,7 @@ namespace Bimwright.Dwg.Server.Tools
             return ToolGateway.LoggedCall("set_block_attributes", request, request);
         }
 
-        [McpServerTool(Name = "dwg_explode_block", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
+        [McpServerTool(Name = "dwg_explode_block", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false), Description(
             "Explode a block reference identified by handle." +
             " Call dwg_survey_change_impact on target handles first and read back after." +
             " Changes the current drawing; use AutoCAD UNDO immediately to reverse drawing edits before saving. Disabled in read-only mode.")]

@@ -80,7 +80,13 @@ namespace Bimwright.Dwg.Server
 
         internal async Task<JObject> SwitchTargetAsync(string selector, bool verify = true, string expectedDocumentId = null, bool rebind = false)
         {
-            selector = AuthToken.NormalizeTarget(selector);
+            try { selector = AuthToken.NormalizeTarget(selector); }
+            catch (ArgumentException ex)
+            {
+                throw new ArgumentException(
+                    AuthToken.InvalidTargetSelectorCode + ": Invalid target selector '" + (selector ?? string.Empty).Trim() + "'. Expected " + AuthToken.AcceptedTargetSelectorForms + ". The binding was not changed.",
+                    ex);
+            }
             var before = _binding.Generation;
             var candidate = _binding.Candidate(_select(selector));
             _binding.PrepareSwitch(before, candidate, selector, rebind, expectedDocumentId);
@@ -105,7 +111,11 @@ namespace Bimwright.Dwg.Server
                     throw new InvalidOperationException("PAIRING_REQUIRED: gateway and plugin must both support target/document guards. Update them together; previous binding was preserved.");
                 if (response?.Id != id || response.Ok != true || health?.Value<bool?>("ok") != true || stamp?.Value<int?>("protocol") != 1)
                     throw new InvalidOperationException("TARGET_VERIFICATION_FAILED: health/document identity was not verified. Update gateway and plugin together if the target protocol is missing. Previous binding was preserved.");
-                TargetContract.CheckInstance(stamp, candidate.Discovery.Pid, candidate.Discovery.ProcessStartUtc ?? DateTime.MinValue, false);
+                try { TargetContract.CheckInstance(stamp, candidate.Discovery.Pid, candidate.Discovery.ProcessStartUtc ?? DateTime.MinValue, false); }
+                catch (InvalidOperationException ex)
+                {
+                    throw new InvalidOperationException(ex.Message + " Previous binding was preserved.", ex);
+                }
             }
             await _writeGate.WaitAsync();
             try { _binding.Commit(before, candidate, stamp, verify, selector, rebind); }
@@ -150,14 +160,19 @@ namespace Bimwright.Dwg.Server
                             (health.Result as JObject)?.Value<int?>("script_task_contract_version") != ScriptTaskContract.Version)
                             return Error(requestId, "SCRIPT_TASK_CONTRACT_UNSUPPORTED: the plugin did not confirm result_contract=task_v1 support. No script was sent or executed. Update gateway and plugin together.");
                     }
-                    // Older plugins ignore unknown keys and would run an atomic batch non-atomically.
-                    if (cmd == "batch_execute" && BatchContract.IsAtomic(parameters as JToken ?? (parameters == null ? null : JToken.FromObject(parameters))))
+                    // Older plugins ignore continue_on_error and keep running after a failed step,
+                    // or ignore atomic and run an atomic batch non-atomically.
+                    if (cmd == "batch_execute")
                     {
+                        var batchParams = parameters as JToken ?? (parameters == null ? null : JToken.FromObject(parameters));
                         var healthId = Guid.NewGuid().ToString("N");
                         var health = await SendToAsync(call, "health", new JObject(), healthId, Timeout, true, bindTask: false);
-                        if (health?.Id != healthId || health.Ok != true ||
-                            (health.Result as JObject)?.Value<int?>("atomic_batch_version") != BatchContract.AtomicVersion)
+                        var healthResult = health?.Id == healthId && health.Ok ? health.Result as JObject : null;
+                        if (BatchContract.IsAtomic(batchParams) &&
+                            healthResult?.Value<int?>("atomic_batch_version") != BatchContract.AtomicVersion)
                             return Error(requestId, "ATOMIC_BATCH_UNSUPPORTED: the plugin did not confirm atomic batch support. No command was sent or executed. Update gateway and plugin together.");
+                        if (healthResult?.Value<int?>("batch_contract_version") != BatchContract.ContractVersion)
+                            return Error(requestId, "BATCH_CONTRACT_UNSUPPORTED: the plugin did not confirm stop-on-error batch support. No command was sent or executed. Update gateway and plugin together.");
                     }
                     if (cmd == "report_task_result" && parameters is ReportTaskRequest report && report.CallIds != null)
                     {
@@ -345,6 +360,8 @@ namespace Bimwright.Dwg.Server
                 if (response == null)
                     return Error(requestId, "unparseable response: empty response envelope");
                 response.ChangeCapture = envelope["_change_capture"] as JObject;
+                // FC-BUSY-01..03: every consumer sees an older plugin's ACAD_BUSY as HOST_BUSY (not started).
+                if (!response.Ok) response.Error = HostBusyContract.Normalize(response.Error);
                 return response;
             }
             catch (JsonException ex)

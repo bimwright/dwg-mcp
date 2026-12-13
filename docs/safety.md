@@ -9,7 +9,7 @@
 
 ## Permissions and Auto Mode
 
-Every tool except `dwg_send_code` declares explicit `ReadOnly`, `Destructive`, `Idempotent`, and `OpenWorld` hints.
+Every tool except `dwg_send_code` declares explicit `ReadOnly`, `Destructive`, `Idempotent`, and `OpenWorld` hints. A tool that deletes or overwrites existing drawing data is marked destructive even when AutoCAD UNDO can restore the change.
 
 - Full mode (`--toolsets all`): **79 tools**.
 - Default read-only mode (`--read-only`): **24 tools**.

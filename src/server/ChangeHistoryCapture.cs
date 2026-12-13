@@ -15,11 +15,23 @@ internal sealed partial class ChangeHistoryCapture(string directory)
         Environment.GetEnvironmentVariable("LOCALAPPDATA") is { Length: > 0 } local ? local
             : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Bimwright", "dwg-mcp", "history"));
 
+    // Refusals that say the command was not started: AutoCAD busy (an older plugin's ACAD_BUSY arrives normalized),
+    // the plugin queue full, the plugin's target/document guards, and a pipe the gateway refused before sending.
+    private static readonly string[] NotStartedCodes = [HostBusyContract.Code, "QUEUE_FULL", "TARGET_CHANGED", "TARGET_UNCONFIRMED",
+        "TARGET_UNAVAILABLE", "DOCUMENT_CHANGED", "DOCUMENT_UNCONFIRMED", "PAIRING_REQUIRED"];
+
     internal void Complete(string tool, string callId, bool enabled, McpResponse response)
     {
         var capture = response.ChangeCapture;
         response.ChangeCapture = null;
         if (!ChangeCaptureContract.Tracks(tool)) return;
+        // FC-BUSY-04: a command that was not started changed nothing, so it gets no history receipt, like a refusal the
+        // gateway makes before sending. A timeout or lost connection is not in this list and stays outcome_unknown.
+        if (NotStarted(response, capture))
+        {
+            response.History = null;
+            return;
+        }
 
         var receipt = new JObject { ["call_id"] = callId, ["status"] = "disabled", ["coverage"] = "none",
             ["observed"] = 0, ["stored"] = 0, ["reason_status"] = "unassigned" };
@@ -41,9 +53,12 @@ internal sealed partial class ChangeHistoryCapture(string directory)
         if (capture["coverage_reason"] is JValue reason) receipt["coverage_reason"] = reason.DeepClone();
         if (status != "captured") return;
 
-        if (!response.Ok || response.Target?.Value<string>("document_id") is not { Length: > 0 }
+        var partialBatch = tool == "batch_execute"
+            && BatchContract.IsPartialFailure(response.Result)
+            && !BatchContract.IsRolledBack(response.Result);
+        if ((!response.Ok && !partialBatch) || response.Target?.Value<string>("document_id") is not { Length: > 0 }
             || !IsKey(key) || capture["deltas"] is not JArray deltas || deltas.Count is 0 or > ChangeCaptureContract.MaxDeltas
-            || (tool == "batch_execute" && ((response.Result as JObject)?.Value<bool?>("rolled_back") == true))
+            || (tool == "batch_execute" && BatchContract.IsRolledBack(response.Result))
             || Encoding.UTF8.GetByteCount(capture.ToString(Formatting.None)) > ChangeCaptureContract.MaxCaptureBytes)
         {
             receipt["status"] = "outcome_unknown";
@@ -117,6 +132,11 @@ internal sealed partial class ChangeHistoryCapture(string directory)
         => command.Parameters.AddWithValue(name, value ?? DBNull.Value);
 
     private static string Json(JToken token) => token == null || token.Type == JTokenType.Null ? null : token.ToString(Formatting.None);
+
+    // A change-capture envelope means the plugin entered the command, so that reply is never read as not started.
+    private static bool NotStarted(McpResponse response, JObject capture)
+        => !response.Ok && capture == null && response.Error is { } error
+            && NotStartedCodes.Any(code => error.StartsWith(code + ":", StringComparison.Ordinal));
 
     internal static bool IsKey(string key) => key?.Length == 64 && key.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 }
