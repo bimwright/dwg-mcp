@@ -29,7 +29,7 @@ namespace Bimwright.Dwg.Tests
         [Fact]
         public void Every_non_code_tool_sets_all_four_hints_explicitly()
         {
-            Assert.Equal(79, Methods.Length);
+            Assert.Equal(84, Methods.Length);
             foreach (var method in Methods)
             {
                 var attribute = method.CustomAttributes.Single(a => a.AttributeType == typeof(McpServerToolAttribute));

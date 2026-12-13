@@ -50,6 +50,8 @@ namespace Bimwright.Dwg.Tests
                 "dwg_create_rectangle",
                 "dwg_create_table",
                 "dwg_create_text",
+                "dwg_delete_code_module",
+                "dwg_delete_skill",
                 "dwg_dismiss_bake_suggestion",
                 "dwg_erase_entities",
                 "dwg_explode_block",
@@ -72,6 +74,7 @@ namespace Bimwright.Dwg.Tests
                 "dwg_list_bake_suggestions",
                 "dwg_list_baked_tools",
                 "dwg_list_blocks",
+                "dwg_list_code_modules",
                 "dwg_list_layers",
                 "dwg_list_open_documents",
                 "dwg_list_recent_drawings",
@@ -86,7 +89,9 @@ namespace Bimwright.Dwg.Tests
                 "dwg_rotate_entities",
                 "dwg_run_baked_tool",
                 "dwg_run_lisp",
+                "dwg_save_code_module",
                 "dwg_save_drawing",
+                "dwg_save_skill",
                 "dwg_scale_entities",
                 "dwg_select_by_layer",
                 "dwg_select_by_type",
@@ -281,6 +286,8 @@ namespace Bimwright.Dwg.Tests
             {
                 "BatchTools",
                 "ChangeHistoryTools",
+                "CodeModuleReadTools",
+                "CodeModuleWriteTools",
                 "CodeTools",
                 "HealthTools",
                 "MetaTools",
@@ -297,6 +304,7 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(new[]
             {
                 "ChangeHistoryTools",
+                "CodeModuleReadTools",
                 "HealthTools",
                 "MetaTools",
                 "QueryTools",
@@ -306,14 +314,14 @@ namespace Bimwright.Dwg.Tests
 
             var codeWriteTypeNames = InvokeToolTypeResolver(method, new[] { "code" }, readOnly: false);
             var codeReadOnlyTypeNames = InvokeToolTypeResolver(method, new[] { "code" }, readOnly: true);
-            Assert.Equal(new[] { "CodeTools" }, codeWriteTypeNames);
-            Assert.Equal(Array.Empty<string>(), codeReadOnlyTypeNames);
+            Assert.Equal(new[] { "CodeModuleReadTools", "CodeModuleWriteTools", "CodeTools" }, codeWriteTypeNames);
+            Assert.Equal(new[] { "CodeModuleReadTools" }, codeReadOnlyTypeNames);
 
             // meta alone carries dwg_send_code (rvt-mcp parity); read-only strips it.
             var metaWriteTypeNames = InvokeToolTypeResolver(method, new[] { "meta" }, readOnly: false);
             var metaReadOnlyTypeNames = InvokeToolTypeResolver(method, new[] { "meta" }, readOnly: true);
-            Assert.Equal(new[] { "BatchTools", "ChangeHistoryTools", "CodeTools", "MetaTools", "ReportTools" }, metaWriteTypeNames);
-            Assert.Equal(new[] { "ChangeHistoryTools", "MetaTools", "ReportTools" }, metaReadOnlyTypeNames);
+            Assert.Equal(new[] { "BatchTools", "ChangeHistoryTools", "CodeModuleReadTools", "CodeModuleWriteTools", "CodeTools", "MetaTools", "ReportTools" }, metaWriteTypeNames);
+            Assert.Equal(new[] { "ChangeHistoryTools", "CodeModuleReadTools", "MetaTools", "ReportTools" }, metaReadOnlyTypeNames);
 
             var toolBakerWriteTypeNames = InvokeToolTypeResolver(method, new[] { "toolbaker" }, readOnly: false);
             var toolBakerReadOnlyTypeNames = InvokeToolTypeResolver(method, new[] { "toolbaker" }, readOnly: true);

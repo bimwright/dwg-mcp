@@ -35,6 +35,9 @@ namespace Bimwright.Dwg.Server
             (new[] { "toolbaker" }, typeof(ToolBakerWriteTools), true, static mcp => mcp.WithTools<ToolBakerWriteTools>()),
             // meta carries code on the default surface; code remains an explicit alias.
             (new[] { "meta", "code" }, typeof(CodeTools), true, RegisterCodeToolsWithSendCodePolicy),
+            // Q9 / 9.2: list reads local storage and stays under --read-only; save/delete follow send_code.
+            (new[] { "meta", "code" }, typeof(CodeModuleReadTools), false, static mcp => mcp.WithTools<CodeModuleReadTools>()),
+            (new[] { "meta", "code" }, typeof(CodeModuleWriteTools), true, RegisterCodeModuleWriteToolsWithSendCodePolicy),
             (new[] { "annotation" }, typeof(AnnotationTools), true, static mcp => mcp.WithTools<AnnotationTools>()),
             (new[] { "block" }, typeof(BlockTools), false, static mcp => mcp.WithTools<BlockTools>()),
             (new[] { "block" }, typeof(BlockWriteTools), true, static mcp => mcp.WithTools<BlockWriteTools>()),
@@ -94,7 +97,7 @@ namespace Bimwright.Dwg.Server
             foreach (var toolType in ResolveToolTypesForRegistration(enabled, readOnly))
             {
                 IEnumerable<MethodInfo> methods;
-                if (toolType == typeof(CodeTools))
+                if (toolType == typeof(CodeTools) || toolType == typeof(CodeModuleWriteTools))
                     methods = SendCodePolicy.ExposedMethods(toolType, sendCodeEnabled);
                 else if (toolType == typeof(MetaTools) || toolType == typeof(ReportTools)
                     || toolType == typeof(ViewTools) || toolType == typeof(ChangeHistoryTools))
@@ -137,6 +140,10 @@ namespace Bimwright.Dwg.Server
 
         private static IMcpServerBuilder RegisterCodeToolsWithSendCodePolicy(IMcpServerBuilder mcp)
             => mcp.WithTools(SendCodePolicy.ExposedMethods(typeof(CodeTools),
+                ServerState.Config?.EnableSendCodeOrDefault ?? true)
+                .Select(method => McpServerTool.Create(method)));
+        private static IMcpServerBuilder RegisterCodeModuleWriteToolsWithSendCodePolicy(IMcpServerBuilder mcp)
+            => mcp.WithTools(SendCodePolicy.ExposedMethods(typeof(CodeModuleWriteTools),
                 ServerState.Config?.EnableSendCodeOrDefault ?? true)
                 .Select(method => McpServerTool.Create(method)));
         private static IMcpServerBuilder RegisterMetaToolsWithReadOnlyPolicy(IMcpServerBuilder mcp)

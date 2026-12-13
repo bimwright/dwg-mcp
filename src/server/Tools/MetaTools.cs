@@ -9,7 +9,7 @@ using Newtonsoft.Json;
 namespace Bimwright.Dwg.Server.Tools
 {
     [McpServerToolType]
-    public class MetaTools
+    public partial class MetaTools
     {
         [McpServerTool(Name = "dwg_list_available_targets", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false), Description(
             "List running AutoCAD instances with target_id, PID and process start time. In full mode select the intended instance using dwg_switch_target(target='pid:<PID>'). " +
@@ -132,11 +132,11 @@ namespace Bimwright.Dwg.Server.Tools
         }
 
         [McpServerTool(Name = "dwg_get_workflow", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false), Description(
-            "List or load bundled AutoCAD workflow procedures (translate_text, review_large_drawing, safe_edit). " +
+            "List or load bundled AutoCAD workflow procedures (translate_text, review_large_drawing, safe_edit) and user skills saved with dwg_save_skill. " +
             "Omit name to list available workflows and their one-line descriptions; pass an id, prompt name, skill name or skill:// URI to read the full procedure adapted to the active toolsets and --read-only mode. " +
             "Read-only and server-only; never contacts AutoCAD or modifies any drawing.")]
         public static Task<string> GetWorkflow(
-            [Description("Optional workflow id (translate_text, review_large_drawing, safe_edit), prompt name, skill name or skill:// URI. Omit to list all workflows.")] string name = null)
+            [Description("Optional workflow id (translate_text, review_large_drawing, safe_edit), prompt name, skill name, user skill name or skill:// URI. Omit to list all workflows.")] string name = null)
         {
             var config = ServerState.Config ?? new DwgMcpConfig();
             var clientName = PluginClient.ResolveCurrentClientName();
@@ -146,23 +146,56 @@ namespace Bimwright.Dwg.Server.Tools
                 var workflows = Prompts.WorkflowCatalog.All.Select(def =>
                 {
                     var missing = Prompts.WorkflowCatalog.GetMissingToolsets(def, config);
-                    return new
+                    return (object)new
                     {
                         id = def.Id,
+                        source = "built-in",
                         skill_uri = def.SkillUri,
                         prompt = def.PromptName,
                         description = def.Description,
                         available = missing.Length == 0,
                         missing_toolsets = missing
                     };
-                }).ToArray();
+                }).Concat(Prompts.UserSkillStore.ListAll().Select(user =>
+                {
+                    var missing = Prompts.UserSkillStore.GetMissingToolsets(user, config);
+                    return (object)new
+                    {
+                        id = user.Name,
+                        source = "user",
+                        skill_uri = user.SkillUri,
+                        prompt = (string)null,
+                        description = user.Description,
+                        available = missing.Length == 0,
+                        missing_toolsets = missing,
+                        updated_utc = user.UpdatedUtc.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                    };
+                })).ToArray();
                 return Ok(new { read_only = config.ReadOnlyOrDefault, workflows });
             }
 
             if (!Prompts.WorkflowCatalog.TryFind(name, out var matched))
             {
                 McpFeatureLogging.LogWorkflowTool(name, null, "stdio", clientName);
-                var available = string.Join(", ", Prompts.WorkflowCatalog.All.Select(w => w.Id));
+                // Q9 / 9.3: a user skill never shadows a bundled workflow; it is looked up only after them.
+                if (Prompts.UserSkillStore.TryFind(name, out var userSkill))
+                {
+                    var missingForUser = Prompts.UserSkillStore.GetMissingToolsets(userSkill, config);
+                    return Ok(new
+                    {
+                        id = userSkill.Name,
+                        source = "user",
+                        skill_uri = userSkill.SkillUri,
+                        prompt = (string)null,
+                        description = userSkill.Description,
+                        read_only = config.ReadOnlyOrDefault,
+                        available = missingForUser.Length == 0,
+                        missing_toolsets = missingForUser,
+                        body = Prompts.UserSkillStore.RenderBody(userSkill, config)
+                    });
+                }
+                var available = string.Join(", ", Prompts.WorkflowCatalog.All.Select(w => w.Id)
+                    .Concat(Prompts.UserSkillStore.ListAll().Select(u => u.Name)));
                 return Refuse($"INVALID_ARGUMENT: Unknown workflow '{name.Trim()}'. Available: {available}.");
             }
 
@@ -171,6 +204,7 @@ namespace Bimwright.Dwg.Server.Tools
             return Ok(new
             {
                 id = matched.Id,
+                source = "built-in",
                 skill_uri = matched.SkillUri,
                 prompt = matched.PromptName,
                 description = matched.Description,

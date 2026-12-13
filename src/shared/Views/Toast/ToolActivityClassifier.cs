@@ -20,7 +20,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             "list_available_targets", "get_current_target", "list_recent_drawings", "list_open_documents", "get_workflow", "report_task_result",
             "get_change_records", "history_drawing_key", "survey_change_impact", "get_report_history",
             "zoom_extents", "zoom_window", "zoom_to_entity",
-            "list_baked_tools", "list_bake_suggestions", "create_bake_issue_draft"
+            "list_baked_tools", "list_bake_suggestions", "create_bake_issue_draft", "list_code_modules"
         };
 
         public static ToolActivityKind Classify(string commandName) =>

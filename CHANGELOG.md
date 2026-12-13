@@ -29,6 +29,14 @@
 - Add bounded passive MCP feature logging (`[McpSession]`, `[Prompts]`, `[Skills]`, `[Workflows]`, `[Tasks]`) via `DiagnosticLog` to `dwg-mcp.log` (never creates `*.jsonl` call logs when `--disable-call-log` is set).
 - The server instructions and the READMEs link the feedback page (https://bimwright.dev/feedback). The link is descriptive only; nothing is sent.
 
+### Code Modules and user skills (Q9)
+
+- Add Code Modules, ported from rvt-mcp: `dwg_save_code_module`, `dwg_list_code_modules`, `dwg_delete_code_module` and a `modules` parameter on `dwg_send_code`. A module is a reusable C# helper (types, delegates and methods only) saved in `%LOCALAPPDATA%\Bimwright\dwg-mcp\modules\` after a compile-only check on the pinned AutoCAD (an active drawing is required; nothing runs). `dwg_send_code(modules=[...])` sends the saved modules and their `requires` with the script, and AutoCAD compiles them together, also with `compile_only`; errors name `module:<name>` and its line. Limits: 64 KiB per module, 32 resolved modules, 256 KiB in all, dependency depth 16. `expected_hash` on save and delete is optional: pass the `hash` from `dwg_list_code_modules` to change only that revision (`MODULE_CONFLICT` otherwise, nothing changes). Module source with credential-like values is refused (`SCRIPT_SOURCE_NOT_STORABLE`); the call log keeps the source length and SHA-256 only.
+- `dwg_save_code_module` and `dwg_delete_code_module` are removed with `dwg_send_code` (`--disable-send-code`, `--read-only`); `dwg_list_code_modules` reads local storage only and stays available, also under `--read-only`. Modules never run LISP.
+- Gateway and plugin must be updated together for modules: the gateway checks `script_modules_version` on plugin health and refuses an older plugin with `SCRIPT_MODULES_UNSUPPORTED` and `isError=true` before sending the script. Scripts without modules are unchanged.
+- Add user skills, ported from rvt-mcp: `dwg_save_skill` and `dwg_delete_skill` save and remove Markdown procedures in `%LOCALAPPDATA%\Bimwright\dwg-mcp\skills\<name>\SKILL.md`. A saved skill appears at once after the bundled skills in MCP `skills/list`, `resources/list` and `dwg_get_workflow` (marked as user-saved guidance) and leaves them when deleted. Bundled skills cannot be overwritten or deleted; 96 KiB per skill, 50 skills; symlinks and junctions are refused. Both tools are removed under `--read-only`.
+- Tool count: 84 (60 at bare default startup); `--read-only` exposes 25 by default and 31 with `--toolsets all`.
+
 ### Toast
 
 - A card that slides to another corner now always stops in its place. When the last frames of the slide were not drawn (for example while AutoCAD was busy), the card stayed where the last drawn frame left it until the next update moved it. Same fix as bimwright/rvt-mcp#136.

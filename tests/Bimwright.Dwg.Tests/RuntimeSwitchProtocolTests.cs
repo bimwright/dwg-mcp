@@ -19,20 +19,20 @@ namespace Bimwright.Dwg.Tests
     public class RuntimeSwitchProtocolTests
     {
         [Theory]
-        [InlineData("", 55, true, true)]
-        [InlineData("--disable-send-code", 54, false, true)]
-        [InlineData("--read-only --enable-send-code", 24, false, false)]
-        [InlineData("--toolsets all", 79, true, true)]
-        [InlineData("--toolsets all --disable-send-code", 78, false, true)]
-        [InlineData("--toolsets all --read-only --enable-send-code", 30, false, false)]
-        [InlineData("--toolsets all --disable-toolbaker", 73, true, true)]
+        [InlineData("", 60, true, true)]
+        [InlineData("--disable-send-code", 57, false, true)]
+        [InlineData("--read-only --enable-send-code", 25, false, false)]
+        [InlineData("--toolsets all", 84, true, true)]
+        [InlineData("--toolsets all --disable-send-code", 81, false, true)]
+        [InlineData("--toolsets all --read-only --enable-send-code", 31, false, false)]
+        [InlineData("--toolsets all --disable-toolbaker", 78, true, true)]
         [InlineData("--toolsets query", 12, false, false)]
-        [InlineData("--toolsets meta", 16, true, true)]
+        [InlineData("--toolsets meta", 21, true, true)]
         [InlineData("--toolsets modify", 21, false, false)]
-        [InlineData("--toolsets code", 2, true, true)]
-        [InlineData("--toolsets meta,code", 16, true, true)]
-        [InlineData("--toolsets meta --disable-send-code", 15, false, true)]
-        [InlineData("--toolsets code --disable-send-code", 1, false, true)]
+        [InlineData("--toolsets code", 5, true, true)]
+        [InlineData("--toolsets meta,code", 21, true, true)]
+        [InlineData("--toolsets meta --disable-send-code", 18, false, true)]
+        [InlineData("--toolsets code --disable-send-code", 2, false, true)]
         [InlineData("--toolsets view --read-only", 3, false, false)]
         [InlineData("--toolsets block --read-only", 2, false, false)]
         [InlineData("--toolsets drawing --read-only", 1, false, false)]
@@ -209,8 +209,8 @@ namespace Bimwright.Dwg.Tests
         // SDK-UPGRADE, SDK-OLD-AND-NEW-CLIENT, SDK-TOOLS-SNAPSHOT: server/discover (MCP 2026-07-28) delivers versions,
         // serverInfo (_meta), tasks/skills extensions, <= 2 KB instructions ending with Safety & permissions, and tools/list metadata.
         [Theory]
-        [InlineData("", 55)]
-        [InlineData("--read-only", 24)]
+        [InlineData("", 60)]
+        [InlineData("--read-only", 25)]
         public async Task Server_discover_negotiates_2026_07_28_and_delivers_tools_over_stdio(string flags, int expectedCount)
         {
             var root = Path.Combine(Path.GetTempPath(), "dwg-discover-" + Guid.NewGuid().ToString("N"));
