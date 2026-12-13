@@ -301,6 +301,91 @@ namespace Bimwright.Dwg.Tests
             }, configureConfig: cfg => cfg.ResponseBudgetBytes = budget);
         }
 
+        // FC-RSP-01/04 with MCP Tasks and the default configuration: a text write result one byte under, at and one byte
+        // over each threshold is delivered the same way synchronously and as a task. The padding is calibrated per mode to
+        // the exact bytes the response budget measures. No task-capable tool returns an image, and the two task-capable
+        // reads (profile, bands) fit their own pages of at most 64 KiB, so this path is a write.
+        [Theory]
+        [InlineData(64 * 1024)]
+        [InlineData(256 * 1024)]
+        [InlineData(1024 * 1024)]
+        public async Task Text_write_result_around_each_default_threshold_is_delivered_the_same_way_synchronously_and_as_a_task(int threshold)
+        {
+            var startUtc = new DateTime(2026, 11, 27, 10, 0, 0, DateTimeKind.Utc);
+            var padding = 0;
+            using var host = new FakeAcadWireHost((req, reply) =>
+            {
+                if (req.Value<string>("cmd") == "export_dxf")
+                    reply(new JObject
+                    {
+                        ["id"] = req["id"],
+                        ["ok"] = true,
+                        ["result"] = new JObject { ["ok"] = true, ["output_path"] = Path.Combine(_root, "out.dxf"), ["detail"] = new string('x', Volatile.Read(ref padding)) }
+                    });
+                else
+                    reply(BuildWireReply(req, startUtc));
+            });
+            OutputArtifactStore.RootOverride = Path.Combine(_root, "artifacts");
+
+            var store = new DwgTaskStore(pollIntervalMs: 25);
+            await WithPipeClientAsync(host.Port, startUtc, store, protocolVersion: null, async (client, ct) =>
+            {
+                foreach (var asTask in new[] { false, true })
+                {
+                    async Task<CallToolResult> Call()
+                    {
+                        if (!asTask) return await client.CallToolAsync("dwg_export_dxf", SampleObjectArgs("dwg_export_dxf"), cancellationToken: ct);
+                        var raw = await client.CallToolAsTaskAsync(
+                            new CallToolRequestParams { Name = "dwg_export_dxf", Arguments = SampleArgs("dwg_export_dxf") }, ct);
+                        Assert.True(raw.IsTask);
+                        var completed = await WaitForCompletionAsync(client, raw.TaskCreated.TaskId, ct);
+                        return System.Text.Json.JsonSerializer.Deserialize<CallToolResult>(
+                            completed.Result.GetRawText(), ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+                    }
+
+                    // Below 64 KiB the result is delivered as is, so its size is the measured size for this padding.
+                    Volatile.Write(ref padding, 1000);
+                    var calibration = BudgetedBytes(await Call());
+                    foreach (var offset in new[] { -1, 0, 1 })
+                    {
+                        var size = threshold + offset;
+                        Volatile.Write(ref padding, 1000 + size - calibration);
+                        var result = await Call();
+                        var mode = (asTask ? "task" : "sync") + " " + size;
+                        var body = JObject.Parse(((TextContentBlock)result.Content[0]).Text);
+                        var warning = result.Meta?["bimwright/dwg-mcp/response_budget"];
+                        Assert.False(result.IsError == true, mode);
+                        var expected = threshold switch
+                        {
+                            64 * 1024 => offset < 0 ? "plain" : "warning",
+                            256 * 1024 => offset < 0 ? "warning" : "strong_warning",
+                            _ => offset > 0 ? "over_budget" : "plain"
+                        };
+                        if (expected == "over_budget")
+                        {
+                            Assert.True(BudgetedBytes(result) <= 1024 * 1024, mode);
+                            Assert.Equal(size, body["_response_budget"].Value<int>("original_bytes"));
+                            Assert.True(body.Value<bool>("ok"), mode);
+                            Assert.Null(body["_response_budget"]["code"]);
+                            Assert.Contains("Do not replay", body["_response_budget"].Value<string>("guidance"));
+                            Assert.True(body["output_artifact"].Value<bool>("complete"), mode);
+                        }
+                        else if (expected == "plain")
+                        {
+                            Assert.Equal(size, BudgetedBytes(result));
+                            Assert.Null(warning);
+                            Assert.Null(body["_response_budget"]);
+                        }
+                        else
+                        {
+                            Assert.Equal(expected, warning?["level"]?.GetValue<string>());
+                            Assert.Equal(size, warning["original_bytes"].GetValue<int>());
+                        }
+                    }
+                }
+            });
+        }
+
         // TASK-TIMING: deterministic clock verifies SweepExpired never evicts Working tasks, measures terminal
         // TTL from completion (LastUpdatedAt), and distinguishes error completions from clean completions.
         [Fact]
@@ -407,6 +492,21 @@ namespace Bimwright.Dwg.Tests
                 ["ok"] = true,
                 ["result"] = new JObject { ["ok"] = true, ["cmd"] = cmd }
             };
+        }
+
+        // The bytes the response budget measured on the server: the SDK adds resultType and _meta serverInfo to the
+        // result after the call-tool filters, and the budget warning itself is not part of the measured result.
+        private static int BudgetedBytes(CallToolResult result)
+        {
+            var node = System.Text.Json.JsonSerializer.SerializeToNode(result, ModelContextProtocol.McpJsonUtilities.DefaultOptions).AsObject();
+            node.Remove("resultType");
+            if (node["_meta"] is System.Text.Json.Nodes.JsonObject meta)
+            {
+                meta.Remove("io.modelcontextprotocol/serverInfo");
+                meta.Remove("bimwright/dwg-mcp/response_budget");
+                if (meta.Count == 0) node.Remove("_meta");
+            }
+            return Encoding.UTF8.GetByteCount(node.ToJsonString(ModelContextProtocol.McpJsonUtilities.DefaultOptions));
         }
 
         private Dictionary<string, object> SampleObjectArgs(string toolName) => toolName switch

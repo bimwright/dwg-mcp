@@ -21,6 +21,8 @@ namespace Bimwright.Dwg.Server
         public const string EnvResponseBudgetBytes = "BIMWRIGHT_DWG_RESPONSE_BUDGET_BYTES";
         public const string EnvResponseWarnBytes = "BIMWRIGHT_DWG_RESPONSE_WARN_BYTES";
         public const string EnvResponseStrongWarnBytes = "BIMWRIGHT_DWG_RESPONSE_STRONG_WARN_BYTES";
+        // Defaults for results with an inline image. Text results default to 1 MiB / 64 KiB / 256 KiB
+        // (ResponseBudget.Limits); a configured value applies to both.
         public const int DefaultResponseBudgetBytes = 80 * 1024 * 1024;
         public const int DefaultResponseWarnBytes = 1024 * 1024;
         public const int DefaultResponseStrongWarnBytes = 8 * 1024 * 1024;

@@ -138,16 +138,16 @@ public class ResponseBudgetTests : OutputArtifactTestScope
         Assert.True(compact.IsError);
     }
 
-    // FC-RSP-05: higher thresholds only for results with an image block.
+    // FC-RSP-05 and D6: higher thresholds only for results with an image block, whichever tool returns them.
     [Fact]
-    public void Send_code_text_results_use_the_family_limits_and_other_results_keep_80_MiB()
+    public void Text_results_use_the_family_limits_and_image_results_keep_80_MiB()
     {
         var text = Result(new JObject { ["ok"] = true });
-        Assert.Equal((1024 * 1024, 64 * 1024, 256 * 1024), ResponseBudget.Limits(new DwgMcpConfig(), "dwg_send_code", text));
-        Assert.Equal((80 * 1024 * 1024, 1024 * 1024, 8 * 1024 * 1024), ResponseBudget.Limits(new DwgMcpConfig(), "dwg_query_entities", text));
+        Assert.Equal((1024 * 1024, 64 * 1024, 256 * 1024), ResponseBudget.Limits(new DwgMcpConfig(), text));
         var image = new CallToolResult { Content = new System.Collections.Generic.List<ContentBlock> { ImageContentBlock.FromBytes(new byte[] { 1 }, "image/png") } };
-        Assert.Equal(80 * 1024 * 1024, ResponseBudget.Limits(new DwgMcpConfig(), "dwg_send_code", image).Limit);
-        Assert.Equal(4096, ResponseBudget.Limits(Small, "dwg_send_code", text).Limit);
+        Assert.Equal((80 * 1024 * 1024, 1024 * 1024, 8 * 1024 * 1024), ResponseBudget.Limits(new DwgMcpConfig(), image));
+        Assert.Equal(4096, ResponseBudget.Limits(Small, text).Limit);
+        Assert.Equal(4096, ResponseBudget.Limits(Small, image).Limit);
     }
 
     [Fact]
@@ -204,11 +204,16 @@ public class ResponseBudgetTests : OutputArtifactTestScope
         Assert.Null(other["mutation_applied"]);
     }
     [Fact]
-    public void A_1_MiB_text_result_of_another_tool_is_still_delivered_inline()
+    public void A_2_MiB_text_result_of_another_tool_is_refused_with_RESPONSE_TOO_LARGE_and_kept_whole_in_the_artifact()
     {
         var data = new JObject { ["ok"] = true, ["result"] = new string('x', 2 * 1024 * 1024) };
         var delivered = ResponseBudget.Apply(Result(data), new DwgMcpConfig(), true, "dwg_get_entity_properties");
-        Assert.Null(Text(delivered)["_response_budget"]);
+        Assert.Equal("compacted", Text(delivered)["_response_budget"].Value<string>("status"));
+        Assert.Equal("RESPONSE_TOO_LARGE", Text(delivered)["_response_budget"].Value<string>("code"));
+        Assert.StartsWith("RESPONSE_TOO_LARGE:", Text(delivered).Value<string>("error"));
+        Assert.True(delivered.IsError);
+        Assert.True(Text(delivered)["output_artifact"].Value<bool>("complete"));
+        Assert.True(ResponseBudget.Measure(delivered) <= 1024 * 1024);
     }
     [Fact]
     public void Oversized_health_failure_keeps_its_structured_target_error()

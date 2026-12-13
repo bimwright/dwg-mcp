@@ -23,16 +23,18 @@ Note: passing a custom `--toolsets` list replaces the default set (for example `
 
 MCP response budgets measure the final serialized UTF-8 tool result (including text, structured content, and inline images, excluding the JSON-RPC envelope).
 
-| CLI option | JSON property | Environment variable | Default bytes |
-|---|---|---|---|
-| `--response-budget-bytes` | `responseBudgetBytes` | `BIMWRIGHT_DWG_RESPONSE_BUDGET_BYTES` | `83886080` (80 MiB) |
-| `--response-warn-bytes` | `responseWarnBytes` | `BIMWRIGHT_DWG_RESPONSE_WARN_BYTES` | `1048576` (1 MiB) |
-| `--response-strong-warn-bytes` | `responseStrongWarnBytes` | `BIMWRIGHT_DWG_RESPONSE_STRONG_WARN_BYTES` | `8388608` (8 MiB) |
+| CLI option | JSON property | Environment variable | Default bytes (text result) | Default bytes (result with an image) |
+|---|---|---|---|---|
+| `--response-budget-bytes` | `responseBudgetBytes` | `BIMWRIGHT_DWG_RESPONSE_BUDGET_BYTES` | `1048576` (1 MiB) | `83886080` (80 MiB) |
+| `--response-warn-bytes` | `responseWarnBytes` | `BIMWRIGHT_DWG_RESPONSE_WARN_BYTES` | `65536` (64 KiB) | `1048576` (1 MiB) |
+| `--response-strong-warn-bytes` | `responseStrongWarnBytes` | `BIMWRIGHT_DWG_RESPONSE_STRONG_WARN_BYTES` | `262144` (256 KiB) | `8388608` (8 MiB) |
 
-- Text-only `dwg_send_code` results use 64 KiB / 256 KiB / 1 MiB unless overridden explicitly.
+- The text defaults apply to every tool result without an inline image block; the image defaults apply to results with one. A value you set applies to both kinds; a text threshold is never above the text budget.
+- To turn the guard off, set all three values to `2147483647`.
+- An oversized read is refused: `isError=true`, `ok=false`, an `error` that starts with `RESPONSE_TOO_LARGE:` and says how to narrow the read, and `_response_budget.code="RESPONSE_TOO_LARGE"`. A read that already failed keeps its own error. An oversized completed write returns a short summary with its own `ok`/`isError`; do not replay it to recover output. In both cases the whole result is in `output_artifact`.
 - Budget values must be ASCII decimal integers with `budget >= 4096` and `0 < warn <= strong <= budget`.
 - Warnings attach under `_meta["bimwright/dwg-mcp/response_budget"]` when they fit inside the budget.
-- Oversized results compact into a bounded receipt after writing complete UTF-8 JSON snapshots under `%LOCALAPPDATA%\Bimwright\dwg-mcp\outputs` (`scope=plugin_result` before the plugin's 10 MiB cutoff, and `scope=mcp_tool_result` at the gateway). Artifacts carry byte count and SHA-256 and are subject to 128 MiB per-file, 256 MiB group, 64-file, and 7-day retention caps. The group and file caps evict only artifacts older than 36 hours, oldest first; younger artifacts are kept even when the folder is over a cap.
+- Oversized results compact into a bounded receipt after writing complete UTF-8 JSON snapshots under `%LOCALAPPDATA%\Bimwright\dwg-mcp\outputs` (`scope=plugin_result` before the plugin's 10 MiB cutoff, and `scope=mcp_tool_result` at the gateway). Artifacts carry byte count and SHA-256 and are subject to 128 MiB per-file, 256 MiB group, 64-file, and 7-day retention caps. The group and file caps evict only artifacts older than 36 hours, oldest first; younger artifacts are kept even when the folder is over a cap. A file that another process holds is skipped, does not fail the new save, and is removed by a later prune.
 - Compaction happens after tool execution and never cancels or retries a write. Verify `output_artifact` SHA-256 before reading and inspect outcomes rather than replaying mutations.
 
 ## Batch Execution Receipts
