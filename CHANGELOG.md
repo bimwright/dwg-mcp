@@ -18,7 +18,7 @@
 - Claude Code and Grok are configured at user scope only; a project or local entry is reported (`PROJECT_ENTRY_SHADOWS`) and no longer removed.
 - The install writes a receipt (`server\current\manifest.json`) so the next run reports the installed version. The Setup ZIP ships `AGENTS.md` (the install flow for AI agents) and `install-contract.ps1`; `manifest.json` adds `packedYears`/`supportedYears`.
 - `-PruneOldServers` keeps a server copy that a client still starts, however its entry is written (`env` order, `/` separators, JSONC, TOML, array or object command, launcher arguments). When an entry cannot be read, it keeps every copy and warns.
-- The installer recognises a running server after its folder was moved, and an old server copy that runs as `Bimwright.Dwg.Server.exe` (the name before the rename): `-Inspect` reports it running and `-PruneOldServers` keeps it.
+- The installer recognises a running server after its folder was moved, and an old server copy that runs as `Bimwright.Dwg.Server.exe` (the name before the rename): `-Inspect` reports it running and `-PruneOldServers` keeps it. This also works on Windows PowerShell 5.1 when the ANSI code page cannot write the `%TEMP%` path (for example a Vietnamese user name on an English Windows): the installer then compiles its process lookup in the 8.3 form of `%TEMP%`.
 - New `tests/installer/InstallerContract.Tests.ps1` runs the installer as a real process in an isolated profile on Windows PowerShell 5.1 and PowerShell 7.
 
 ### MCP 2026-07-28 (SDK, Tasks, Skills)
