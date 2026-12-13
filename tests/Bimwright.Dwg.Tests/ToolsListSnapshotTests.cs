@@ -177,6 +177,16 @@ namespace Bimwright.Dwg.Tests
             Assert.Contains("isError=true", desc, StringComparison.Ordinal);
         }
 
+        // FC-RSP-02 / FC-RSP-03 and owner decision #17: agents are told the real retention window.
+        [Theory]
+        [InlineData(typeof(BatchTools), nameof(BatchTools.BatchExecute))]
+        [InlineData(typeof(CodeTools), nameof(CodeTools.SendCode))]
+        public void Output_artifact_retention_is_described_as_at_least_36_hours_and_at_most_7_days(Type toolType, string methodName)
+        {
+            var desc = toolType.GetMethod(methodName).GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description ?? "";
+            Assert.Contains("kept at least 36 hours and at most 7 days", desc, StringComparison.Ordinal);
+        }
+
         [Fact]
         public void CreateLinearDimensionWrapperForwardsRotationParameter()
         {

@@ -49,7 +49,7 @@ namespace Bimwright.Dwg.Server.Tools
             "atomic=true accepts only drawing reads and database edits (create/modify/erase entities, layers, blocks, dimensions, texts); views, files, system variables, send_code, purge and text rewrite tools are refused before any step runs. " +
             "Requires matching plugin support; an unconfirmed plugin is refused before the batch is sent. " +
             "Every subcommand must belong to a tool enabled in the active toolsets and session policy; send_code steps are refused when --disable-send-code is set. For output_artifact verify path/bytes/SHA-256 before reading; scope=plugin_result precedes plugin truncation, " +
-            "scope=mcp_tool_result holds only what the gateway received, and complete=false means storage failed or limits were hit. Artifacts expire after 7 days (256 MiB/64 files, 128 MiB/file); copy needed files elsewhere (separate from opt-in call logging). Never replay writes to recover output.")]
+            "scope=mcp_tool_result holds only what the gateway received, and complete=false means storage failed or limits were hit. Output files are kept at least 36 hours and at most 7 days (256 MiB/64 files evict only files older than 36 hours; 128 MiB/file); copy needed files elsewhere (separate from opt-in call logging). Never replay writes to recover output.")]
         public static Task<string> BatchExecute(
             [Description("JSON array of up to 20 commands: [{\"cmd\":\"get_selected_texts\",\"params\":{}}]. Wire command names are unprefixed.")] string commands,
             [Description("true = all-or-nothing in one AutoCAD transaction; cannot combine with continue_on_error=true. Default false.")] bool atomic = false,

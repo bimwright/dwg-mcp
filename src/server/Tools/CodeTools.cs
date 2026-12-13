@@ -40,7 +40,7 @@ namespace Bimwright.Dwg.Server.Tools
             "Default namespaces: System, System.Collections.Generic, System.Linq, Autodesk.AutoCAD.ApplicationServices, " +
             "Autodesk.AutoCAD.DatabaseServices, Autodesk.AutoCAD.EditorInput, Autodesk.AutoCAD.Geometry. " +
             "Results above 1 MiB (and large result/stdout before the 10 MiB plugin cutoff) are saved whole as UTF-8 JSON to a local output_artifact (path/bytes/SHA-256/preview) and replaced by a compact receipt with mutation_applied=null and, up to 10 MiB, a schema of key names; " +
-            "inspect scope and upstream truncation. Retention is 7 days, 256 MiB total, 64 files (128 MiB/file max). " +
+            "inspect scope and upstream truncation. Output files are kept at least 36 hours and at most 7 days (256 MiB total and 64 files, evicting only files older than 36 hours; 128 MiB/file max). " +
             "Keep results small, read the artifact, and never repeat a drawing mutation just to recover output.")]
         public static Task<string> SendCode(
             [Description("C# code to execute")] string code,
