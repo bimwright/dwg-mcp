@@ -65,5 +65,48 @@ namespace Bimwright.Dwg.Tests
             }
             finally { DocumentInvoker.Shutdown(); Application.DocumentManager = previous; }
         }
+
+        // FC-DOC-04 / FC-DOC-05: with another drawing active, the drawing guard refuses writes with DOCUMENT_CHANGED and
+        // lets reads run on the active drawing. Reads defined on the verified drawing (survey_change_impact,
+        // history_drawing_key) stay refused like writes.
+        [Theory]
+        [InlineData("get_drawing_info", null)]
+        [InlineData("query_entities", null)]
+        [InlineData("list_baked_tools", null)]
+        [InlineData("send_code", "DOCUMENT_CHANGED:")]
+        [InlineData("create_line", "DOCUMENT_CHANGED:")]
+        [InlineData("activate_document", "DOCUMENT_CHANGED:")]
+        [InlineData("survey_change_impact", "DOCUMENT_CHANGED:")]
+        [InlineData("history_drawing_key", "DOCUMENT_CHANGED:")]
+        public void FC_DOC_04_FC_DOC_05_changed_drawing_refuses_writes_and_verified_drawing_reads_only(string command, string refusal)
+        {
+            var confirmed = new Document { Name = "confirmed.dwg" };
+            var other = new Document { Name = "other.dwg" };
+            var expected = DocumentTargetGuard.Capture(confirmed);
+            expected["selection_confirmed"] = true;
+
+            DocumentTargetGuard.CheckDocument(expected, confirmed, command);
+            var error = Record.Exception(() => DocumentTargetGuard.CheckDocument(expected, other, command));
+
+            if (refusal == null) Assert.Null(error);
+            else Assert.StartsWith(refusal, Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        }
+
+        // FC-DOC-04 / FC-DOC-05: with no confirmed drawing, writes are refused with DOCUMENT_UNCONFIRMED; reads run.
+        [Theory]
+        [InlineData("get_drawing_info", null)]
+        [InlineData("list_layers", null)]
+        [InlineData("send_code", "DOCUMENT_UNCONFIRMED:")]
+        [InlineData("survey_change_impact", "DOCUMENT_UNCONFIRMED:")]
+        public void FC_DOC_04_FC_DOC_05_unconfirmed_drawing_refuses_writes_and_verified_drawing_reads_only(string command, string refusal)
+        {
+            var expected = DocumentTargetGuard.Capture(null);
+            expected["selection_confirmed"] = true;
+
+            var error = Record.Exception(() => DocumentTargetGuard.CheckDocument(expected, new Document { Name = "active.dwg" }, command));
+
+            if (refusal == null) Assert.Null(error);
+            else Assert.StartsWith(refusal, Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        }
     }
 }

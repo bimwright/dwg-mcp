@@ -111,7 +111,11 @@ namespace Bimwright.Dwg.Server
                     throw new InvalidOperationException("PAIRING_REQUIRED: gateway and plugin must both support target/document guards. Update them together; previous binding was preserved.");
                 if (response?.Id != id || response.Ok != true || health?.Value<bool?>("ok") != true || stamp?.Value<int?>("protocol") != 1)
                     throw new InvalidOperationException("TARGET_VERIFICATION_FAILED: health/document identity was not verified. Update gateway and plugin together if the target protocol is missing. Previous binding was preserved.");
-                TargetContract.CheckInstance(stamp, candidate.Discovery.Pid, candidate.Discovery.ProcessStartUtc ?? DateTime.MinValue, false);
+                try { TargetContract.CheckInstance(stamp, candidate.Discovery.Pid, candidate.Discovery.ProcessStartUtc ?? DateTime.MinValue, false); }
+                catch (InvalidOperationException ex)
+                {
+                    throw new InvalidOperationException(ex.Message + " Previous binding was preserved.", ex);
+                }
             }
             await _writeGate.WaitAsync();
             try { _binding.Commit(before, candidate, stamp, verify, selector, rebind); }
