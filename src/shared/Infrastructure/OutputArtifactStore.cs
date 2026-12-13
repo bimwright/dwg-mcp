@@ -17,6 +17,10 @@ namespace Bimwright.Dwg.Plugin
         public const long MaxGroupBytes = 256L * 1024 * 1024;
         public const int MaxFiles = 64;
         public const int RetentionDays = 7;
+        // The lock covers retention and the rename only. A writer waits as long as a log writer does; startup
+        // maintenance gives up sooner, because every writer prunes anyway.
+        internal const int WriteLockWaitMilliseconds = 2000, MaintenanceLockWaitMilliseconds = 250;
+        private const int SharingViolation = 32; // ERROR_SHARING_VIOLATION
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
         private static readonly Regex Owned = new Regex(@"^output-(?<time>\d{8}-\d{13})-[a-f0-9]{32}\.json(?:\.tmp)?$", RegexOptions.CultureInvariant);
         private static readonly AsyncLocal<string> Override = new AsyncLocal<string>();
@@ -40,52 +44,62 @@ namespace Bimwright.Dwg.Plugin
             var size = Utf8.GetByteCount(json ?? "null");
             if (size > fileLimit) return Unavailable(scope, "artifact_size_limit");
             string temporary = null, final = null;
+            FileStream file = null;
             try
             {
                 root = Path.GetFullPath(root);
                 var lockPath = Path.Combine(root, "outputs.lock");
                 BoundedLogFile.RefuseLink(lockPath);
-                return BoundedLogFile.WithLock(lockPath, () =>
+                Directory.CreateDirectory(root);
+                BoundedLogFile.RefuseLink(lockPath);
+                var name = "output-" + utc.ToString("yyyyMMdd-HHmmssfffffff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".json";
+                final = Path.Combine(root, name);
+                // Write, flush and hash outside the lock, under this call's unique temporary name. The handle stays open
+                // without sharing until the rename: that is how Prune tells a write in progress from an abandoned one.
+                file = new FileStream(final + ".tmp", FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+                temporary = final + ".tmp";
+                string hash;
+                using (var sha = SHA256.Create())
+                {
+                    using (var crypto = new CryptoStream(file, sha, CryptoStreamMode.Write, true))
+                    {
+                        using (var writer = new StreamWriter(crypto, Utf8, 8192, true)) { writer.Write(json ?? "null"); writer.Flush(); }
+                        crypto.FlushFinalBlock();
+                    }
+                    hash = Hex(sha.Hash);
+                }
+                file.Flush(true);
+                file.Position = 0;
+                using (var sha = SHA256.Create())
+                    if (file.Length != size || Hex(sha.ComputeHash(file)) != hash) throw new IOException("Artifact readback failed.");
+                // Retention and the rename must not interleave with another writer's in any process: caps hold after each rename.
+                BoundedLogFile.WithLock(lockPath, () =>
                 {
                     BoundedLogFile.RefuseLink(lockPath);
-                    Directory.CreateDirectory(root);
                     Prune(root, utc, size, groupLimit, countLimit - 1);
-                    var name = "output-" + utc.ToString("yyyyMMdd-HHmmssfffffff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".json";
-                    final = Path.Combine(root, name); temporary = final + ".tmp";
-                    string hash;
-                    using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                    using (var sha = SHA256.Create())
-                    {
-                        using (var crypto = new CryptoStream(file, sha, CryptoStreamMode.Write, true))
-                        {
-                            using (var writer = new StreamWriter(crypto, Utf8, 8192, true)) { writer.Write(json ?? "null"); writer.Flush(); }
-                            crypto.FlushFinalBlock();
-                            file.Flush(true);
-                            hash = Hex(sha.Hash);
-                        }
-                    }
+                    file.Dispose(); file = null;
                     File.Move(temporary, final); temporary = null;
-                    var observed = FileOutputReceipt.Observe(final);
-                    if (observed.Value<long?>("bytes") != size || observed.Value<string>("sha256") != hash)
-                        throw new IOException("Artifact readback failed.");
-                    return new JObject
-                    {
-                        ["status"] = "available", ["complete"] = true, ["scope"] = scope,
-                        ["path"] = final, ["sha256"] = hash, ["bytes"] = size,
-                        ["created_at_utc"] = utc.ToString("o", CultureInfo.InvariantCulture),
-                        ["preview"] = Preview(json, 512), ["preview_complete"] = (json ?? "").Length <= 512,
-                        ["retention"] = new JObject { ["max_age_days"] = RetentionDays, ["group_max_bytes"] = groupLimit,
-                            ["max_files"] = countLimit, ["eviction"] = "oldest first; capacity may evict before max age" }
-                    };
-                }, 250);
+                    return true;
+                }, WriteLockWaitMilliseconds);
+                return new JObject
+                {
+                    ["status"] = "available", ["complete"] = true, ["scope"] = scope,
+                    ["path"] = final, ["sha256"] = hash, ["bytes"] = size,
+                    ["created_at_utc"] = utc.ToString("o", CultureInfo.InvariantCulture),
+                    ["preview"] = Preview(json, 512), ["preview_complete"] = (json ?? "").Length <= 512,
+                    ["retention"] = new JObject { ["max_age_days"] = RetentionDays, ["group_max_bytes"] = groupLimit,
+                        ["max_files"] = countLimit, ["eviction"] = "oldest first; capacity may evict before max age" }
+                };
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is TimeoutException || ex is ArgumentException || ex is NotSupportedException)
             {
+                file?.Dispose();
                 // Only this call's unique paths may be removed, never a user file.
                 foreach (var path in new[] { temporary, final })
                     if (path != null) try { BoundedLogFile.RefuseLink(path); File.Delete(path); } catch { }
                 return Unavailable(scope, ex is TimeoutException ? "storage_busy" : "storage_unavailable");
             }
+            finally { file?.Dispose(); }
         }
 
         internal static JObject Unavailable(string scope, string reason) => new JObject
@@ -103,9 +117,14 @@ namespace Bimwright.Dwg.Plugin
         {
             BoundedLogFile.RefuseLink(Path.Combine(root, "outputs.lock"));
             if (!Directory.Exists(root)) return;
-            var files = Directory.GetFiles(root).Where(p => Owned.IsMatch(Path.GetFileName(p)))
-                .OrderBy(p => p.EndsWith(".tmp", StringComparison.Ordinal) ? 0 : 1).ThenBy(p => p, StringComparer.Ordinal).ToArray();
-            foreach (var path in files) BoundedLogFile.RefuseLink(path);
+            var owned = Directory.GetFiles(root).Where(p => Owned.IsMatch(Path.GetFileName(p))).OrderBy(p => p, StringComparer.Ordinal).ToArray();
+            foreach (var path in owned) BoundedLogFile.RefuseLink(path);
+            // A writer keeps its temporary file open without sharing until it renames it under this lock. One that cannot
+            // be deleted is a write in progress, in this or another process: leave it, and keep it out of the totals until
+            // its own writer prunes for it. One that can be deleted was abandoned by a failed or stopped writer.
+            foreach (var path in owned.Where(p => p.EndsWith(".tmp", StringComparison.Ordinal)))
+                try { File.Delete(path); } catch (IOException ex) when ((ex.HResult & 0xFFFF) == SharingViolation) { }
+            var files = owned.Where(p => !p.EndsWith(".tmp", StringComparison.Ordinal)).ToArray();
             long total = files.Sum(p => new FileInfo(p).Length);
             var count = files.Length;
             foreach (var path in files)
@@ -113,8 +132,7 @@ namespace Bimwright.Dwg.Plugin
                 var match = Owned.Match(Path.GetFileName(path));
                 if (!DateTime.TryParseExact(match.Groups["time"].Value, "yyyyMMdd-HHmmssfffffff", CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var created)) continue;
-                if (!path.EndsWith(".tmp", StringComparison.Ordinal) && created >= utc.AddDays(-RetentionDays)
-                    && total + reserveBytes <= budget && count <= keepCount) continue;
+                if (created >= utc.AddDays(-RetentionDays) && total + reserveBytes <= budget && count <= keepCount) continue;
                 var size = new FileInfo(path).Length;
                 File.Delete(path); // Locked/unsafe files prevent growth rather than bypassing caps.
                 total -= size; count--;
@@ -127,15 +145,18 @@ namespace Bimwright.Dwg.Plugin
             var root = Root;
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                try
-                {
-                    if (!Directory.Exists(root)) return;
-                    var lockPath = Path.Combine(root, "outputs.lock");
-                    BoundedLogFile.RefuseLink(lockPath);
-                    BoundedLogFile.WithLock(lockPath, () => { Prune(root, DateTime.UtcNow, 0, MaxGroupBytes, MaxFiles); return true; }, 250);
-                }
+                try { Maintain(root, DateTime.UtcNow); }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is TimeoutException || ex is ArgumentException || ex is NotSupportedException) { }
             });
+        }
+
+        /// <summary>Startup retention. Under the lock it only runs Prune: directory metadata and deletes, never file contents.</summary>
+        internal static void Maintain(string root, DateTime utc)
+        {
+            if (!Directory.Exists(root)) return;
+            var lockPath = Path.Combine(root, "outputs.lock");
+            BoundedLogFile.RefuseLink(lockPath);
+            BoundedLogFile.WithLock(lockPath, () => { Prune(root, utc, 0, MaxGroupBytes, MaxFiles); return true; }, MaintenanceLockWaitMilliseconds);
         }
 
         internal static string Hex(byte[] hash) => BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();

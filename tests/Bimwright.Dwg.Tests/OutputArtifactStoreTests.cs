@@ -111,6 +111,95 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(2, Directory.GetFiles(ArtifactRoot).Length);
         }
 
+        private static void CompleteAll(JObject[] receipts, Func<int, string> payload, string round)
+        {
+            var missing = receipts.Select((receipt, index) => (receipt, index)).Where(x => x.receipt?.Value<string>("status") != "available")
+                .Select(x => x.index + ":" + (x.receipt?.Value<string>("reason") ?? "no receipt")).ToArray();
+            Assert.True(missing.Length == 0, round + ": writers without a complete receipt (index:reason): " + string.Join(", ", missing));
+            for (var i = 0; i < receipts.Length; i++) Complete(receipts[i], payload(i));
+            Assert.Equal(receipts.Length, receipts.Select(x => x.Value<string>("path")).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        }
+
+        [Fact]
+        public void Twelve_writer_threads_for_twenty_rounds_each_get_a_complete_verified_file_and_leave_no_temporary_file()
+        {
+            for (var round = 0; round < OutputArtifactWriters.Rounds; round++)
+            {
+                var r = round;
+                var receipts = OutputArtifactWriters.RunThreads(OutputArtifactWriters.Writers, i => OutputArtifactWriters.Write(ArtifactRoot, "thread", r, i));
+                CompleteAll(receipts, i => OutputArtifactWriters.Payload("thread", r, i), "round " + r);
+                Assert.Empty(Directory.GetFiles(ArtifactRoot, "*.tmp"));
+            }
+        }
+
+        [Fact]
+        public async Task Two_writer_processes_of_six_threads_for_twenty_rounds_each_get_a_complete_verified_file_and_leave_no_temporary_file()
+        {
+            // The store is shared by every AutoCAD plug-in and gateway process of the user.
+            Directory.CreateDirectory(ArtifactRoot);
+            var processes = new[] { OutputArtifactWriterProcess.Start(ArtifactRoot, "process-a"), OutputArtifactWriterProcess.Start(ArtifactRoot, "process-b") };
+            try
+            {
+                foreach (var process in processes) Assert.Equal("ready", await process.ReadyAsync());
+                for (var round = 0; round < OutputArtifactWriters.Rounds; round++)
+                {
+                    var r = round;
+                    var receipts = (await Task.WhenAll(processes.Select(process => process.RoundAsync(r)))).SelectMany(x => x).ToArray();
+                    var per = OutputArtifactWriters.WritersPerProcess;
+                    CompleteAll(receipts, i => OutputArtifactWriters.Payload(processes[i / per].Writer, r, i % per), "round " + r);
+                    Assert.Empty(Directory.GetFiles(ArtifactRoot, "*.tmp"));
+                }
+            }
+            finally { foreach (var process in processes) await process.DisposeAsync(); }
+        }
+
+        [Fact]
+        public void Retention_running_during_concurrent_writes_removes_expired_and_abandoned_files_but_never_a_write_in_progress()
+        {
+            Directory.CreateDirectory(ArtifactRoot);
+            // A writer elsewhere that is still writing keeps its temporary file open without sharing.
+            var inProgress = Path.Combine(ArtifactRoot, "output-" + OutputArtifactWriters.RoundTime(0).ToString("yyyyMMdd-HHmmssfffffff", CultureInfo.InvariantCulture)
+                + "-" + Guid.NewGuid().ToString("N") + ".json.tmp");
+            var maintenanceErrors = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+            using (new FileStream(inProgress, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                for (var round = 0; round < OutputArtifactWriters.Rounds; round++)
+                {
+                    var r = round; var utc = OutputArtifactWriters.RoundTime(r);
+                    var expired = Enumerable.Range(0, 3).Select(i => Seed(utc.AddDays(-8), "expired " + i)).ToArray();
+                    var abandoned = Enumerable.Range(0, 2).Select(i => Seed(utc, "abandoned " + i, true)).ToArray();
+                    var writing = 1;
+                    // Startup maintenance of other processes prunes as often as the lock allows while this round writes.
+                    var maintenance = new Thread(() =>
+                    {
+                        for (var pass = 0; Volatile.Read(ref writing) == 1 && pass < 10000; pass++)
+                        {
+                            try { OutputArtifactStore.Maintain(ArtifactRoot, utc); }
+                            catch (TimeoutException) { } // Maintenance is best effort and gives up while writers hold the lock.
+                            catch (Exception ex) { maintenanceErrors.Enqueue(ex); return; }
+                            Thread.Sleep(1);
+                        }
+                    }) { IsBackground = true };
+                    maintenance.Start();
+                    JObject[] receipts;
+                    try { receipts = OutputArtifactWriters.RunThreads(OutputArtifactWriters.Writers, i => OutputArtifactWriters.Write(ArtifactRoot, "pruned", r, i)); }
+                    finally
+                    {
+                        Volatile.Write(ref writing, 0);
+                        Assert.True(maintenance.Join(TimeSpan.FromMinutes(2)), "Maintenance did not stop within two minutes.");
+                    }
+                    CompleteAll(receipts, i => OutputArtifactWriters.Payload("pruned", r, i), "round " + r);
+                    OutputArtifactStore.Maintain(ArtifactRoot, utc);
+                    Assert.All(expired.Concat(abandoned), path => Assert.False(File.Exists(path), path));
+                    Assert.Equal(new[] { inProgress }, Directory.GetFiles(ArtifactRoot, "*.tmp"));
+                }
+                Assert.Empty(maintenanceErrors);
+            }
+            // Once its writer is gone, the same temporary file is abandoned and the next pass removes it.
+            OutputArtifactStore.Maintain(ArtifactRoot, OutputArtifactWriters.RoundTime(OutputArtifactWriters.Rounds));
+            Assert.Empty(Directory.GetFiles(ArtifactRoot, "*.tmp"));
+        }
+
         [Fact]
         public void Background_maintenance_returns_without_waiting_for_storage_and_prunes_on_a_later_start()
         {

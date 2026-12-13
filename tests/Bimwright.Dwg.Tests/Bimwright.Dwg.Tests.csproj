@@ -4,6 +4,8 @@
     <IsPackable>false</IsPackable>
     <LangVersion>latest</LangVersion>
     <RootNamespace>Bimwright.Dwg.Tests</RootNamespace>
+    <!-- OutputArtifactWriters.cs has the entry point: the output store test starts this assembly as writer processes. -->
+    <GenerateProgramFile>false</GenerateProgramFile>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/shared/Views/Toast/ActivityAggregator.Dwg.cs" Link="ActivityAggregator.Dwg.cs" />
