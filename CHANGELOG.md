@@ -44,6 +44,7 @@
 - Return `INVALID_TARGET_SELECTOR` with MCP `isError=true` when `dwg_switch_target` receives a malformed target selector (leaving the current binding unchanged without contacting AutoCAD), and set MCP `isError=true` on all other `dwg_switch_target` refusals (`TARGET_REBIND_REQUIRED`, `AMBIGUOUS_TARGET`, verification and discovery failures).
 - Accept `auto` (case-insensitive) as a target selector in `dwg_switch_target`, `--target`, and `BIMWRIGHT_DWG_TARGET`: picks the only running AutoCAD instance, refuses with `AMBIGUOUS_TARGET` when several match, and never moves an existing binding (`TARGET_REBIND_REQUIRED`, even with `rebind=true`).
 - Fix diagnostic log compaction failing when the log file is briefly held open by another process: file replacement now retries up to five times on `IOException` and `UnauthorizedAccessException`, so log maintenance no longer fails on a transient antivirus or indexer handle.
+- Fix log maintenance failing on transient file-swap refusals (`0x80070497`, `0x80070498`): log maintenance now also retries a log swap that Windows refused because another program briefly held the file, instead of marking maintenance as failed.
 
 ## 2.5.3 — 2026-12-09
 
