@@ -1,12 +1,17 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Bimwright.Dwg.Plugin;
 using Bimwright.Dwg.Plugin.Handlers;
 using Bimwright.Dwg.Server;
 using Microsoft.Data.Sqlite;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -204,6 +209,69 @@ public sealed class ChangeHistoryCaptureTests : IDisposable
             Assert.False(rows.Read());
         }
         finally { File.Delete(path); }
+    }
+
+    // FC-BUSY-04: a write sent to AutoCAD whose reply did not arrive in time may still run, so it stays outcome_unknown.
+    // DWG has no TIMEOUT code; the gateway's read timeout is this case.
+    [Fact]
+    public async Task FC_BUSY_04_a_write_that_timed_out_after_it_was_sent_stays_outcome_unknown()
+    {
+        using var release = new ManualResetEventSlim();
+        var received = 0;
+        using var plugin = new FakePluginServer(_ =>
+        {
+            Interlocked.Increment(ref received);
+            release.Wait(TimeSpan.FromSeconds(10));
+            return "{}";
+        });
+        var callId = Guid.NewGuid().ToString("N");
+        McpResponse response;
+        try
+        {
+            using var tcp = new TcpClient();
+            await tcp.ConnectAsync(IPAddress.Loopback, plugin.Port);
+            var request = JsonConvert.SerializeObject(new McpRequest
+            {
+                Id = callId, Cmd = "create_line", Params = new JObject(), Auth = "test", ChangeCaptureVersion = ChangeCaptureContract.Version
+            });
+            response = await PluginClient.SendStreamAsync(tcp.GetStream(), callId, request, TimeSpan.FromMilliseconds(300), "create_line");
+        }
+        finally { release.Set(); }
+
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref received) == 1, TimeSpan.FromSeconds(5)));
+        Assert.False(response.Ok);
+        Assert.StartsWith("plugin read timeout;", response.Error, StringComparison.Ordinal);
+        new ChangeHistoryCapture(_root).Complete("create_line", callId, true, response);
+        Assert.Equal(callId, response.History.Value<string>("call_id"));
+        Assert.Equal("outcome_unknown", response.History.Value<string>("status"));
+        Assert.Equal("none", response.History.Value<string>("coverage"));
+        Assert.False(Directory.Exists(_root));
+    }
+
+    // FC-BUSY-04: a not-started refusal gets no receipt with history off either, so it never reads as a call to report.
+    [Fact]
+    public void FC_BUSY_04_a_host_busy_refusal_gets_no_receipt_when_history_is_off()
+    {
+        var busy = new McpResponse { Ok = false, Error = MainThreadExecutor.BusyMessage, Target = new JObject { ["document_id"] = "doc", ["pid"] = 100 } };
+        new ChangeHistoryCapture(_root).Complete("create_line", Guid.NewGuid().ToString("N"), false, busy);
+        Assert.Null(busy.History);
+        Assert.False(Directory.Exists(_root));
+    }
+
+    // FC-BUSY-04: a change-capture envelope means the plugin entered the command, so even a busy code in that reply is
+    // not read as "not started" and the call stays outcome_unknown.
+    [Theory]
+    [InlineData("outcome_unknown")]
+    [InlineData("captured")]
+    public void FC_BUSY_04_a_busy_reply_that_carries_a_change_capture_stays_outcome_unknown(string captureStatus)
+    {
+        var busy = Reply(captureStatus, new JArray(new JObject { ["handle"] = "AB", ["operation"] = "create" }));
+        busy.Ok = false;
+        busy.Error = MainThreadExecutor.BusyMessage;
+        new ChangeHistoryCapture(_root).Complete("create_line", Guid.NewGuid().ToString("N"), true, busy);
+        Assert.Equal("outcome_unknown", busy.History.Value<string>("status"));
+        Assert.Equal(Key, busy.History.Value<string>("drawing_key"));
+        Assert.False(Directory.Exists(_root));
     }
 
     private static McpResponse Reply(string status, JArray deltas) => new()

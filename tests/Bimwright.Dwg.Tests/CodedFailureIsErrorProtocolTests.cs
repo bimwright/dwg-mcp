@@ -26,7 +26,8 @@ namespace Bimwright.Dwg.Tests
     /// <summary>
     /// FC-ERR-03 / FC-BUSY-01..03 / FC-DOC-05: every coded refusal or failure reaches the MCP client with
     /// isError=true, through the real server surface (Program.RegisterMcpSurface), PluginClient and a fake
-    /// AutoCAD plugin on loopback TCP, in synchronous calls and MCP Tasks final results alike.
+    /// AutoCAD plugin on loopback TCP, in synchronous calls and MCP Tasks final results alike. FC-BUSY-04: a refusal
+    /// that says the write was not started gets no change-history receipt; a lost connection stays outcome_unknown.
     /// </summary>
     [Collection("Script handlers")]
     public sealed class CodedFailureIsErrorProtocolTests : IDisposable
@@ -199,6 +200,58 @@ namespace Bimwright.Dwg.Tests
                 var plugin = await client.CallToolAsync("dwg_create_line", LineArgs(), cancellationToken: ct);
                 Assert.True(plugin.IsError == true);
                 Assert.StartsWith("INVALID_ARGUMENT:", Body(plugin).Value<string>("error"), StringComparison.Ordinal);
+                Assert.Contains("create_line", commands);
+            });
+        }
+
+        // FC-BUSY-04: with change history on, a write the plugin refused before it started changed nothing, so its
+        // result carries no _history receipt, like a refusal the gateway makes before sending. The old code recorded
+        // these refusals as outcome_unknown.
+        [Theory]
+        [InlineData(HostBusyReply, "HOST_BUSY:")]
+        [InlineData(LegacyBusyReply, "HOST_BUSY:")]
+        [InlineData(QueueFullReply, "QUEUE_FULL:")]
+        [InlineData("DOCUMENT_CHANGED: the active drawing changed; command was not started. Inspect and verify the intended drawing again.", "DOCUMENT_CHANGED:")]
+        [InlineData("TARGET_CHANGED: process identity differs; command was not started. Select the intended PID again.", "TARGET_CHANGED:")]
+        public async Task FC_BUSY_04_a_write_refused_before_it_started_gets_no_history_receipt(string pluginError, string expectedPrefix)
+        {
+            var commands = new ConcurrentQueue<string>();
+            using var host = new FakePluginServer(line => Reply(line, commands, cmd => cmd == "create_line" ? pluginError : null));
+
+            await WithMcpClientAsync(host.Port, store: null, cfg => cfg.EnableChangeHistory = true, async (client, ct) =>
+            {
+                var reply = await client.CallToolAsync("dwg_create_line", LineArgs(), cancellationToken: ct);
+                Assert.True(reply.IsError == true);
+                var body = Body(reply);
+                Assert.False(body.Value<bool>("ok"));
+                Assert.StartsWith(expectedPrefix, body.Value<string>("error"), StringComparison.Ordinal);
+                Assert.Null(body["_history"]);
+                Assert.Contains("create_line", commands);
+            });
+        }
+
+        // FC-BUSY-04: a write that reached the plugin and then lost its connection may have run, so with change history
+        // on its result still carries a receipt that says outcome_unknown.
+        [Fact]
+        public async Task FC_BUSY_04_a_write_whose_connection_closed_after_it_was_sent_stays_outcome_unknown()
+        {
+            var commands = new ConcurrentQueue<string>();
+            using var host = new FakePluginServer(line =>
+            {
+                var reply = Reply(line, commands, _ => null);
+                if (JObject.Parse(line).Value<string>("cmd") == "create_line")
+                    throw new IOException("connection lost after the command was received");
+                return reply;
+            });
+
+            await WithMcpClientAsync(host.Port, store: null, cfg => cfg.EnableChangeHistory = true, async (client, ct) =>
+            {
+                var reply = await client.CallToolAsync("dwg_create_line", LineArgs(), cancellationToken: ct);
+                Assert.True(reply.IsError == true);
+                var body = Body(reply);
+                Assert.Equal("plugin closed connection", body.Value<string>("error"));
+                Assert.Equal("outcome_unknown", body["_history"]?.Value<string>("status"));
+                Assert.Equal("none", body["_history"]?.Value<string>("coverage"));
                 Assert.Contains("create_line", commands);
             });
         }

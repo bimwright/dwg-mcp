@@ -60,6 +60,7 @@
 - When `dwg_switch_target` verification finds another process behind the selected PID (`TARGET_CHANGED`), the refusal now says that the previous binding was preserved, like the other verification refusals. The binding was already left unchanged.
 - Fix diagnostic log compaction failing when the log file is briefly held open by another process: file replacement now retries up to five times on `IOException` and `UnauthorizedAccessException`, so log maintenance no longer fails on a transient antivirus or indexer handle.
 - Fix log maintenance failing on transient file-swap refusals (`0x80070497`, `0x80070498`): log maintenance now also retries a log swap that Windows refused because another program briefly held the file, instead of marking maintenance as failed.
+- Fix drawing history (opt-in) reporting a write that AutoCAD refused before it started as `outcome_unknown` (since 2.5.1, FC-BUSY-04). A write refused with `HOST_BUSY` (also an older plugin's `ACAD_BUSY`), `QUEUE_FULL`, `TARGET_CHANGED`, `TARGET_UNCONFIRMED`, `TARGET_UNAVAILABLE`, `DOCUMENT_CHANGED`, `DOCUMENT_UNCONFIRMED` or `PAIRING_REQUIRED` now gets no `_history` receipt, with history on or off, and records nothing, like the refusals the gateway makes before sending. A write that timed out or lost its connection after it was sent still reports `outcome_unknown`: inspect the drawing before retrying it.
 
 ## 2.5.3 — 2026-12-09
 
