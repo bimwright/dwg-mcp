@@ -23,6 +23,7 @@
 
 ### Reports window
 
+- The Reports window does less work on a large report folder. A reload reads only reports that are new or changed since the last load. A report file over 8 MiB is skipped. A hidden window no longer reloads on every new report; it reloads once when shown again. Deleting a report no longer blocks AutoCAD while the file is removed. A reload no longer waits forever when AutoCAD shuts down during it.
 - Clicking a `dwg:` link now keeps your zoom: AutoCAD centers the view on the linked entities and selects them, and zooms out only when they do not fit on screen. Before, every click zoomed to the entities plus a 10 % margin, so a small entity filled the screen and you had to zoom back out by hand. The size is measured in the view's own axes, so a twisted view or rotated UCS also keeps the entities on screen. Set `"reportLinkZoom": "fit"` in `settings.json` for the old behavior.
 
 ### MCP 2026-07-28 (SDK, Tasks, Skills)

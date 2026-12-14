@@ -68,10 +68,11 @@ namespace Bimwright.Dwg.Plugin.Reports.Acad
 
         public void DeleteReport(string reportId) => ReportServices.Store.Delete(reportId);
 
-        public void Post(Action action)
+        public bool Post(Action action)
         {
-            if (action == null || _dispatcher.HasShutdownStarted) return;
+            if (action == null || _dispatcher.HasShutdownStarted) return false;
             _dispatcher.BeginInvoke(action);
+            return true;
         }
 
         public bool CopyText(string text)

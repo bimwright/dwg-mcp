@@ -154,7 +154,7 @@ internal static class ReportsThemeVisualTests
         public ActiveDocumentIdentity ActiveDocument { get; } = new ActiveDocumentIdentity { Token = "doc" };
         public bool IsDocumentOpen(ReportDocument document) => document?.Token == "doc";
         public event EventHandler ActiveDocumentChanged { add { } remove { } }
-        public void Post(Action action) => _dispatcher.BeginInvoke(action);
+        public bool Post(Action action) { _dispatcher.BeginInvoke(action); return true; }
         public bool CopyResult { get; set; } = true;
         public bool CopyText(string text) => CopyResult;
         public DateTime Now => DateTime.Now;

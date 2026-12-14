@@ -113,7 +113,7 @@ internal static class LocalizationVisualTests
         public ActiveDocumentIdentity ActiveDocument => null;
         public bool IsDocumentOpen(ReportDocument document) => false;
         public event EventHandler ActiveDocumentChanged { add { } remove { } }
-        public void Post(Action action) => action();
+        public bool Post(Action action) { action(); return true; }
         public bool CopyText(string text) => true;
         public DateTime Now => DateTime.Now;
         public TimeZoneInfo LocalTimeZone => TimeZoneInfo.Local;
