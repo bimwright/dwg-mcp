@@ -148,6 +148,16 @@ namespace Bimwright.Dwg.Tests
         }
 
         [Fact]
+        public void BuildCompleted_non_string_message_still_reads_valid_string_summary()
+        {
+            var vm = ToastContentBuilder.BuildCompleted(
+                "get_drawing_profile", "{\"message\":{\"nested\":1},\"summary\":\"Profile ready\"}", true, null, null);
+
+            Assert.True(vm.Success);
+            Assert.Equal("Profile ready", vm.Summary);
+        }
+
+        [Fact]
         public void BuildCompleted_send_code_inner_error_surfaces()
         {
             var vm = ToastContentBuilder.BuildCompleted(

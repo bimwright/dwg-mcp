@@ -40,6 +40,7 @@
 - Gateway and plugin must be updated together for modules: the gateway checks `script_modules_version` on plugin health and refuses an older plugin with `SCRIPT_MODULES_UNSUPPORTED` and `isError=true` before sending the script. Scripts without modules are unchanged.
 - Add user skills, ported from rvt-mcp: `dwg_save_skill` and `dwg_delete_skill` save and remove Markdown procedures in `%LOCALAPPDATA%\Bimwright\dwg-mcp\skills\<name>\SKILL.md`. A saved skill appears at once after the bundled skills in MCP `skills/list`, `resources/list` and `dwg_get_workflow` (marked as user-saved guidance) and leaves them when deleted. Bundled skills cannot be overwritten or deleted; 96 KiB per skill, 50 skills; symlinks and junctions are refused. Both tools are removed under `--read-only`.
 - Tool count: 84 (60 at bare default startup); `--read-only` exposes 25 by default and 31 with `--toolsets all`.
+- Reject raw prefixed provider tokens (`AKIA`/`ASIA` AWS access keys, `gh[pousr]_`/`github_pat_` GitHub tokens, and PEM private key headers) in code-module persistence checks and `SecretMasker`, and harden `ToastContentBuilder` generic JSON field reads so a non-string `message` does not discard a valid string `summary`.
 
 ### Toast & Appearance
 

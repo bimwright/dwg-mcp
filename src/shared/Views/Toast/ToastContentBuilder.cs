@@ -31,10 +31,10 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 try
                 {
                     var script = string.IsNullOrWhiteSpace(resultJson) ? null : JObject.Parse(resultJson);
-                    if (script?.Value<bool?>("ok") == false)
+                    if (ReadBool(script, "ok") == false)
                     {
                         success = false;
-                        errorMessage = script.Value<string>("error");
+                        errorMessage = ReadString(script, "error");
                     }
                 }
                 catch { }
@@ -159,7 +159,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             var failed = 0;
             foreach (var item in items)
             {
-                if ((item as JObject)?["ok"]?.Value<bool?>() == false)
+                if (ReadBool(item as JObject, "ok") == false)
                     failed++;
             }
 
@@ -182,12 +182,12 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             if (obj == null)
                 return new ToastContent(L.T("toast.generic.completed"), ToolNameFormatter.Format(toolName));
 
-            var total = obj.Value<int?>("total");
-            var returned = obj.Value<int?>("returned");
-            var count = obj.Value<int?>("count");
-            var rowCount = obj.Value<int?>("rowCount");
-            var drawingName = obj.Value<string>("drawing_name") ?? obj.Value<string>("document_name");
-            var savedPath = obj.Value<string>("saved_path") ?? obj.Value<string>("output_path") ?? obj.Value<string>("path");
+            var total = ReadInt(obj, "total");
+            var returned = ReadInt(obj, "returned");
+            var count = ReadInt(obj, "count");
+            var rowCount = ReadInt(obj, "rowCount");
+            var drawingName = ReadString(obj, "drawing_name") ?? ReadString(obj, "document_name");
+            var savedPath = ReadString(obj, "saved_path") ?? ReadString(obj, "output_path") ?? ReadString(obj, "path");
 
             if (total.HasValue || returned.HasValue)
             {
@@ -213,12 +213,28 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                     return new ToastContent(L.T("toast.generic.items", ("count", propArray.Count)), ToolNameFormatter.Format(toolName));
             }
 
-            var message = obj.Value<string>("message") ?? obj.Value<string>("summary");
+            var message = ReadString(obj, "message") ?? ReadString(obj, "summary");
             if (!string.IsNullOrWhiteSpace(message))
                 return new ToastContent(Truncate(message, 100), ToolNameFormatter.Format(toolName));
 
             return new ToastContent(L.T("toast.generic.completed"), ToolNameFormatter.Format(toolName));
         }
+
+        private static string ReadString(JObject obj, string key)
+            => obj?[key] is JValue v && v.Type == JTokenType.String ? (string)v.Value : null;
+
+        private static int? ReadInt(JObject obj, string key)
+        {
+            if (obj?[key] is JValue v && v.Type == JTokenType.Integer)
+            {
+                try { return Convert.ToInt32(v.Value, System.Globalization.CultureInfo.InvariantCulture); }
+                catch (OverflowException) { return null; }
+            }
+            return null;
+        }
+
+        private static bool? ReadBool(JObject obj, string key)
+            => obj?[key] is JValue v && v.Type == JTokenType.Boolean ? (bool?)v.Value : null;
 
         internal static bool IsSafeImagePath(string path)
         {

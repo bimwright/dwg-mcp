@@ -14,6 +14,9 @@ namespace Bimwright.Dwg.Server.Bake
         private static readonly Regex[] CredentialPatterns =
         {
             new Regex(@"sk-[A-Za-z0-9_\-]{10,}", RegexOptions.CultureInvariant),
+            new Regex(@"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", RegexOptions.CultureInvariant),
+            new Regex(@"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", RegexOptions.CultureInvariant),
+            new Regex(@"-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----", RegexOptions.CultureInvariant),
             new Regex(@"(?i)bearer\s+[A-Za-z0-9_\-\.=]+", RegexOptions.CultureInvariant),
             new Regex(@"(?i)""authorization""\s*:\s*""[^""]+""", RegexOptions.CultureInvariant),
             new Regex(@"(?i)""api[_\-]?key""\s*:\s*""[^""]+""", RegexOptions.CultureInvariant),

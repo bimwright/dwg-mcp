@@ -185,6 +185,11 @@ namespace Bimwright.Dwg.Tests
         [InlineData("class Bad { string json=\"{\\\"api_key\\\":\\\"example-private-key\\\"}\"; }")]
         [InlineData("class Bad { string header = \"Bearer abc123def456\"; }")]
         [InlineData("class Bad { string url = \"https://example.test/?auth_token=abc123def456\"; }")]
+        [InlineData("class Bad { const string Id = \"AKIAIOSFODNN7EXAMPLE\"; }")]
+        [InlineData("class Bad { const string Id = \"ASIAIOSFODNN7EXAMPLE\"; }")]
+        [InlineData("class Bad { const string Pat = \"ghp_1234567890abcdefghij1234567890abcd\"; }")]
+        [InlineData("class Bad { const string Pat = \"github_pat_11AAAAAA0123456789abcdef_XYZ\"; }")]
+        [InlineData("class Bad { const string Pem = \"-----BEGIN RSA PRIVATE KEY-----\"; }")]
         public async Task Q9_credential_like_source_is_refused_and_never_stored(string source)
         {
             var error = await Assert.ThrowsAsync<ScriptModuleException>(() => Save("bad_helper", source));
