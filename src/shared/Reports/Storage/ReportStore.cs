@@ -82,6 +82,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Storage
                             Thread.Sleep(attempt * 10);
                         }
                     }
+                    _cache.Remove(saved.Path);
                     _tasks[key] = saved;
                 }
                 finally
@@ -100,7 +101,10 @@ namespace Bimwright.Dwg.Plugin.Reports.Storage
                 if (!_tasks.TryGetValue(ReportSource.TaskKey(taskId, session), out var saved)) return null;
                 string json;
                 using (var stream = new FileStream(saved.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                using (var reader = new StreamReader(stream, Encoding.UTF8)) json = reader.ReadToEnd();
+                {
+                    if (!TryReadBoundedUtf8(stream, MaxReadBytes, out json))
+                        throw new IOException("Prior report exceeds 8 MiB read cap: " + saved.Path);
+                }
                 if (!ReportJson.TryDeserialize(json, out var report, out var status)
                     || report.ReportId != saved.Id || report.TaskId != taskId || report.Source?.ClientSession != session)
                     throw new IOException("Cannot update prior report (" + status + "): " + saved.Path);
@@ -158,11 +162,19 @@ namespace Bimwright.Dwg.Plugin.Reports.Storage
                     if (stamp.Length > MaxReadBytes) LogOnce(path, "Cannot load report (larger than 8 MiB): " + path);
                     else
                     {
-                        Interlocked.Increment(ref _parsedFiles);
-                        string json;
+                        string json = null;
+                        var tooLarge = false;
                         using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                        using (var reader = new StreamReader(stream, Encoding.UTF8)) json = reader.ReadToEnd();
-                        if (!ReportJson.TryDeserialize(json, out report, out var status))
+                        {
+                            if (stream.CanSeek && stream.Length > MaxReadBytes) tooLarge = true;
+                            else
+                            {
+                                Interlocked.Increment(ref _parsedFiles);
+                                if (!TryReadBoundedUtf8(stream, MaxReadBytes, out json)) tooLarge = true;
+                            }
+                        }
+                        if (tooLarge) LogOnce(path, "Cannot load report (larger than 8 MiB): " + path);
+                        else if (!ReportJson.TryDeserialize(json, out report, out var status))
                         {
                             report = null;
                             LogOnce(path, "Cannot load report (" + status + "): " + path);
@@ -219,6 +231,27 @@ namespace Bimwright.Dwg.Plugin.Reports.Storage
             {
                 if (!Directory.Exists(_directory)) return;
                 foreach (var path in Directory.GetFiles(_directory, "*-" + reportId + ".json")) File.Delete(path);
+            }
+        }
+
+        private static bool TryReadBoundedUtf8(FileStream stream, long maxBytes, out string text)
+        {
+            if (stream.CanSeek && stream.Length > maxBytes) { text = null; return false; }
+            using (var buffer = new MemoryStream())
+            {
+                var chunk = new byte[16384];
+                long total = 0;
+                int read;
+                while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+                {
+                    total += read;
+                    if (total > maxBytes) { text = null; return false; }
+                    buffer.Write(chunk, 0, read);
+                }
+                buffer.Position = 0;
+                using (var reader = new StreamReader(buffer, Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+                    text = reader.ReadToEnd();
+                return true;
             }
         }
 

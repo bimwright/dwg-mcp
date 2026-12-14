@@ -83,5 +83,28 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(1, store.ParsedFileCount);
             Assert.Single(logs, l => l.Contains("larger than 8 MiB"));
         }
+
+        // RC-SEC-02: ReportJson rejects JSON nested deeper than MaxDepth (32).
+        [Fact]
+        public void ReportJson_refuses_json_nested_deeper_than_32()
+        {
+            Newtonsoft.Json.Linq.JToken deep = new Newtonsoft.Json.Linq.JObject();
+            for (var i = 0; i < 40; i++) deep = new Newtonsoft.Json.Linq.JObject { ["n"] = deep };
+            var json = new Newtonsoft.Json.Linq.JObject { ["schema_version"] = 1, ["extra"] = deep }.ToString();
+            Assert.False(ReportJson.TryDeserialize(json, out _, out var status));
+            Assert.Equal(ReportJsonReadStatus.Corrupt, status);
+        }
+
+        // RC-PRF-01: overwriting the same report path with an equal-length payload invalidates the store cache.
+        [Fact]
+        public void Same_length_save_overwrite_invalidates_report_store_cache()
+        {
+            var store = new ReportStore(_dir);
+            store.Save(new AgentReport { TaskId = "same", Outcome = "completed", Summary = "Alpha" });
+            Assert.Equal("Alpha", Assert.Single(store.LoadNewest()).Summary);
+
+            store.Save(new AgentReport { TaskId = "same", Outcome = "completed", Summary = "Bravo" });
+            Assert.Equal("Bravo", Assert.Single(store.LoadNewest()).Summary);
+        }
     }
 }
