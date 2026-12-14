@@ -91,8 +91,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
                 LineHeight = 19, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, MaxHeight = 38, Foreground = _palette.Text,
                 VerticalAlignment = VerticalAlignment.Center };
             _meta = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
-            _copy = ReportsStyles.CopyButton(_vm);
-            _copy.Style = (Style)dict[BimwrightStyles.IconButtonKey];
+            _copy = ReportsStyles.CopyButton(_vm, _palette);
             _delete = ReportsStyles.DeleteButton(_vm.DeleteCommand);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, -2, 0, 0) };
             buttons.Children.Add(_copy);

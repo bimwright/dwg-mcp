@@ -10,6 +10,7 @@ using Bimwright.Dwg.Plugin;
 using Bimwright.Dwg.Plugin.Reports.Model;
 using Bimwright.Dwg.Plugin.Reports.Presentation;
 using Bimwright.Dwg.Plugin.Reports.Views;
+using Bimwright.Dwg.Plugin.Views;
 
 /// <summary>
 /// Q11-Toast: the Reports window follows the toast's Light / Dark preference, also live while it is open,
@@ -51,6 +52,18 @@ internal static class ReportsThemeVisualTests
                 throw new Exception("A live theme switch must keep the selected report.");
             if (!ReferenceEquals(wide.Body.Document.Foreground, dark.Text))
                 throw new Exception("The report body must use the Dark text colour.");
+            if (!ReferenceEquals(wide.CopyButton.Style, ReportsStyles.DictionaryFor(dark)[BimwrightStyles.IconButtonKey]))
+                throw new Exception("The Dark copy button must take its icon style from the Dark dictionary.");
+            wide.CopyButton.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            runtime.CopyResult = true;
+            vm.CopyCommand.Execute(null);
+            if (!ReferenceEquals(wide.CopyButton.Foreground, dark.BrandWright))
+                throw new Exception("Dark copy success feedback must use the Dark BrandWright brush.");
+            runtime.CopyResult = false;
+            vm.CopyCommand.Execute(null);
+            if (!ReferenceEquals(wide.CopyButton.Foreground, dark.WarningText))
+                throw new Exception("Dark copy failure feedback must use the Dark WarningText brush.");
+            runtime.CopyResult = true;
 
             window.CompactButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Layout(window);
@@ -142,7 +155,8 @@ internal static class ReportsThemeVisualTests
         public bool IsDocumentOpen(ReportDocument document) => document?.Token == "doc";
         public event EventHandler ActiveDocumentChanged { add { } remove { } }
         public void Post(Action action) => _dispatcher.BeginInvoke(action);
-        public bool CopyText(string text) => true;
+        public bool CopyResult { get; set; } = true;
+        public bool CopyText(string text) => CopyResult;
         public DateTime Now => DateTime.Now;
         public TimeZoneInfo LocalTimeZone => TimeZoneInfo.Local;
         public ReportHostStatus HostStatus { get; } = new ReportHostStatus(1234, false, null);

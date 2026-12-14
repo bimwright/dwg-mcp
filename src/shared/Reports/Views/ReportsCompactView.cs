@@ -629,8 +629,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
                 meta.Children.Add(Spaced(new TextBlock { Text = detail.DrawingName, FontSize = 11.5, Foreground = _palette.TextSecondary,
                     VerticalAlignment = VerticalAlignment.Center }));
             meta.Children.Add(Spaced(ReportsStyles.SelfReportedChip(L.T("reports.detail.unverifiedShort"), _palette)));
-            _copy = ReportsStyles.CopyButton(_vm);
-            _copy.Style = (Style)ReportsStyles.DictionaryFor(_palette)[BimwrightStyles.IconButtonKey];
+            _copy = ReportsStyles.CopyButton(_vm, _palette);
             _copy.Width = _copy.MinWidth = _copy.Height = 24;
             _copy.FontSize = 12;
             _delete = ReportsStyles.DeleteButton(_vm.DeleteCommand);

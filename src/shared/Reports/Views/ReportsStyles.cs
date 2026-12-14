@@ -187,7 +187,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         }
 
         /// <summary>Copy as History does it: an icon button whose tooltip and accessible name say what it copies.</summary>
-        public static Button CopyButton(ReportsViewModel viewModel) => new ReportCopyButton(viewModel);
+        public static Button CopyButton(ReportsViewModel viewModel, ReportsPalette palette = null) => new ReportCopyButton(viewModel, palette);
 
         /// <summary>Delete next to Copy: an "X" icon button; <see cref="SyncDeleteButton"/> sets its two-step state.</summary>
         public static Button DeleteButton(ICommand command) => new Button
