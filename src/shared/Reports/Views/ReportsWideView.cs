@@ -27,7 +27,9 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         private readonly TextBlock _empty, _selectHint, _summary;
         private readonly DockPanel _detail;
         private readonly WrapPanel _meta;
-        private readonly Button _copy, _delete;
+        private readonly Button _share, _copy, _delete, _import;
+        private readonly ReportRebindBanner _banner;
+        private readonly Border _noteHost;
         private readonly ScrollViewer _scroll;
         private readonly ReportBodyView _body;
         private ReportDetailViewModel _shownDetail;
@@ -40,7 +42,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _vm = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
             _palette = palette ?? ReportsPalette.Light;
             var dict = ReportsStyles.DictionaryFor(_palette);
-            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
+            ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(264) });
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             // Left column: filter, list or empty text.
@@ -59,8 +61,13 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             var segmented = new Border { BorderBrush = _palette.BorderBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
                 Background = _palette.Surface, Child = segments };
             AutomationProperties.SetName(segmented, L.T("reports.filter.label"));
+            _import = ReportShareViews.ImportButton(_vm.ImportCommand, _palette);
+            var filterRow = new DockPanel();
+            DockPanel.SetDock(_import, Dock.Right);
+            filterRow.Children.Add(_import);
+            filterRow.Children.Add(segmented);
             var filterBar = new Border { Padding = new Thickness(8), BorderBrush = _palette.BorderBrush, BorderThickness = new Thickness(0, 0, 0, 1),
-                Child = segmented };
+                Child = filterRow };
             DockPanel.SetDock(filterBar, Dock.Top);
 
             _list = new ListBox
@@ -91,9 +98,11 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
                 LineHeight = 19, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, MaxHeight = 38, Foreground = _palette.Text,
                 VerticalAlignment = VerticalAlignment.Center };
             _meta = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            _share = ReportShareViews.ShareButton(_vm.ShareCommand, _palette);
             _copy = ReportsStyles.CopyButton(_vm, _palette);
             _delete = ReportsStyles.DeleteButton(_vm.DeleteCommand);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, -2, 0, 0) };
+            buttons.Children.Add(_share);
             buttons.Children.Add(_copy);
             buttons.Children.Add(_delete);
             DockPanel.SetDock(buttons, Dock.Right);
@@ -107,8 +116,12 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
                 BorderThickness = new Thickness(0, 0, 0, 1), Child = headerStack };
             DockPanel.SetDock(header, Dock.Top);
 
+            _banner = new ReportRebindBanner(_vm, _palette);
+            _noteHost = new Border();
             _body = new ReportBodyView(_palette);
             var scrolled = new StackPanel();
+            scrolled.Children.Add(_banner);
+            scrolled.Children.Add(_noteHost);
             scrolled.Children.Add(_body);
             // The bar always keeps its thin overlay track: with Auto, going from a report that fits to one that does not
             // narrows the content and lays a long body out several times (one 32 KiB select went from 1 to 4 body measures).
@@ -138,6 +151,10 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         internal ListBox List => _list;
         internal ScrollViewer DetailScroll => _scroll;
         internal ReportBodyView Body => _body;
+        internal Button ShareButton => _share;
+        internal Button ImportButton => _import;
+        internal ReportRebindBanner RebindBanner => _banner;
+        internal Border SharedNoteHost => _noteHost;
         internal Button CopyButton => _copy;
         internal Button DeleteButton => _delete;
         internal ToggleButton ActiveFilterButton => _activeFilter;
@@ -165,6 +182,9 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             Loaded -= OnLoaded;
             BindingOperations.ClearAllBindings(_list);
             _list.ItemsSource = null;
+            _share.Command = null;
+            _import.Command = null;
+            _banner.Dispose();
             _copy.Command = null;
             (_copy as IDisposable)?.Dispose();
             _delete.Command = null;
@@ -243,10 +263,12 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             var offset = _scroll.VerticalOffset;
             _shownDetail = detail;
             _body.SetDetail(detail);
+            _noteHost.Child = ReportShareViews.NoteBox(detail, _palette);
             _meta.Children.Clear();
             if (detail == null) return;
             _summary.Text = detail.Summary ?? "";
             _meta.Children.Add(Spaced(ReportsStyles.Pill(detail.Outcome, detail.OutcomeLabel, _palette)));
+            foreach (var chip in ReportShareViews.Chips(detail, _palette)) _meta.Children.Add(Spaced(chip));
             AddMeta(detail.TimeText, false);
             AddMeta(detail.DrawingName, false);
             AddMeta(detail.TaskId, true);

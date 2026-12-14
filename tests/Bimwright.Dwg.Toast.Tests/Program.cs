@@ -38,6 +38,12 @@ internal static class Program
             {
                 SettingsAppearanceVisualTests.Run();
                 ReportsThemeVisualTests.Run();
+                ReportShareVisualTests.Run();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--reports-share")
+            {
+                ReportShareVisualTests.Run();
                 return 0;
             }
             if (args.Length == 1 && args[0] == "--settings-idle")
@@ -119,6 +125,7 @@ internal static class Program
             SettingsIdleVisualTests.Run();
             SettingsAppearanceVisualTests.Run();
             ReportsThemeVisualTests.Run();
+            ReportShareVisualTests.Run();
             LocalizationVisualTests.Run();
             CheckSingleActivityCard();
             CheckStatusAndClickLifecycle();

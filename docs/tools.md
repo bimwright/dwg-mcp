@@ -66,7 +66,7 @@ General CAD tools operate on the active document in the confirmed AutoCAD instan
 | `dwg_get_report_history` | Yes | Read saved agent task reports from disk, including after AutoCAD closes |
 | `dwg_record_change` | No | Attach a user-supplied goal and reason to 1-100 stored `call_ids` in per-drawing SQLite history |
 | `dwg_get_change_records` | Yes | Query per-drawing change history newest first by handle and UTC range |
-| `dwg_get_workflow` | Yes | Read a bundled workflow (`dwg-translate-text`, `dwg-review-large-drawing`, `dwg-safe-edit`) or a saved user skill; without a name, list them. For clients without MCP Skills |
+| `dwg_get_workflow` | Yes | Read a bundled workflow (`dwg-translate-text`, `dwg-review-large-drawing`, `dwg-safe-edit`, `dwg-rebind-shared-report`) or a saved user skill; without a name, list them. For clients without MCP Skills |
 | `dwg_save_skill` | No | Save a Markdown user skill to local storage; served after the bundled skills in MCP Skills and `dwg_get_workflow`. Bundled skills cannot be overwritten; excluded in `--read-only` |
 | `dwg_delete_skill` | No | Delete a saved user skill from local storage; bundled skills cannot be deleted; excluded in `--read-only` |
 | `dwg_survey_change_impact` | Yes | Inspect 1-50 hex handles for owner, layer state, and block definition relationships before editing |

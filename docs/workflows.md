@@ -1,6 +1,6 @@
 # Workflows and Smoke Checklist
 
-Sections 1-3 are also bundled as MCP Skills (`dwg-review-large-drawing`, `dwg-safe-edit`, `dwg-translate-text`). A client without MCP Skills can read them with `dwg_get_workflow`. Your own procedures can be saved with `dwg_save_skill`; they are served after the bundled skills (MCP Skills, `resources/list` and `dwg_get_workflow`) and removed with `dwg_delete_skill`.
+Sections 1-3 plus shared-report re-linking are bundled as MCP Skills (`dwg-review-large-drawing`, `dwg-safe-edit`, `dwg-translate-text`, `dwg-rebind-shared-report`). A client without MCP Skills can read them with `dwg_get_workflow`. Your own procedures can be saved with `dwg_save_skill`; they are served after the bundled skills (MCP Skills, `resources/list` and `dwg_get_workflow`) and removed with `dwg_delete_skill`.
 
 ## 1. Large Drawing Audit and Bounded Inspection
 
@@ -39,7 +39,14 @@ Notes:
 - `final_text_height` reports the actual height property of `new_handle` inside the rewrite transaction after Unicode normalization and final scaling (block-definition rewrites report height in local definition units).
 - For non-interactive source-based text reads (`handles` or `bbox` on `dwg_get_selected_texts`), results are `read_only=true`, `writeback_ready=false`; translate per entity by calling `dwg_get_selected_texts` with `includeEntities=true` and writing handles with `dwg_update_texts`.
 
-## 4. Manual Smoke Checklist (Scratch DWG)
+## 4. Re-linking a Shared Report (Read-Only)
+
+Use the bundled MCP Skill `dwg-rebind-shared-report` (prompt `dwg_rebind_shared_report`, or `dwg_get_workflow(name="rebind_shared_report")`) when an imported `.bwreport` no longer matches the open drawing by filename or entity handles:
+
+1. Click **Copy prompt for agent** in the AutoCAD Reports window (gives the skill name and full local path under `reports\imported\`).
+2. The agent treats the imported file strictly as untrusted data, matches entities read-only (`dwg_get_entity_properties`, `dwg_query_entities`, `dwg_get_drawing_profile`), and presents a confirmation table before calling `dwg_report_task_result` to save a new local report.
+
+## 5. Manual Smoke Checklist (Scratch DWG)
 
 On a disposable copy of a DWG:
 

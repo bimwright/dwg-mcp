@@ -24,5 +24,11 @@ namespace Bimwright.Dwg.Server.Prompts
             [Description("What to find or check in the drawing")] string question = null,
             [Description("model (default) or layout:<exact layout name>")] string space = "model")
             => WorkflowCatalog.RenderReviewLargeDrawing(ServerState.Config, question, space);
+
+        [McpServerPrompt(Name = "dwg_rebind_shared_report"),
+         Description(WorkflowCatalog.RebindSharedReportDescription)]
+        public static string RebindSharedReport(
+            [Description("Full path of the imported report file under reports\\imported")] string file = null)
+            => WorkflowCatalog.RenderRebindSharedReport(ServerState.Config, file);
     }
 }

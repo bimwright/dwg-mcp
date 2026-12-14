@@ -33,6 +33,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         private readonly ReportsViewModel _vm;
         private readonly ReportsPalette _palette;
         private readonly ComboBox _filter;
+        private readonly Button _import;
         private readonly TextBlock _count, _empty;
         private readonly ListBox _feed;
         private readonly Button _newReportsButton;
@@ -65,10 +66,13 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _filter.Items.Add(L.T("reports.filter.all"));
             AutomationProperties.SetName(_filter, L.T("reports.filter.label"));
             _filter.SelectionChanged += OnFilterSelected;
+            _import = ReportShareViews.ImportButton(_vm.ImportCommand, _palette);
             _count = new TextBlock { FontSize = 11.5, Foreground = _palette.TextSecondary, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0) };
+            DockPanel.SetDock(_import, Dock.Right);
             DockPanel.SetDock(_count, Dock.Right);
             var headPanel = new DockPanel();
+            headPanel.Children.Add(_import);
             headPanel.Children.Add(_count);
             headPanel.Children.Add(new Border { Child = _filter, HorizontalAlignment = HorizontalAlignment.Left });
             var head = new Border { Padding = new Thickness(10, 8, 10, 8), Background = _palette.Side, BorderBrush = _palette.BorderBrush,
@@ -126,6 +130,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         internal ReportsViewModel ViewModel => _vm;
         internal ReportsPalette Palette => _palette;
         internal ComboBox Filter => _filter;
+        internal Button ImportButton => _import;
         internal ListBox Feed => _feed;
         internal TextBlock CountText => _count;
         internal TextBlock EmptyTextBlock => _empty;
@@ -157,6 +162,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _feed.RemoveHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnScrollChanged));
             _restoreVersion++;
             _filter.SelectionChanged -= OnFilterSelected;
+            _import.Command = null;
             Loaded -= OnLoaded;
             IsVisibleChanged -= OnVisibleChanged;
             _feed.ItemsSource = null;
@@ -613,7 +619,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         private readonly ReportsViewModel _vm;
         private readonly ReportsPalette _palette;
         private readonly ReportBodyView _body;
-        private readonly Button _copy, _delete;
+        private readonly ReportRebindBanner _banner;
+        private readonly Button _share, _copy, _delete;
         private bool _disposed;
 
         public CompactCardBody(ReportsViewModel viewModel, ReportDetailViewModel detail, ReportsPalette palette = null)
@@ -625,15 +632,20 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
 
             var meta = new WrapPanel();
             meta.Children.Add(Spaced(ReportsStyles.Pill(detail.Outcome, detail.OutcomeLabel, _palette)));
+            foreach (var chip in ReportShareViews.Chips(detail, _palette)) meta.Children.Add(Spaced(chip));
             if (!string.IsNullOrEmpty(detail.DrawingName))
                 meta.Children.Add(Spaced(new TextBlock { Text = detail.DrawingName, FontSize = 11.5, Foreground = _palette.TextSecondary,
                     VerticalAlignment = VerticalAlignment.Center }));
             meta.Children.Add(Spaced(ReportsStyles.SelfReportedChip(L.T("reports.detail.unverifiedShort"), _palette)));
+            _share = ReportShareViews.ShareButton(_vm.ShareCommand, _palette);
+            _share.Width = _share.MinWidth = _share.Height = 24;
+            _share.FontSize = 12;
             _copy = ReportsStyles.CopyButton(_vm, _palette);
             _copy.Width = _copy.MinWidth = _copy.Height = 24;
             _copy.FontSize = 12;
             _delete = ReportsStyles.DeleteButton(_vm.DeleteCommand);
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(8, 0, 0, 0) };
+            actions.Children.Add(_share);
             actions.Children.Add(_copy);
             actions.Children.Add(_delete);
             DockPanel.SetDock(actions, Dock.Right);
@@ -642,6 +654,15 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             top.Children.Add(meta);
             Children.Add(top);
 
+            _banner = new ReportRebindBanner(_vm, _palette);
+            _banner.Margin = new Thickness(0, 6, 0, 0);
+            Children.Add(_banner);
+            var note = ReportShareViews.NoteBox(detail, _palette);
+            if (note != null)
+            {
+                note.Margin = new Thickness(0, 6, 0, 0);
+                Children.Add(note);
+            }
             _body = new ReportBodyView(_palette) { Margin = new Thickness(0, 8, 0, 0) };
             _body.SetDetail(detail);
             Children.Add(_body);
@@ -651,6 +672,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
 
         public ReportDetailViewModel Detail { get; }
         internal ReportBodyView Body => _body;
+        internal ReportRebindBanner RebindBanner => _banner;
+        internal Button ShareButton => _share;
         internal Button CopyButton => _copy;
         internal Button DeleteButton => _delete;
 
@@ -681,6 +704,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         {
             if (_disposed) return;
             _disposed = true;
+            _share.Command = null;
+            _banner.Dispose();
             _copy.Command = null;
             (_copy as IDisposable)?.Dispose();
             _delete.Command = null;

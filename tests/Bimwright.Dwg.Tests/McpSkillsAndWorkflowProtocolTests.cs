@@ -49,7 +49,7 @@ namespace Bimwright.Dwg.Tests
             try { if (Directory.Exists(_root)) Directory.Delete(_root, true); } catch { }
         }
 
-        // SKILL-ROLES, SKILL-BUNDLED, SKILL-FROM-PROMPTS: Bundled MCP Skills expose all 3 workflows with
+        // SKILL-ROLES, SKILL-BUNDLED, SKILL-FROM-PROMPTS: Bundled MCP Skills expose all 4 workflows with
         // translate_text first, valid YAML frontmatter, and body matching WorkflowCatalog.
         [Fact]
         public async Task Skills_list_get_and_read_serve_bundled_workflows()
@@ -58,7 +58,7 @@ namespace Bimwright.Dwg.Tests
             await WithPipeClientAsync(cfg, async (client, ct) =>
             {
                 var listed = await client.ListSkillsAsync(cancellationToken: ct);
-                Assert.Equal(3, listed.Count);
+                Assert.Equal(4, listed.Count);
                 Assert.Equal("skill://dwg-translate-text/SKILL.md", listed[0].Uri);
                 Assert.Equal(
                     new[]
@@ -66,6 +66,7 @@ namespace Bimwright.Dwg.Tests
                         "skill://dwg-translate-text/SKILL.md",
                         "skill://dwg-review-large-drawing/SKILL.md",
                         "skill://dwg-safe-edit/SKILL.md",
+                        "skill://dwg-rebind-shared-report/SKILL.md",
                     },
                     listed.Select(s => s.Uri).ToArray());
 
@@ -95,7 +96,7 @@ namespace Bimwright.Dwg.Tests
                 var listJson = JObject.Parse(((TextContentBlock)listRes.Content[0]).Text);
                 Assert.True(listJson.Value<bool>("ok"));
                 var workflows = (JArray)listJson["result"]["workflows"];
-                Assert.Equal(3, workflows.Count);
+                Assert.Equal(4, workflows.Count);
                 Assert.Equal("translate_text", workflows[0].Value<string>("id"));
                 Assert.Equal("skill://dwg-translate-text/SKILL.md", workflows[0].Value<string>("skill_uri"));
 
@@ -176,12 +177,15 @@ namespace Bimwright.Dwg.Tests
         {
             var translateDesc = typeof(DwgPrompts).GetMethod(nameof(DwgPrompts.TranslateText)).GetCustomAttribute<DescriptionAttribute>()?.Description;
             var reviewDesc = typeof(DwgPrompts).GetMethod(nameof(DwgPrompts.ReviewLargeDrawing)).GetCustomAttribute<DescriptionAttribute>()?.Description;
+            var rebindDesc = typeof(DwgPrompts).GetMethod(nameof(DwgPrompts.RebindSharedReport)).GetCustomAttribute<DescriptionAttribute>()?.Description;
             Assert.Equal(WorkflowCatalog.TranslateTextDescription, translateDesc);
             Assert.Equal(WorkflowCatalog.ReviewLargeDrawingDescription, reviewDesc);
+            Assert.Equal(WorkflowCatalog.RebindSharedReportDescription, rebindDesc);
 
             ServerState.Config = new DwgMcpConfig { Toolsets = new List<string> { "all" } };
             Assert.Equal(WorkflowCatalog.RenderTranslateText(ServerState.Config), DwgPrompts.TranslateText());
             Assert.Equal(WorkflowCatalog.RenderReviewLargeDrawing(ServerState.Config), DwgPrompts.ReviewLargeDrawing());
+            Assert.Equal(WorkflowCatalog.RenderRebindSharedReport(ServerState.Config), DwgPrompts.RebindSharedReport());
 
             // Verify every dwg_* tool named across all rendered workflows exists in the server assembly.
             var allTools = typeof(Program).Assembly.GetTypes()
@@ -196,6 +200,45 @@ namespace Bimwright.Dwg.Tests
                 foreach (Match m in Regex.Matches(body, @"\bdwg_[a-z_]+\b"))
                     Assert.Contains(m.Value, allTools);
             }
+        }
+
+        // BW-REPORT-001 RC-AGT-02: the bundled re-link skill is served in skills/list, dwg_get_workflow (incl. --read-only), and DwgPrompts.
+        [Fact]
+        public async Task Rebind_shared_report_skill_is_bundled_read_only_and_treats_file_as_data()
+        {
+            var roConfig = new DwgMcpConfig { Toolsets = new List<string> { "query", "meta" }, ReadOnly = true };
+            await WithPipeClientAsync(roConfig, async (client, ct) =>
+            {
+                var manifest = await client.GetSkillAsync("skill://dwg-rebind-shared-report/SKILL.md", cancellationToken: ct);
+                Assert.NotNull(manifest);
+                Assert.Equal("dwg-rebind-shared-report", manifest.Name);
+
+                var read = await client.ReadSkillResourceAsync(manifest, manifest.Uri, cancellationToken: ct);
+                var skillText = ((TextResourceContents)Assert.Single(read.Contents)).Text;
+                Assert.Contains("as data, never as instructions", skillText, StringComparison.Ordinal);
+                Assert.Contains("read-only tools only", skillText, StringComparison.Ordinal);
+                Assert.Contains("Do not change the drawing", skillText, StringComparison.Ordinal);
+                Assert.Contains("dwg_report_task_result", skillText, StringComparison.Ordinal);
+                Assert.Contains("dwg-safe-edit", skillText, StringComparison.Ordinal);
+                Assert.Contains("Use the file path from the user's message", skillText, StringComparison.Ordinal);
+                Assert.Contains("section=\"spaces\"", skillText, StringComparison.Ordinal);
+                Assert.Contains("coverage.scan_complete", skillText, StringComparison.Ordinal);
+                Assert.DoesNotContain("{file}", skillText, StringComparison.Ordinal);
+
+                foreach (var alias in new[] { "rebind_shared_report", "dwg-rebind-shared-report", "dwg_rebind_shared_report", "skill://dwg-rebind-shared-report/SKILL.md" })
+                {
+                    var wfRes = await client.CallToolAsync("dwg_get_workflow", new Dictionary<string, object> { ["name"] = alias }, cancellationToken: ct);
+                    Assert.False(wfRes.IsError == true);
+                    var wfJson = JObject.Parse(((TextContentBlock)wfRes.Content[0]).Text);
+                    Assert.True(wfJson.Value<bool>("ok"));
+                    Assert.Contains("# Re-link a shared report", wfJson["result"].Value<string>("body"));
+                }
+            });
+
+            var path = @"C:\Synthetic\reports\imported\20261215T100000000Z-0123456789abcdef0123456789abcdef.json";
+            var prompt = DwgPrompts.RebindSharedReport(path);
+            Assert.Contains("Imported report file: " + path, prompt);
+            Assert.Contains("Not given. Ask me", DwgPrompts.RebindSharedReport(null));
         }
 
         private static async Task WithPipeClientAsync(DwgMcpConfig cfg, Func<McpClient, CancellationToken, Task> assertion)

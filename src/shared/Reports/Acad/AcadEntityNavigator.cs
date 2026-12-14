@@ -49,6 +49,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Acad
                         if (id.IsNull) { missing++; continue; }
                         if (!seen.Add(id)) continue;
                         if (!(tx.GetObject(id, OpenMode.ForRead, false) is Entity entity)) { missing++; continue; }
+                        // RC-MAT-02: reject mismatched entity types when a handle exists in another drawing with the same name.
+                        if (!ReportEntityMatch.TypeMatches(target?.Type, entity.GetType().Name)) { missing++; continue; }
                         if (!byOwner.TryGetValue(entity.OwnerId, out var list)) byOwner[entity.OwnerId] = list = new List<ObjectId>();
                         list.Add(id);
                     }
@@ -86,14 +88,20 @@ namespace Bimwright.Dwg.Plugin.Reports.Acad
             }
         }
 
-        /// <summary>The open drawing a link belongs to: the same open document, else the same saved file reopened.</summary>
+        /// <summary>
+        /// The open drawing a link belongs to: the same open document, else the active drawing if it matches
+        /// (preventing a wrong-tab switch when two open tabs share a filename), else any matching open drawing
+        /// (same saved file for local reports, or normalized filename for imported reports per RC-MAT-02).
+        /// </summary>
         internal static Document Find(ReportDocument target)
         {
             if (target == null) return null;
             var open = AcadReportResolver.Find(target.Token);
             if (open != null) return open;
+            var active = Application.DocumentManager.MdiActiveDocument;
+            if (active != null && ReportDocumentMatch.Matches(target, AcadReportsRuntime.Identify(active))) return active;
             foreach (Document document in Application.DocumentManager)
-                if (ReportDocumentMatch.Matches(target, AcadReportsRuntime.Identify(document))) return document;
+                if (!ReferenceEquals(document, active) && ReportDocumentMatch.Matches(target, AcadReportsRuntime.Identify(document))) return document;
             return null;
         }
 

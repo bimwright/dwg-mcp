@@ -132,11 +132,11 @@ namespace Bimwright.Dwg.Server.Tools
         }
 
         [McpServerTool(Name = "dwg_get_workflow", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false), Description(
-            "List or load bundled AutoCAD workflow procedures (translate_text, review_large_drawing, safe_edit) and user skills saved with dwg_save_skill. " +
+            "List or load bundled AutoCAD workflow procedures (translate_text, review_large_drawing, safe_edit, rebind_shared_report) and user skills saved with dwg_save_skill. " +
             "Omit name to list available workflows and their one-line descriptions; pass an id, prompt name, skill name or skill:// URI to read the full procedure adapted to the active toolsets and --read-only mode. " +
             "Read-only and server-only; never contacts AutoCAD or modifies any drawing.")]
         public static Task<string> GetWorkflow(
-            [Description("Optional workflow id (translate_text, review_large_drawing, safe_edit), prompt name, skill name, user skill name or skill:// URI. Omit to list all workflows.")] string name = null)
+            [Description("Optional workflow id (translate_text, review_large_drawing, safe_edit, rebind_shared_report), prompt name, skill name, user skill name or skill:// URI. Omit to list all workflows.")] string name = null)
         {
             var config = ServerState.Config ?? new DwgMcpConfig();
             var clientName = PluginClient.ResolveCurrentClientName();

@@ -14,5 +14,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Model
         /// <summary>Full DWG path when the drawing has been saved; null for an unsaved drawing.</summary>
         [JsonProperty("path")]
         public string Path { get; set; }
+        /// <summary>Normalized drawing name used to match an imported report across machines (BW-REPORT-001 RC-MAT-02).</summary>
+        [JsonProperty("match_name", NullValueHandling = NullValueHandling.Ignore)]
+        public string MatchName { get; set; }
     }
 }

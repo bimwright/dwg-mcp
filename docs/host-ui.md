@@ -28,6 +28,7 @@ Run `MCPREPORTS` in AutoCAD to open the Reports window:
 - Agents call `dwg_report_task_result` once after completing, failing, or cancelling drawing work, passing a one-line summary, optional Markdown body, optional `call_ids`, and clickable entity links formatted as `[label](dwg:<handle>[,<handle>...][?doc=<document_id>])`.
 - Clicking a `dwg:` link in the Reports window selects the referenced entities and centers the view on them at your current zoom. It zooms out only when they do not fit on screen. To zoom to the entities instead (the behavior before this release), set `"reportLinkZoom": "fit"` in `%LOCALAPPDATA%\Bimwright\dwg-mcp\settings.json`; it applies on the next click.
 - `dwg_get_report_history` reads saved reports from disk even after AutoCAD closes.
+- **Sharing a report:** Use **Share** in the Reports window to export a `.bwreport` file (strips session tokens, local paths, and call history, masks secrets, and enforces a 2 MiB cap). Recipients can **Import** or drop `.bwreport` files onto the Reports window (stored under `%LOCALAPPDATA%\Bimwright\dwg-mcp\reports\imported\`, kept invisible to `dwg_get_report_history`). Imported links match open drawings by normalized drawing filename and check entity type before selecting/zooming; when a drawing was renamed or entities are missing, **Copy prompt for agent** hands re-linking to the read-only `dwg-rebind-shared-report` skill.
 
 ## Per-Drawing Change History
 

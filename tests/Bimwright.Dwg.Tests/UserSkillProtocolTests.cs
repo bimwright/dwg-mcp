@@ -28,7 +28,8 @@ namespace Bimwright.Dwg.Tests
     {
         private static readonly string[] BundledSkillUris =
         {
-            "skill://dwg-translate-text/SKILL.md", "skill://dwg-review-large-drawing/SKILL.md", "skill://dwg-safe-edit/SKILL.md"
+            "skill://dwg-translate-text/SKILL.md", "skill://dwg-review-large-drawing/SKILL.md", "skill://dwg-safe-edit/SKILL.md",
+            "skill://dwg-rebind-shared-report/SKILL.md"
         };
 
         private readonly string _root = Path.Combine(Path.GetTempPath(), "dwg-user-skills-" + Guid.NewGuid().ToString("N"));
@@ -91,7 +92,7 @@ namespace Bimwright.Dwg.Tests
                 Assert.Equal(text, ((TextResourceContents)Assert.Single(direct.Contents)).Text);
 
                 var workflows = (JArray)(await Call(client, "dwg_get_workflow", new Dictionary<string, object>(), ct))["result"]["workflows"];
-                Assert.Equal(new[] { "translate_text", "review_large_drawing", "safe_edit", "office-layers" }, workflows.Select(w => w.Value<string>("id")));
+                Assert.Equal(new[] { "translate_text", "review_large_drawing", "safe_edit", "rebind_shared_report", "office-layers" }, workflows.Select(w => w.Value<string>("id")));
                 var user = workflows.Last();
                 Assert.Equal("user", user.Value<string>("source"));
                 Assert.Equal("built-in", workflows[0].Value<string>("source"));
@@ -166,6 +167,8 @@ namespace Bimwright.Dwg.Tests
         [InlineData("safe-edit")]
         [InlineData("dwg-review-large-drawing")]
         [InlineData("dwg_translate_text")]
+        [InlineData("dwg-rebind-shared-report")]
+        [InlineData("rebind_shared_report")]
         [InlineData("skill://dwg-safe-edit/SKILL.md")]
         public void Q9_bundled_skills_cannot_be_overwritten_or_deleted(string name)
         {

@@ -150,6 +150,12 @@ internal static class ReportsThemeVisualTests
 
         public IReadOnlyList<AgentReport> LoadReports() => _reports;
         public void DeleteReport(string id) { }
+        public ReportImportOutcome ImportReport(string path) => new ReportImportOutcome { Error = ReportShareError.ReadFailed };
+        public ReportShareError ExportReport(AgentReport report, string sharedBy, string note, string path) => ReportShareError.None;
+        public string ShareFileName(AgentReport report) => "2026-12-15_report.bwreport";
+        public string ImportedReportPath(string reportId) => null;
+        public string SharedBy => "";
+        public void RememberSharedBy(string name) { }
         public event EventHandler ReportsChanged { add { } remove { } }
         public ActiveDocumentIdentity ActiveDocument { get; } = new ActiveDocumentIdentity { Token = "doc" };
         public bool IsDocumentOpen(ReportDocument document) => document?.Token == "doc";

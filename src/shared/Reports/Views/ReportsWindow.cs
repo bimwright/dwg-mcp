@@ -47,7 +47,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         private readonly TextBlock _title, _statusText, _textSizeTitle, _textSizeValue;
         private readonly ToggleButton _wideButton, _compactButton, _textSizeButton;
         private readonly Popup _textSizePopup;
-        private readonly Button _minimizeButton, _maximizeButton, _closeButton, _smallerButton, _largerButton, _resetTextSizeButton;
+        private readonly Button _minimizeButton, _maximizeButton, _closeButton, _smallerButton, _largerButton, _resetTextSizeButton, _statusPromptButton;
         private readonly Path _maximizeGlyph;
         private readonly Ellipse _statusDot;
         private ReportsPalette _palette;
@@ -176,6 +176,14 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             var statusPanel = new DockPanel();
             DockPanel.SetDock(_statusDot, Dock.Left);
             statusPanel.Children.Add(_statusDot);
+            // RC-AGT-01: an imported report's entities were not found; hand re-linking to the agent.
+            _statusPromptButton = new Button
+            {
+                Command = _vm.CopyAgentPromptCommand, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed, Tag = "StatusCopyAgentPrompt"
+            };
+            DockPanel.SetDock(_statusPromptButton, Dock.Right);
+            statusPanel.Children.Add(_statusPromptButton);
             statusPanel.Children.Add(_statusText);
             _status = new Border { Height = 26, BorderThickness = new Thickness(0, 1, 0, 0), Child = statusPanel };
 
@@ -192,9 +200,16 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _frame = new Border { BorderThickness = new Thickness(1), Child = root };
             Content = _frame;
 
+            AllowDrop = true;
+            PreviewDragEnter += OnDragOver;
+            PreviewDragOver += OnDragOver;
+            PreviewDrop += OnDrop;
+
             ApplyDefaultSize(Config(_mode));
             ApplyPaletteToChrome();
             _vm.PropertyChanged += OnViewModelChanged;
+            _vm.ShareRequested += OnShareRequested;
+            _vm.ImportRequested += OnImportRequested;
             IsVisibleChanged += OnVisibleChanged;
             Activated += OnActivated;
             StateChanged += OnFrameChanged;
@@ -215,6 +230,9 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         internal Button MinimizeButton => _minimizeButton;
         internal Button MaximizeButton => _maximizeButton;
         internal Button CloseButton => _closeButton;
+        /// <summary>Import in the current view's list header.</summary>
+        internal Button ImportButton => (_view as ReportsWideView)?.ImportButton ?? (_view as ReportsCompactView)?.ImportButton;
+        internal Button StatusPromptButton => _statusPromptButton;
         internal TextBlock TitleText => _title;
         internal FrameworkElement CaptionArea => _caption;
         internal string HostDetailsText => AutomationProperties.GetHelpText(this);
@@ -264,6 +282,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _titleBar.Background = p.Header;
             _titleBar.BorderBrush = p.BorderBrush;
             _status.BorderBrush = p.BorderBrush;
+            _statusPromptButton.Style = (Style)ReportsStyles.DictionaryFor(p)[ReportsStyles.TextButtonKey];
             _frame.BorderBrush = p.BorderStrongBrush;
             _frame.Background = p.Surface;
             SyncHostTitle();
@@ -284,6 +303,12 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             if (_disposed) return;
             _disposed = true;
             _vm.PropertyChanged -= OnViewModelChanged;
+            _vm.ShareRequested -= OnShareRequested;
+            _vm.ImportRequested -= OnImportRequested;
+            PreviewDragEnter -= OnDragOver;
+            PreviewDragOver -= OnDragOver;
+            PreviewDrop -= OnDrop;
+            _statusPromptButton.Command = null;
             IsVisibleChanged -= OnVisibleChanged;
             Activated -= OnActivated;
             StateChanged -= OnFrameChanged;
@@ -375,6 +400,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             Describe(_largerButton, L.T("reports.textSize.larger"));
             _textSizeTitle.Text = L.T("reports.textSize.title");
             _resetTextSizeButton.Content = L.T("reports.textSize.reset");
+            _statusPromptButton.Content = L.T("reports.agent.copyPrompt");
             SyncMaximizeButton();
             SyncTextScale();
         }
@@ -544,13 +570,58 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _statusText.Foreground = colors.Text;
             _statusText.Text = text;
             _statusText.ToolTip = text;
+            _statusPromptButton.Visibility = !hint && _vm.StatusOffersAgentPrompt ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>Opens the Share dialog for the selected report (RC-UI-01).</summary>
+        private void OnShareRequested(object sender, EventArgs e)
+        {
+            if (_disposed || _vm.SelectedReport == null) return;
+            var dialog = CreateShareDialog();
+            dialog.Owner = this;
+            dialog.ShowDialog();
+        }
+
+        internal ReportShareDialog CreateShareDialog() => new ReportShareDialog(_vm, _palette);
+
+        private void OnImportRequested(object sender, EventArgs e)
+        {
+            if (_disposed) return;
+            var open = new Microsoft.Win32.OpenFileDialog
+            {
+                Multiselect = true,
+                Filter = L.T("reports.share.fileType") + " (*.bwreport)|*.bwreport"
+            };
+            if (open.ShowDialog(this) == true) _ = _vm.ImportAsync(open.FileNames);
+        }
+
+        private static void OnDragOver(object sender, DragEventArgs e)
+        {
+            var hasFiles = false;
+            try { hasFiles = e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop); }
+            catch (System.Runtime.InteropServices.ExternalException) { }
+            e.Effects = hasFiles ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        /// <summary>Dropped files are imported like the Import button's; the view model reads at most 20 (RC-UI-02).</summary>
+        private void OnDrop(object sender, DragEventArgs e)
+        {
+            if (_disposed || e.Data == null) return;
+            string[] files = null;
+            try { files = e.Data.GetData(DataFormats.FileDrop) as string[]; }
+            catch (System.Runtime.InteropServices.ExternalException) { }
+            if (files == null || files.Length == 0) return;
+            e.Handled = true;
+            _ = _vm.ImportAsync(files);
         }
 
         private void OnViewModelChanged(object sender, PropertyChangedEventArgs e)
         {
             if (_disposed) return;
             if (e.PropertyName == nameof(ReportsViewModel.Mode)) SwitchMode(_vm.Mode);
-            else if (e.PropertyName == nameof(ReportsViewModel.StatusText) || e.PropertyName == nameof(ReportsViewModel.StatusTone)) SyncStatus();
+            else if (e.PropertyName == nameof(ReportsViewModel.StatusText) || e.PropertyName == nameof(ReportsViewModel.StatusTone)
+                || e.PropertyName == nameof(ReportsViewModel.StatusOffersAgentPrompt) || e.PropertyName == nameof(ReportsViewModel.StatusSequence)) SyncStatus();
             else if (e.PropertyName == nameof(ReportsViewModel.HostStatus)) SyncHostTitle();
         }
 

@@ -165,7 +165,7 @@ namespace Bimwright.Dwg.Tests
             Assert.Contains("[McpSession] session/capabilities transport=stdio protocol=2025-11-25 client=legacy-client tasks=0 skills=0 elicitation=0", log);
             Assert.Contains("[Prompts] prompts/get name=dwg_translate_text", log);
             Assert.DoesNotContain("PROMPT_ARG_SECRET_SENTINEL", log);
-            Assert.Contains("[Skills] skills/list count=3", log);
+            Assert.Contains("[Skills] skills/list count=4", log);
             Assert.Contains("[Skills] skills/get uri=skill://dwg-translate-text/SKILL.md", log);
             Assert.Contains("[Skills] skills/read uri=skill://dwg-translate-text/SKILL.md", log);
             Assert.Contains("[Workflows] tools/dwg_get_workflow name=(list)", log);
