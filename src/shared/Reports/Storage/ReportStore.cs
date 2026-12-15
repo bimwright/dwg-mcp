@@ -378,6 +378,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Storage
                         _cache.Remove(path);
                         _cacheVersion++;
                     }
+                foreach (var key in _tasks.Where(kv => string.Equals(kv.Value.Id, normalized, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Key).ToList())
+                    _tasks.Remove(key);
             }
             lock (_importGate)
             {
