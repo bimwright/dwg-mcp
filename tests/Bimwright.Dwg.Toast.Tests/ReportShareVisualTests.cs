@@ -82,6 +82,12 @@ internal static class ReportShareVisualTests
             var overArgs = NewDragEventArgs(DragDrop.PreviewDragOverEvent, wide.Body, new[] { dropPath });
             wide.Body.RaiseEvent(overArgs);
             Expect(overArgs.Handled && overArgs.Effects == DragDropEffects.Copy, "PreviewDragOver over ReportBodyView accepts FileDrop");
+            var textPreview = NewDataDragEventArgs(DragDrop.PreviewDragOverEvent, wide.Body, new DataObject(DataFormats.UnicodeText, "note"));
+            wide.Body.RaiseEvent(textPreview);
+            Expect(!textPreview.Handled, "PreviewDragOver leaves non-file drags unhandled for child controls");
+            var textBubble = NewDataDragEventArgs(DragDrop.DragOverEvent, wide.Body, new DataObject(DataFormats.UnicodeText, "note"));
+            wide.Body.RaiseEvent(textBubble);
+            Expect(textBubble.Handled && textBubble.Effects == DragDropEffects.None, "Bubbling DragOver rejects unhandled non-file drags");
             var dropArgs = NewDragEventArgs(DragDrop.PreviewDropEvent, wide.Body, new[] { dropPath });
             wide.Body.RaiseEvent(dropArgs);
             Expect(dropArgs.Handled, "PreviewDrop over ReportBodyView handles FileDrop");
@@ -148,13 +154,16 @@ internal static class ReportShareVisualTests
         Share = new ReportShare { SourceProduct = "dwg-mcp", SourceReportId = "src-" + id, SharedBy = "Synthetic Lead", SharedNote = "Check level 3.", ImportedUtc = "2026-12-15T09:30:00Z" }
     };
 
-    private static DragEventArgs NewDragEventArgs(RoutedEvent routedEvent, DependencyObject target, string[] files)
+    private static DragEventArgs NewDragEventArgs(RoutedEvent routedEvent, DependencyObject target, string[] files) =>
+        NewDataDragEventArgs(routedEvent, target, new DataObject(DataFormats.FileDrop, files));
+
+    private static DragEventArgs NewDataDragEventArgs(RoutedEvent routedEvent, DependencyObject target, IDataObject data)
     {
         var ctor = typeof(DragEventArgs).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
             .Single(c => c.GetParameters().Length == 5);
         var args = (DragEventArgs)ctor.Invoke(new object[]
         {
-            new DataObject(DataFormats.FileDrop, files), DragDropKeyStates.None, DragDropEffects.Copy, target, new Point(10, 10)
+            data, DragDropKeyStates.None, DragDropEffects.Copy, target, new Point(10, 10)
         });
         args.RoutedEvent = routedEvent;
         return args;

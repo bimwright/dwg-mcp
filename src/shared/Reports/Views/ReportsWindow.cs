@@ -201,8 +201,10 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             Content = _frame;
 
             AllowDrop = true;
-            PreviewDragEnter += OnDragOver;
-            PreviewDragOver += OnDragOver;
+            PreviewDragEnter += OnPreviewDragOver;
+            PreviewDragOver += OnPreviewDragOver;
+            DragEnter += OnBubbleDragOver;
+            DragOver += OnBubbleDragOver;
             PreviewDrop += OnDrop;
 
             ApplyDefaultSize(Config(_mode));
@@ -305,8 +307,10 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _vm.PropertyChanged -= OnViewModelChanged;
             _vm.ShareRequested -= OnShareRequested;
             _vm.ImportRequested -= OnImportRequested;
-            PreviewDragEnter -= OnDragOver;
-            PreviewDragOver -= OnDragOver;
+            PreviewDragEnter -= OnPreviewDragOver;
+            PreviewDragOver -= OnPreviewDragOver;
+            DragEnter -= OnBubbleDragOver;
+            DragOver -= OnBubbleDragOver;
             PreviewDrop -= OnDrop;
             _statusPromptButton.Command = null;
             IsVisibleChanged -= OnVisibleChanged;
@@ -595,12 +599,25 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             if (open.ShowDialog(this) == true) _ = _vm.ImportAsync(open.FileNames);
         }
 
-        private static void OnDragOver(object sender, DragEventArgs e)
+        private static bool HasFileDrop(DragEventArgs e)
         {
-            var hasFiles = false;
-            try { hasFiles = e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop); }
-            catch (System.Runtime.InteropServices.ExternalException) { }
-            e.Effects = hasFiles ? DragDropEffects.Copy : DragDropEffects.None;
+            if (e.Data == null) return false;
+            try { return e.Data.GetDataPresent(DataFormats.FileDrop); }
+            catch (System.Runtime.InteropServices.ExternalException) { return false; }
+        }
+
+        private static void OnPreviewDragOver(object sender, DragEventArgs e)
+        {
+            // Only intercept file drops during tunneling so non-file drags (e.g. text into a future input) still reach children.
+            if (!HasFileDrop(e)) return;
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+
+        private static void OnBubbleDragOver(object sender, DragEventArgs e)
+        {
+            if (HasFileDrop(e)) return;
+            e.Effects = DragDropEffects.None;
             e.Handled = true;
         }
 
