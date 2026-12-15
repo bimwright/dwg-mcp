@@ -15,6 +15,7 @@ try {
         @{ Path = 'docs/install.md'; Allowed = $true },
         @{ Path = 'docs/safety.md'; Allowed = $true },
         @{ Path = 'docs/readme-contract.json'; Allowed = $true },
+        @{ Path = 'src/server/Prompts/rebind_shared_report.md'; Allowed = $true },
         @{ Path = 'src/server/Prompts/review_large_drawing.md'; Allowed = $true },
         @{ Path = 'src/server/Prompts/translate_text.md'; Allowed = $true },
         @{ Path = 'src/server/Prompts/operator-notes.md'; Allowed = $false },

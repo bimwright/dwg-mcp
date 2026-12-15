@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.6.0 — 2026-12-15
 
 ### Installer (BW-INSTALL-001)
 
@@ -38,6 +38,7 @@
 - Add bundled MCP Skills (`ModelContextProtocol.Extensions.Skills` `2.4.1`, SEP-2640) backed by a single-source `WorkflowCatalog` (`dwg-translate-text`, `dwg-review-large-drawing`, `dwg-safe-edit`), keep `dwg_translate_text` and `dwg_review_large_drawing` prompts as thin wrappers, and add read-only `dwg_get_workflow` (`meta` toolset; 55 tools default / 79 with `--toolsets all`, 24 default read-only / 30 with `--toolsets all --read-only`).
 - Add bounded passive MCP feature logging (`[McpSession]`, `[Prompts]`, `[Skills]`, `[Workflows]`, `[Tasks]`) via `DiagnosticLog` to `dwg-mcp.log` (never creates `*.jsonl` call logs when `--disable-call-log` is set).
 - The server instructions and the READMEs link the feedback page (https://bimwright.dev/feedback). The link is descriptive only; nothing is sent.
+- Tighten eager startup tool descriptions (`dwg_list_available_targets`, `dwg_switch_target`, `dwg_health`) and move `dwg_report_task_result` to lazy loading (`alwaysLoad` off) with automated byte-budget tests (`<= 1,200 B` per eager tool, `<= 2,800 B` total eager metadata) so multi-gateway clients with tight startup budgets never evict startup tools.
 
 ### Code Modules and user skills (Q9)
 
