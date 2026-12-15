@@ -19,6 +19,12 @@ namespace Bimwright.Dwg.Plugin
             ToastEnabled = enabled;
             if (enabled) ToastSnooze.ResumeIfPaused(out _);
         }
+        public static bool SetToastTheme(string theme)
+        {
+            var normalized = PreferenceValues.ToastTheme(theme);
+            ToastNotifier?.SetToastTheme(normalized, showPreview: ToastEnabled);
+            return PluginSettings.SaveToastTheme(normalized);
+        }
         public static void StartListener() { }
         public static int HistoryOpenCount { get; private set; }
         public static void ShowOrFocusHistory() => HistoryOpenCount++;

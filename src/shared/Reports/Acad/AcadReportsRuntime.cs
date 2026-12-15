@@ -68,10 +68,54 @@ namespace Bimwright.Dwg.Plugin.Reports.Acad
 
         public void DeleteReport(string reportId) => ReportServices.Store.Delete(reportId);
 
-        public void Post(Action action)
+        public ReportImportOutcome ImportReport(string path)
         {
-            if (action == null || _dispatcher.HasShutdownStarted) return;
-            _dispatcher.BeginInvoke(action);
+            var read = ReportShareFile.Read(path, DateTime.UtcNow);
+            if (read.Error != ReportShareError.None)
+                return new ReportImportOutcome { Error = read.Error, SourceHost = read.SourceHost };
+            try
+            {
+                var saved = ReportServices.Store.SaveImported(read.Report);
+                return new ReportImportOutcome { ReportId = saved.ReportId, Replaced = saved.Replaced };
+            }
+            catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException)
+            {
+                PluginLog.Debug("Reports: saving an imported report failed: " + ex.Message);
+                return new ReportImportOutcome { Error = ReportShareError.WriteFailed };
+            }
+        }
+
+        public ReportShareError ExportReport(AgentReport report, string sharedBy, string note, string path)
+        {
+            var result = ReportShareFile.Export(report, sharedBy, note, DateTime.UtcNow);
+            if (result.Error != ReportShareError.None) return result.Error;
+            try
+            {
+                System.IO.File.WriteAllBytes(path, result.Bytes);
+                return ReportShareError.None;
+            }
+            catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is ArgumentException
+                || ex is NotSupportedException || ex is System.Security.SecurityException)
+            {
+                PluginLog.Debug("Reports: writing a shared report failed: " + ex.Message);
+                return ReportShareError.WriteFailed;
+            }
+        }
+
+        public string ShareFileName(AgentReport report) => ReportShareFile.FileName(report?.Summary, DateTime.Now);
+        public string ImportedReportPath(string reportId) => ReportServices.Store.ImportedPath(reportId);
+        public string SharedBy => PluginSettings.LoadReportsShareFrom();
+
+        public void RememberSharedBy(string name)
+        {
+            if (string.Equals((name ?? "").Trim(), SharedBy, StringComparison.Ordinal)) return;
+            if (!PluginSettings.SaveReportsShareFrom(name, out var error)) PluginLog.Debug("Reports: saving the share name failed: " + error);
+        }
+
+        public bool Post(Action action)
+        {
+            if (action == null || _dispatcher.HasShutdownStarted || _dispatcher.HasShutdownFinished) return false;
+            return _dispatcher.BeginInvoke(action).Status != DispatcherOperationStatus.Aborted;
         }
 
         public bool CopyText(string text)
@@ -95,7 +139,10 @@ namespace Bimwright.Dwg.Plugin.Reports.Acad
             try { next = Identify(Application.DocumentManager.MdiActiveDocument); }
             catch (Exception ex) { PluginLog.Debug("Reports: cannot read the active drawing: " + ex.Message); }
             var current = _active;
-            if (!openDocumentsChanged && current?.Token == next?.Token && string.Equals(current?.Path, next?.Path, StringComparison.OrdinalIgnoreCase)) return;
+            if (!openDocumentsChanged && current?.Token == next?.Token
+                && string.Equals(current?.Path, next?.Path, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(current?.Title, next?.Title, StringComparison.Ordinal)
+                && string.Equals(current?.MatchName, next?.MatchName, StringComparison.Ordinal)) return;
             _active = next;
             ActiveDocumentChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -103,7 +150,13 @@ namespace Bimwright.Dwg.Plugin.Reports.Acad
         internal static ActiveDocumentIdentity Identify(Document document)
         {
             var described = AcadReportResolver.Describe(document);
-            return described == null ? null : new ActiveDocumentIdentity { Token = described.Token, Path = described.Path, Title = described.Title };
+            return described == null ? null : new ActiveDocumentIdentity
+            {
+                Token = described.Token,
+                Path = described.Path,
+                Title = described.Title,
+                MatchName = described.MatchName
+            };
         }
 
         public void Dispose()

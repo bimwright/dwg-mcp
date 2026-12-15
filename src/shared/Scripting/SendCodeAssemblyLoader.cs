@@ -401,14 +401,16 @@ namespace Bimwright.Dwg.Plugin
                     throw inner;
 
                 Dictionary<string, object> location = null;
+                // Q9 / 9.2: a frame inside a saved module names module:<name> through its #line directive.
                 var frame = new StackTrace(inner, true).GetFrames()?
                     .FirstOrDefault(f => f.GetFileLineNumber() > 0
-                        && string.Equals(f.GetFileName(), "script", StringComparison.OrdinalIgnoreCase));
+                        && (string.Equals(f.GetFileName(), "script", StringComparison.OrdinalIgnoreCase)
+                            || (f.GetFileName() ?? string.Empty).StartsWith("module:", StringComparison.Ordinal)));
                 if (frame != null)
                 {
                     location = new Dictionary<string, object>
                     {
-                        ["source"] = "script",
+                        ["source"] = string.Equals(frame.GetFileName(), "script", StringComparison.OrdinalIgnoreCase) ? "script" : frame.GetFileName(),
                         ["line"] = frame.GetFileLineNumber(),
                         ["column"] = frame.GetFileColumnNumber() > 0 ? (object)frame.GetFileColumnNumber() : null
                     };

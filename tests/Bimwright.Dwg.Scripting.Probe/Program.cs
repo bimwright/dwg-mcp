@@ -26,6 +26,11 @@ try
         compileError = compile.Error, runtimeError,
         asyncGuard = runtime.Validate("await System.Threading.Tasks.Task.Delay(1);") != null,
         loadGuard = runtime.Validate("#load \"external.csx\"") != null,
+        // Q9 / 9.2: module validation and the combined compile bind through the private load context.
+        moduleGuard = runtime.ValidateModules(new[] { "bad_module" }, new[] { "Counter++;" }) != null,
+        moduleCompile = (bool)runtime.CompileModules("return Geom.Twice(Counter);", new[] { "geom_helper" },
+            new[] { "public static class Geom { public static int Twice(int v) => v * 2; }" }, typeof(ProbeGlobals),
+            AppDomain.CurrentDomain.GetAssemblies(), imports, CancellationToken.None)["ok"],
         hostCore = AssemblyLoadContext.Default.Assemblies.Single(a => a.GetName().Name == "Microsoft.CodeAnalysis").GetName().Version.ToString(),
         engineCore = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "Microsoft.CodeAnalysis" && AssemblyLoadContext.GetLoadContext(a)?.Name == "dwg-mcp-scripting").GetName().Version.ToString()
     };

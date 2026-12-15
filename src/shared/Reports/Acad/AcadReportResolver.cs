@@ -47,7 +47,14 @@ namespace Bimwright.Dwg.Plugin.Reports.Acad
             if (document == null) return null;
             string path = null;
             try { if (document.IsNamedDrawing) path = document.Database.Filename; } catch (Autodesk.AutoCAD.Runtime.Exception) { }
-            return new ReportDocument { Token = DocumentTargetGuard.Id(document), Title = System.IO.Path.GetFileName(document.Name), Path = path };
+            var title = System.IO.Path.GetFileName(document.Name);
+            return new ReportDocument
+            {
+                Token = DocumentTargetGuard.Id(document),
+                Title = title,
+                Path = path,
+                MatchName = ReportMatchName.ForDrawing(title, path)
+            };
         }
     }
 }

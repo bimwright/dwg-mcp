@@ -430,7 +430,10 @@ namespace Bimwright.Dwg.Plugin
             SchemaProperty.Optional("script_inputs_version", JTokenType.Integer),
             SchemaProperty.Optional("data_json", JTokenType.String),
             SchemaProperty.Optional("compile_only", JTokenType.Boolean),
-            SchemaProperty.Optional("result_contract", JTokenType.String));
+            SchemaProperty.Optional("result_contract", JTokenType.String),
+            SchemaProperty.Optional("script_modules_version", JTokenType.Integer),
+            SchemaProperty.Optional("modules", JTokenType.Array),
+            SchemaProperty.Optional("resolved_modules", JTokenType.Array));
 
         public static readonly CommandSchema ReportTaskResult = CommandSchema.Object(
             SchemaProperty.Required("task_id", JTokenType.String),

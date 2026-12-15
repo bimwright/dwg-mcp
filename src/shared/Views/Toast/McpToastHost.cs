@@ -9,6 +9,8 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
     public sealed class McpToastHost
     {
         private readonly object _lock = new object();
+        private readonly object _positionSaveLock = new object();
+        private int _positionSaveGeneration;
         private Thread _thread;
         private volatile Dispatcher _dispatcher;
         private volatile McpToastManager _manager;
@@ -17,16 +19,67 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         private bool _shutdownRequested;
         private bool _usesDedicatedThread;
         private volatile bool _showBranding;
+        private volatile int _glassOpacity;
+        private volatile string _toastTheme;
         private volatile ToastPositionOptions _position = PluginSettings.LoadToastPosition();
         public ToastPositionOptions Position => _position;
+
+        /// <summary>Raised on the toast thread after a drag release was saved; the argument is the save result.</summary>
+        public event Action<bool> PositionSaved;
+
         public bool SetPosition(ToastPositionOptions value)
         {
-            _position = value;
-            PostToManager(manager => manager.ApplyPosition());
-            return PluginSettings.SaveToastPosition(value);
+            lock (_positionSaveLock)
+            {
+                // A pending drag-release save is older than this choice; it must not overwrite it.
+                Interlocked.Increment(ref _positionSaveGeneration);
+                _position = value;
+                PostToManager(manager => manager.ApplyPosition());
+                return PluginSettings.SaveToastPosition(value);
+            }
         }
+
+        private void SaveDraggedPosition(ToastPositionOptions options)
+        {
+            _position = options;
+            var generation = Interlocked.Increment(ref _positionSaveGeneration);
+            // Persist off the WPF dispatcher thread so dropping the card never stalls hover/glass animations.
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                lock (_positionSaveLock)
+                {
+                    if (generation != Volatile.Read(ref _positionSaveGeneration))
+                        return;
+                    var saved = PluginSettings.SaveToastPosition(options);
+                    if (!saved)
+                        PluginLog.Debug("Toast position save failed.");
+                    RaisePositionSaved(saved);
+                }
+            });
+        }
+
+        private void RaisePositionSaved(bool saved)
+        {
+            var handlers = PositionSaved;
+            if (handlers == null)
+                return;
+            var dispatcher = _dispatcher;
+            if (dispatcher != null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+            {
+                try
+                {
+                    if (dispatcher.CheckAccess()) handlers(saved);
+                    else dispatcher.BeginInvoke(new Action(() => PositionSaved?.Invoke(saved)));
+                    return;
+                }
+                catch { }
+            }
+            handlers(saved);
+        }
+
         private volatile int _idleSeconds;
-        private Action<long> _activityClick = _ => { };
+        private Action<string> _openReport = _ => { };
+        private volatile Action _openSettings;
         private volatile string _instanceIdentity;
         private volatile string _agentName;
         private volatile Func<bool> _isPaused;
@@ -44,6 +97,8 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         {
             _idleSeconds = PluginSettings.LoadToastIdleSeconds();
             _showBranding = PluginSettings.LoadShowBranding();
+            _glassOpacity = PluginSettings.LoadToastOpacity();
+            _toastTheme = PluginSettings.LoadToastTheme();
             Aggregator = new ActivityAggregator(() => _idleSeconds);
         }
 
@@ -57,6 +112,26 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         {
             _idleSeconds = PluginSettings.NormalizeToastIdleSeconds(seconds);
         }
+
+        /// <summary>Frosted glass background opacity percentage (70-100, step 2; default 80).</summary>
+        public int GlassOpacity => _glassOpacity;
+
+        public void SetGlassOpacity(int opacityPercent)
+        {
+            _glassOpacity = PreferenceValues.ToastOpacityPercent(opacityPercent);
+            PostToManager(manager => manager.ApplyGlassOpacity());
+        }
+
+        /// <summary>Toast glass appearance: "light" (default) or "dark".</summary>
+        public string ToastTheme => _toastTheme;
+
+        public void SetToastTheme(string theme)
+        {
+            _toastTheme = PreferenceValues.ToastTheme(theme);
+            PostToManager(manager => manager.ApplyDarkTheme());
+        }
+
+        private bool ResolveDarkTheme() => PreferenceValues.ResolveToastDark(_toastTheme);
 
         /// <summary>
         /// Card title naming this instance, such as "dwg-mcp 2024". Read when each card is created.
@@ -96,9 +171,14 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 _frameUsable = provider;
         }
 
-        public void SetActivityClickHandler(Action<long> handler)
+        internal void SetReportOpenHandler(Action<string> handler)
         {
-            _activityClick = handler ?? (_ => { });
+            _openReport = handler ?? (_ => { });
+        }
+
+        internal void SetSettingsOpenHandler(Action handler)
+        {
+            _openSettings = handler;
         }
 
         public void SetHostDispatcher(Dispatcher dispatcher)
@@ -302,11 +382,14 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 () => _frameUsable(),
                 showBranding: () => _showBranding,
                 instanceIdentity: IdentityTitle,
-                onClick: id => _activityClick(id),
+                onOpenReport: id => _openReport(id),
                 positionOptions: () => _position,
-                positionChanged: value => SetPosition(value),
+                positionChanged: SaveDraggedPosition,
                 isPaused: () => _isPaused?.Invoke() ?? false,
-                setPaused: _setPaused != null ? (Func<bool, bool>)(paused => _setPaused?.Invoke(paused) ?? false) : null);
+                setPaused: _setPaused != null ? (Func<bool, bool>)(paused => _setPaused?.Invoke(paused) ?? false) : null,
+                glassOpacity: () => _glassOpacity,
+                darkTheme: ResolveDarkTheme,
+                onOpenSettings: () => _openSettings?.Invoke());
         }
 
         private void PostToManager(Action<McpToastManager> action)

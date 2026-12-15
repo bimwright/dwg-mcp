@@ -17,6 +17,7 @@ $publicDocs = @(
     # Ships in the Setup ZIP as AGENTS.md (the install flow for AI agents).
     'scripts/setup-AGENTS.md',
     'lib/acad24/README.md', 'src/shared/assets/fonts/README.md',
+    'src/server/Prompts/rebind_shared_report.md',
     'src/server/Prompts/review_large_drawing.md', 'src/server/Prompts/translate_text.md'
 )
 $privatePath = '(^|/)(\.(artifacts[^/]*|worktrees|claude|cursor|kilo|agents|openclaude)|internal-docs|analysis|artifacts|runs|spikes)(/|$)|^docs/(superpowers|design|reviews|research-archive|archive)/|(^|/)codemap\.md$'

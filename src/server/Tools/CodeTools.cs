@@ -30,6 +30,7 @@ namespace Bimwright.Dwg.Server.Tools
             "ok is then true only for Pass without a script error, result holds the Pass value or Fail details, and _task{contract,status=passed|failed|not_reported,error?} reports the outcome. " +
             "usage_context=project|test labels real work versus testing in the gateway call log only. " +
             "Enhanced calls require a matching plugin and must be direct calls, outside batch/baked tools; unsupported plugins are refused before code is sent. " +
+            "modules names saved helpers (dwg_list_code_modules); they and their requires compile with the script, also with compile_only. " +
             "Execution has cooperative 30s cancellation. " +
             "A loaded DLL whose metadata cannot be read is left out of the compile and listed in skipped_references. " +
             "An active drawing is required: when none is open, use dwg_list_recent_drawings and dwg_open_drawing first; the host refuses before executing code. " +
@@ -47,7 +48,8 @@ namespace Bimwright.Dwg.Server.Tools
             [Description("Optional JSON input, up to 512 KiB UTF-8. Available as data (JToken); null is treated as omitted.")] JsonElement? data = null,
             [Description("Compile and return diagnostics without executing any script statement.")] bool compile_only = false,
             [Description("legacy (default) or task_v1. task_v1 requires returning McpTaskResult.Pass/Fail.")] string result_contract = "legacy",
-            [Description("project for real drawing work, test for testing dwg-mcp itself, unknown (default). Recorded in the gateway call log only.")] string usage_context = "unknown")
+            [Description("project for real drawing work, test for testing dwg-mcp itself, unknown (default). Recorded in the gateway call log only.")] string usage_context = "unknown",
+            [Description("Optional saved module names from dwg_list_code_modules; their dependencies are added. Omit or [] for none.")] string[] modules = null)
         {
             if (result_contract != ScriptTaskContract.Legacy && result_contract != ScriptTaskContract.TaskV1)
                 return Task.FromResult(JsonConvert.SerializeObject(new McpResponse { Ok = false, Error = "SCRIPT_INPUT_INVALID: result_contract must be legacy or task_v1." }));
@@ -56,7 +58,17 @@ namespace Bimwright.Dwg.Server.Tools
             var taskV1 = result_contract == ScriptTaskContract.TaskV1;
             var json = data.HasValue && data.Value.ValueKind != JsonValueKind.Null && data.Value.ValueKind != JsonValueKind.Undefined
                 ? data.Value.GetRawText() : null;
-            if (json == null && !compile_only && !taskV1)
+            // Q9 / 9.2: saved modules resolve here and travel with the script; a refused call never reads the store.
+            Bake.CodeModuleSnapshot snapshot = null;
+            if (modules != null && modules.Length > 0 && !ReadOnlyPolicy.IsBlocked("send_code", ServerState.Config)
+                && !SendCodePolicy.IsBlocked("send_code", null, ServerState.Config))
+            {
+                try { snapshot = CodeModuleTools.StoreFactory().Resolve(modules); }
+                catch (ScriptModuleException ex) { return Task.FromResult(JsonConvert.SerializeObject(new McpResponse { Ok = false, Error = ex.Message })); }
+                catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException)
+                { return Task.FromResult(CodeModuleTools.StoreUnavailable(ex)); }
+            }
+            if (json == null && !compile_only && !taskV1 && snapshot == null)
                 return ToolGateway.LoggedCall("send_code", new { code, usage_context }, new { code });
             try { ScriptInputContract.ParseData(json); }
             catch (ArgumentException ex) { return Task.FromResult(JsonConvert.SerializeObject(new McpResponse { Ok = false, Error = ex.Message })); }
@@ -65,8 +77,14 @@ namespace Bimwright.Dwg.Server.Tools
             };
             if (json != null) request["data_json"] = json;
             if (taskV1) request["result_contract"] = result_contract;
+            if (snapshot != null)
+            {
+                request["script_modules_version"] = ScriptModuleContract.Version;
+                request["modules"] = new Newtonsoft.Json.Linq.JArray(snapshot.Roots);
+                request["resolved_modules"] = ScriptModuleContract.ToWire(snapshot.Modules);
+            }
             return ToolGateway.LoggedCall("send_code", new { code, compile_only, data_bytes = json == null ? 0 : System.Text.Encoding.UTF8.GetByteCount(json),
-                result_contract, usage_context }, request);
+                result_contract, usage_context, modules = snapshot?.Roots, module_manifest_hash = snapshot?.ManifestHash }, request);
         }
 
         [McpServerTool(Name = "dwg_run_lisp", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false), Description(

@@ -2,10 +2,10 @@ using System;
 
 namespace Bimwright.Dwg.Plugin
 {
-    /// <summary>Immutable, host-relative DIP preferences shared across AutoCAD years.</summary>
+    /// <summary>Immutable, host-relative DIP preferences shared across AutoCAD years. Drag is on by default.</summary>
     public sealed class ToastPositionOptions
     {
-        public ToastPositionOptions(bool right = false, bool bottom = false, bool dragEnabled = false,
+        public ToastPositionOptions(bool right = false, bool bottom = false, bool dragEnabled = true,
             double? offsetX = null, double? offsetY = null)
         {
             Right = right;

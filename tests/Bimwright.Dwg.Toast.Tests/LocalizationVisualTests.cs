@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -44,8 +45,19 @@ internal static class LocalizationVisualTests
                 }
                 finally { settings.Close(); File.WriteAllText(path, "{}"); }
 
-                var toast = new McpToastWindow(new ActivitySnapshot(1, false, 2, 1, 1, "dwg_create_line", "fixture", true, true), null, null, null, null, null);
-                try { Measure(toast); Check(LogicalChildren(toast).OfType<TextBlock>().Any(t => t.Text == L.T("toast.activity.success")), "Toast counters"); }
+                var paused = false;
+                var toast = new McpToastWindow(new ActivitySnapshot(1, false, 2, 1, 1, "dwg_create_line", "fixture", true, true), null, null, null, null, null,
+                    isPaused: () => paused, setPaused: value => paused = value, onOpenSettings: () => { });
+                try
+                {
+                    Measure(toast);
+                    Check(LogicalChildren(toast).OfType<TextBlock>().Any(t => t.Text == L.T("toast.activity.success")), "Toast counters");
+                    toast.RefreshLocalization();
+                    var settingsButton = (Border)typeof(McpToastWindow).GetField("_settingsButton", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(toast);
+                    var pauseText = (System.Windows.Documents.Run)typeof(McpToastWindow).GetField("_pauseText", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(toast);
+                    Check((string)settingsButton.ToolTip == L.T("toast.settings") + " · " + L.T("settings.tab.toast"), "Toast footer Settings tooltip");
+                    Check(pauseText.Text.Contains(L.T("toast.snooze.today")), "Toast footer Pause for today");
+                }
                 finally { toast.CloseImmediate(); }
                 var history = new HistoryWindow(new ActivityHistory(), "dwg-mcp 2025");
                 try { Measure(history); Check(history.Title.EndsWith(L.T("history.title", ("identity", "dwg-mcp 2025"))), "History title"); }
@@ -97,11 +109,17 @@ internal static class LocalizationVisualTests
     {
         public IReadOnlyList<AgentReport> LoadReports() => Array.Empty<AgentReport>();
         public void DeleteReport(string id) { }
+        public ReportImportOutcome ImportReport(string path) => new ReportImportOutcome { Error = ReportShareError.ReadFailed };
+        public ReportShareError ExportReport(AgentReport report, string sharedBy, string note, string path) => ReportShareError.None;
+        public string ShareFileName(AgentReport report) => "2026-12-15_report.bwreport";
+        public string ImportedReportPath(string reportId) => null;
+        public string SharedBy => "";
+        public void RememberSharedBy(string name) { }
         public event EventHandler ReportsChanged { add { } remove { } }
         public ActiveDocumentIdentity ActiveDocument => null;
         public bool IsDocumentOpen(ReportDocument document) => false;
         public event EventHandler ActiveDocumentChanged { add { } remove { } }
-        public void Post(Action action) => action();
+        public bool Post(Action action) { action(); return true; }
         public bool CopyText(string text) => true;
         public DateTime Now => DateTime.Now;
         public TimeZoneInfo LocalTimeZone => TimeZoneInfo.Local;

@@ -13,12 +13,14 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
     internal sealed class ReportCopyButton : Button, IDisposable
     {
         private readonly ReportsViewModel _vm;
+        private readonly ReportsPalette _palette;
         private readonly DispatcherTimer _timer;
         private bool _subscribed;
-        public ReportCopyButton(ReportsViewModel vm)
+        public ReportCopyButton(ReportsViewModel vm, ReportsPalette palette = null)
         {
             _vm = vm;
-            Style = (Style)ReportsStyles.Dictionary[BimwrightStyles.IconButtonKey];
+            _palette = palette ?? ReportsPalette.Light;
+            Style = (Style)ReportsStyles.DictionaryFor(_palette)[BimwrightStyles.IconButtonKey];
             Command = vm.CopyCommand;
             Margin = new Thickness(3, 2, 0, 2);
             VerticalAlignment = VerticalAlignment.Center;
@@ -46,7 +48,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _timer.Stop();
             Content = _vm.LastCopySucceeded ? "✓" : "!";
             FontFamily = ReportsStyles.Ui;
-            Foreground = _vm.LastCopySucceeded ? ReportAssets.Green : ReportsStyles.WarningText;
+            Foreground = _vm.LastCopySucceeded ? _palette.BrandWright : _palette.WarningText;
             ToolTip = L.T(_vm.LastCopySucceeded ? "reports.status.copied" : "reports.status.copyFailed");
             AutomationProperties.SetName(this, (string)ToolTip);
             _timer.Start();

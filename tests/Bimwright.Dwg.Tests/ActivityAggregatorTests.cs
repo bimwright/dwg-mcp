@@ -49,6 +49,190 @@ namespace Bimwright.Dwg.Tests
             Assert.False(card.LatestSuccess);
         }
 
+        // --- agent report -----------------------------------------------------
+
+        private const string ReportId = "0123456789abcdef0123456789abcdef";
+
+        private static void Report(ActivityAggregator a) =>
+            a.RecordResult("Agent sent a report", "Moved 6 blocks", true, false, true, reportId: ReportId);
+
+        [Fact]
+        public void A_report_counts_as_success_and_report_and_each_entry_knows_its_kind()
+        {
+            var a = Make();
+            Ok(a);
+            Ok(a, image: true);
+            Report(a);
+            Fail(a, image: true);
+
+            var card = Visible(a);
+            Assert.Equal(3, card.Succeeded);
+            Assert.Equal(1, card.Failed);
+            Assert.Equal(1, card.Images);
+            Assert.Equal(1, card.Reports);
+            var entries = card.RecentEntries;
+            Assert.False(entries[0].IsCapture || entries[0].IsReport);
+            Assert.True(entries[1].IsCapture && !entries[1].IsReport);
+            Assert.True(entries[2].IsReport && !entries[2].IsCapture);
+            Assert.Equal(ReportId, entries[2].ReportId); // its row opens this report
+            Assert.Null(entries[0].ReportId);
+            Assert.False(entries[3].IsCapture || entries[3].IsReport); // a failure is never a capture or a report
+        }
+
+        [Fact]
+        public void A_failed_report_call_is_not_a_report()
+        {
+            var a = Make();
+            a.RecordResult("Agent sent a report", "REPORT_SAVE_FAILED", false, false, true, reportId: ReportId);
+
+            var card = Visible(a);
+            Assert.Equal(0, card.Reports);
+            Assert.Equal(1, card.Failed);
+            Assert.False(card.RecentEntries[0].IsReport);
+            Assert.Null(card.RecentEntries[0].ReportId);
+        }
+
+        [Fact]
+        public void A_card_with_a_report_uses_the_configured_idle_setting_without_extra_time()
+        {
+            // Q11-Toast: no +30 s hold for a report card.
+            var a = Make();
+            Ok(a);
+            _clock.At(10);
+            Report(a);
+            Visible(a);
+
+            _clock.At(29.9);
+            Assert.False(a.Tick(true));
+            _clock.At(30);
+            Assert.True(a.Tick(true));
+        }
+
+        [Fact]
+        public void Later_results_and_pointer_leave_rearm_a_report_card_with_the_normal_idle_setting()
+        {
+            var a = Make();
+            Report(a);
+            var id = Visible(a).CardId;
+
+            _clock.At(10);
+            Ok(a);
+            Visible(a);
+            _clock.At(29.9);
+            Assert.False(a.Tick(true));
+
+            a.PointerEntered(id);
+            _clock.At(40);
+            a.PointerLeft(id);
+            _clock.At(59.9);
+            Assert.False(a.Tick(true));
+            _clock.At(60);
+            Assert.True(a.Tick(true));
+        }
+
+        [Fact]
+        public void A_card_without_a_report_keeps_the_idle_setting()
+        {
+            var a = Make();
+            Ok(a);
+            Ok(a, image: true);
+            Visible(a);
+
+            _clock.At(19.9);
+            Assert.False(a.Tick(true));
+            _clock.At(20);
+            Assert.True(a.Tick(true));
+        }
+
+        [Fact]
+        public void A_new_card_starts_without_a_report()
+        {
+            var a = Make();
+            Report(a);
+            var first = Visible(a).CardId;
+            a.Dismiss(first);
+            a.TakeRender();
+            a.CardClosed(first);
+
+            _clock.At(100);
+            Ok(a);
+            var card = Visible(a);
+            Assert.NotEqual(first, card.CardId);
+            Assert.Equal(0, card.Reports);
+            _clock.At(120);
+            Assert.True(a.Tick(true));
+        }
+
+        [Fact]
+        public void An_inline_capture_without_a_saved_file_counts_and_filters_as_a_capture()
+        {
+            var a = Make();
+            a.RecordResult("Capture View", "Returned inline", true, true, true);
+
+            var card = Visible(a);
+            Assert.Equal(1, card.Images);
+            Assert.Null(card.ImagePath);
+            Assert.True(card.RecentEntries[0].IsCapture);
+            Assert.False(card.RecentEntries[0].IsReport);
+        }
+
+        // --- live settings preview ----------------------------------------------
+
+        [Fact]
+        public void Visible_card_flags_follow_the_status_and_activity_cards()
+        {
+            var a = Make();
+            Assert.False(a.HasVisibleCard);
+            Assert.False(a.IsShowingStatus);
+
+            a.ShowStatus("Glass opacity", "80%", 4);
+            Visible(a);
+            Assert.True(a.HasVisibleCard);
+            Assert.True(a.IsShowingStatus);
+
+            Ok(a);
+            Visible(a);
+            Assert.True(a.HasVisibleCard);
+            Assert.False(a.IsShowingStatus);
+        }
+
+        [Fact]
+        public void Update_visible_status_keeps_the_card_and_rearms_its_own_duration()
+        {
+            var a = Make();
+            a.ShowStatus("Glass opacity", "80%", 4);
+            var id = Visible(a).CardId;
+
+            _clock.At(3);
+            Assert.True(a.UpdateVisibleStatus("Glass opacity", "76%", 4));
+            var card = Visible(a);
+            Assert.Equal(id, card.CardId);
+            Assert.Equal("76%", card.Body);
+            _clock.At(6.9);
+            Assert.False(a.Tick(true));
+            _clock.At(7);
+            Assert.True(a.Tick(true));
+        }
+
+        [Fact]
+        public void Update_visible_status_never_overwrites_an_activity_card_and_rearm_keeps_it_open()
+        {
+            var a = Make();
+            Assert.False(a.UpdateVisibleStatus("Glass opacity", "76%", 4)); // nothing visible
+
+            Ok(a);
+            var card = Visible(a);
+            Assert.False(a.UpdateVisibleStatus("Glass opacity", "76%", 4));
+            Assert.Equal("Create Line", card.Title);
+
+            _clock.At(15);
+            a.RearmVisible();
+            _clock.At(34.9);
+            Assert.False(a.Tick(true));
+            _clock.At(35);
+            Assert.True(a.Tick(true));
+        }
+
         // --- thumbnail hold ---------------------------------------------------
 
         [Fact]

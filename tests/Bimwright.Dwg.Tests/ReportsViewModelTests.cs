@@ -189,10 +189,12 @@ namespace Bimwright.Dwg.Tests.Reports
                 vm.DeleteCommand.Execute(null);
                 runtime.DeleteError = new IOException("synthetic");
                 vm.DeleteCommand.Execute(null);
+                await vm.PendingDelete.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Equal("Could not delete the report.", vm.StatusText);
                 Assert.Equal(2, vm.Reports.Count);
                 runtime.DeleteError = null;
                 vm.DeleteCommand.Execute(null); vm.DeleteCommand.Execute(null);
+                await vm.PendingDelete.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Equal("two", Assert.Single(runtime.Deleted));
                 Assert.Single(vm.Reports);
                 Assert.Equal("Report deleted.", vm.StatusText);
@@ -219,6 +221,94 @@ namespace Bimwright.Dwg.Tests.Reports
                 await vm.RefreshAsync();
                 vm.CopyCommand.Execute(null);
                 Assert.Equal("Summary", runtime.Copied);
+            }
+        }
+
+        // RC-PRF-02: a hidden window does not reload on folder or drawing events; showing it reloads once.
+        [Fact]
+        public async Task Hidden_window_skips_reloads_and_showing_it_reloads_once()
+        {
+            var runtime = new FakeReportsRuntime { ActiveDocument = new ActiveDocumentIdentity { Token = "a" }, Reports = new[] { Report("one", "a"), Report("two", "b") } };
+            using (var vm = new ReportsViewModel(runtime, new FakeNavigation(), DisplayMode.Wide))
+            {
+                await vm.RefreshAsync();
+                Assert.Equal("one", Assert.Single(vm.Reports).ReportId);
+                var loads = runtime.LoadCount;
+                vm.SetWindowVisible(false);
+                for (var i = 0; i < 10; i++) runtime.RaiseReportsChanged();
+                runtime.ActiveDocument = new ActiveDocumentIdentity { Token = "b" };
+                runtime.RaiseActiveChanged();
+                Assert.Equal(loads, runtime.LoadCount);
+                Assert.Equal("one", Assert.Single(vm.Reports).ReportId);
+
+                vm.SetWindowVisible(true);
+                await vm.PendingRefresh.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(loads + 1, runtime.LoadCount);
+                Assert.Equal("two", Assert.Single(vm.Reports).ReportId);
+            }
+        }
+
+        // RC-PRF-02: exactly one load when the window is shown again after events while hidden.
+        [Fact]
+        public async Task Showing_a_hidden_window_loads_reports_exactly_once()
+        {
+            var runtime = new FakeReportsRuntime { ActiveDocument = new ActiveDocumentIdentity { Token = "a" }, Reports = new[] { Report("one", "a") } };
+            using (var vm = new ReportsViewModel(runtime, new FakeNavigation(), DisplayMode.Wide))
+            {
+                vm.SetWindowVisible(false);
+                for (var i = 0; i < 10; i++) runtime.RaiseReportsChanged();
+                Assert.Equal(0, runtime.LoadCount);
+                vm.SetWindowVisible(true);
+                await vm.PendingRefresh.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(1, runtime.LoadCount);
+            }
+        }
+
+        // RC-PRF-06a: a refresh ends when the dispatcher refuses the post instead of waiting forever.
+        [Fact]
+        public async Task Refresh_ends_when_the_dispatcher_refuses_the_post()
+        {
+            var runtime = new FakeReportsRuntime { ActiveDocument = new ActiveDocumentIdentity { Token = "a" }, Reports = new[] { Report("one", "a") }, RefusePosts = true };
+            using (var vm = new ReportsViewModel(runtime, new FakeNavigation(), DisplayMode.Wide))
+            {
+                await vm.RefreshAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Empty(vm.Reports);
+                runtime.RefusePosts = false;
+                await vm.RefreshAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal("one", Assert.Single(vm.Reports).ReportId);
+            }
+        }
+
+        // RC-PRF-06a: a post the dispatcher dropped during shutdown does not keep the refresh waiting after Dispose.
+        [Fact]
+        public async Task Dispose_ends_a_refresh_whose_post_never_runs()
+        {
+            var runtime = new FakeReportsRuntime { ActiveDocument = new ActiveDocumentIdentity { Token = "a" }, Reports = new[] { Report("one", "a") },
+                PostAction = action => { } };
+            var vm = new ReportsViewModel(runtime, new FakeNavigation(), DisplayMode.Wide);
+            var refresh = vm.RefreshAsync();
+            while (runtime.LoadCount == 0) await Task.Delay(10);
+            vm.Dispose();
+            await refresh.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Empty(vm.Reports);
+        }
+
+        // RC-PRF-03: the file delete runs off the caller's thread; the list updates after it finishes.
+        [Fact]
+        public async Task Delete_runs_the_file_delete_off_the_calling_thread()
+        {
+            var runtime = new FakeReportsRuntime { ActiveDocument = new ActiveDocumentIdentity { Token = "a" }, Reports = new[] { Report("one", "a") } };
+            using (var vm = new ReportsViewModel(runtime, new FakeNavigation(), DisplayMode.Wide))
+            {
+                await vm.RefreshAsync();
+                var caller = Environment.CurrentManagedThreadId;
+                var deleteThread = 0;
+                runtime.OnDelete = () => deleteThread = Environment.CurrentManagedThreadId;
+                vm.DeleteCommand.Execute(null); vm.DeleteCommand.Execute(null);
+                await vm.PendingDelete.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.NotEqual(caller, deleteThread);
+                Assert.Empty(vm.Reports);
+                Assert.Equal("Report deleted.", vm.StatusText);
             }
         }
 
@@ -271,6 +361,7 @@ namespace Bimwright.Dwg.Tests.Reports
                 await vm.RefreshAsync();
                 vm.DeleteCommand.Execute(null);
                 vm.DeleteCommand.Execute(null);
+                await vm.PendingDelete.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Single(vm.Reports);
                 Assert.Equal("Could not delete the report.", vm.StatusText);
             }
@@ -355,6 +446,7 @@ namespace Bimwright.Dwg.Tests.Reports
                     var loading = vm.RefreshAsync();
                     await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     vm.DeleteCommand.Execute(null); vm.DeleteCommand.Execute(null);
+                    await vm.PendingDelete.WaitAsync(TimeSpan.FromSeconds(5));
                     runtime.Reports = new AgentReport[0];
                     release.Set();
                     await loading.WaitAsync(TimeSpan.FromSeconds(5));
@@ -453,7 +545,8 @@ namespace Bimwright.Dwg.Tests.Reports
         public List<string> Deleted { get; } = new List<string>();
         public int SubscriberCount => (_reportsChanged?.GetInvocationList().Length ?? 0) + (_activeChanged?.GetInvocationList().Length ?? 0);
         public IReadOnlyList<AgentReport> LoadReports() { var n = Interlocked.Increment(ref _loadCount); if (LoadError != null) throw LoadError; return Loader != null ? Loader(n) : Reports; }
-        public void DeleteReport(string reportId) { if (DeleteError != null) throw DeleteError; Deleted.Add(reportId); }
+        public Action OnDelete { get; set; }
+        public void DeleteReport(string reportId) { OnDelete?.Invoke(); if (DeleteError != null) throw DeleteError; lock (Deleted) Deleted.Add(reportId); }
         public event EventHandler ReportsChanged { add { _reportsChanged += value; } remove { _reportsChanged -= value; } }
         public ActiveDocumentIdentity ActiveDocument { get; set; }
         public List<ActiveDocumentIdentity> OtherOpenDocuments { get; } = new();
@@ -461,7 +554,8 @@ namespace Bimwright.Dwg.Tests.Reports
             || OtherOpenDocuments.Any(open => ReportDocumentMatch.Matches(document, open));
         public event EventHandler ActiveDocumentChanged { add { _activeChanged += value; } remove { _activeChanged -= value; } }
         public Action<Action> PostAction { get; set; }
-        public void Post(Action action) { if (PostAction != null) PostAction(action); else action(); }
+        public bool RefusePosts { get; set; }
+        public bool Post(Action action) { if (RefusePosts) return false; if (PostAction != null) PostAction(action); else action(); return true; }
         public bool CopyResult { get; set; } = true;
         public string Copied { get; private set; }
         public bool CopyText(string text) { Copied = text; return CopyResult; }
@@ -472,6 +566,32 @@ namespace Bimwright.Dwg.Tests.Reports
         public void RaiseHostChanged() => HostStatusChanged?.Invoke(this, EventArgs.Empty);
         public void RaiseReportsChanged() { _reportsChanged?.Invoke(this, EventArgs.Empty); }
         public void RaiseActiveChanged() { _activeChanged?.Invoke(this, EventArgs.Empty); }
+        public Func<string, ReportImportOutcome> Importer { get; set; }
+        public List<string> ImportedPaths { get; } = new List<string>();
+        public int ImportThreadId { get; private set; }
+        public ReportImportOutcome ImportReport(string path)
+        {
+            ImportThreadId = Environment.CurrentManagedThreadId;
+            lock (ImportedPaths) ImportedPaths.Add(path);
+            return Importer?.Invoke(path) ?? new ReportImportOutcome { Error = ReportShareError.ReadFailed };
+        }
+        public Action Exporter { get; set; }
+        public ReportShareError ExportResult { get; set; }
+        public List<(AgentReport Report, string SharedBy, string Note, string Path)> Exports { get; } =
+            new List<(AgentReport, string, string, string)>();
+        public int ExportThreadId { get; private set; }
+        public ReportShareError ExportReport(AgentReport report, string sharedBy, string note, string path)
+        {
+            Exporter?.Invoke();
+            ExportThreadId = Environment.CurrentManagedThreadId;
+            Exports.Add((report, sharedBy, note, path));
+            return ExportResult;
+        }
+        public string ShareFileName(AgentReport report) => "2026-12-15_" + report?.Summary + ".bwreport";
+        public Dictionary<string, string> ImportedFiles { get; } = new Dictionary<string, string>();
+        public string ImportedReportPath(string reportId) => reportId != null && ImportedFiles.TryGetValue(reportId, out var path) ? path : null;
+        public string SharedBy { get; set; } = "";
+        public void RememberSharedBy(string name) => SharedBy = name;
     }
 
     internal sealed class FakeNavigation : INavigationService

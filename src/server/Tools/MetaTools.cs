@@ -9,14 +9,12 @@ using Newtonsoft.Json;
 namespace Bimwright.Dwg.Server.Tools
 {
     [McpServerToolType]
-    public class MetaTools
+    public partial class MetaTools
     {
         [McpServerTool(Name = "dwg_list_available_targets", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false), Description(
-            "List running AutoCAD instances with target_id, PID and process start time. In full mode select the intended instance using dwg_switch_target(target='pid:<PID>'). " +
-            "In --read-only, start or restart the gateway with --target pid:<PID> or id:<target_id>; dwg_switch_target is unavailable. " +
-            "Supports per-instance discovery and legacy AutoCAD 2022 through 2027 discovery files. " +
-            "In --read-only, the initial selection happens on the first host read or health call (dwg_get_current_target reports none before that) and --target never authorizes writes. " +
-            "On AMBIGUOUS_TARGET, TARGET_LOST or TARGET_CHANGED there, list targets and restart/reconnect the gateway with the intended explicit --target; never route to another instance automatically.")]
+            "List live AutoCAD 2022-2027 instances (target_id, PID, process start time, transport). " +
+            "Select an instance with dwg_switch_target(target='pid:<PID>'). " +
+            "In --read-only, dwg_switch_target is unavailable: pass --target pid:<PID> or id:<target_id> at startup (initial selection occurs on first host read/health; never routes automatically).")]
         public static Task<string> ListAvailableTargets()
         {
             var targets = AuthToken.ListAvailable(null, out var sandbox)
@@ -50,20 +48,15 @@ namespace Bimwright.Dwg.Server.Tools
         }
 
         [McpServerTool(Name = "dwg_switch_target", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false), Description(
-            "Bind this gateway to one AutoCAD instance. A different bound instance requires pid:<PID> or id:acad-<year>-<PID>; auto (picks the only running instance) or a year (2022-2027) is refused when several match and never moves an existing binding. " +
-            "verify=true (default) authenticates health and confirms the current drawing before allowing writes. verify=false permits reads only. " +
-            "Without rebind=true, selecting the same process preserves its drawing lifetime pin, including with verify=false. expected_document_id explicitly sets that pin, even without verification. " +
-            "Leaving a live confirmed instance requires rebind=true. A changed drawing must match an explicit expected_document_id or be intentionally accepted with rebind=true. " +
-            "Failed verification preserves the previous binding. Inspect health after opening/switching drawings before accepting a new pin. " +
-            "Unavailable in --read-only. Changes routing only; never activates, saves or closes drawings. Calls pending under an older binding are refused before sending. " +
-            "The gateway keeps one PID and process start and never falls through to another instance on loss; inspect dwg_get_current_target (also for _target receipt semantics) and dwg_health target. " +
-            "Update gateway and plugin together: an old plugin cannot be verified for writes. " +
-            "Subagents must not call this; they report a needed instance or drawing change to the parent.")]
+            "Bind this gateway to one AutoCAD instance (pid:<PID>, id:acad-<year>-<PID>, auto, or 2022-2027); auto/year never move an existing binding and fail if ambiguous. " +
+            "verify=true (default) authenticates health and confirms the active drawing for writes; verify=false permits reads only. " +
+            "Leaving a live confirmed instance or changed drawing needs rebind=true (or matching expected_document_id); failed verification keeps the prior binding. " +
+            "Unavailable in --read-only; routing only. Check dwg_get_current_target/dwg_health. Subagents must not switch or rebind.")]
         public static async Task<string> SwitchTarget(
-            [Description("auto, a 4-digit AutoCAD year (2022-2027), pid:<PID>, or id:acad-<year>-<PID>. auto picks the only running instance, is refused when several match, and never moves an existing binding; moving a binding requires pid:<PID> or id:acad-<year>-<PID>.")] string target,
-            [Description("Verify host and active drawing before allowing writes; default true.")] bool verify = true,
-            [Description("Optional drawing lifetime pin observed from health. Sets the pin even with verify=false; verification must match it.")] string expected_document_id = null,
-            [Description("Explicitly accept an intended instance or drawing change; default false. Does not bypass an expected_document_id mismatch.")] bool rebind = false)
+            [Description("pid:<PID>, id:acad-<year>-<PID>, 2022-2027, or auto.")] string target,
+            [Description("Confirm host and active drawing for writes (default true).")] bool verify = true,
+            [Description("Optional drawing ID pin from dwg_health.")] string expected_document_id = null,
+            [Description("Accept instance/drawing change (default false).")] bool rebind = false)
         {
             if (ServerState.IsReadOnly) return ServerState.ReadOnlyError("dwg_switch_target");
             // FC-TGT-06: an explicit blank selector is not auto (only a missing --target is); refuse before discovery or any host contact.
@@ -132,11 +125,11 @@ namespace Bimwright.Dwg.Server.Tools
         }
 
         [McpServerTool(Name = "dwg_get_workflow", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false), Description(
-            "List or load bundled AutoCAD workflow procedures (translate_text, review_large_drawing, safe_edit). " +
+            "List or load bundled AutoCAD workflow procedures (translate_text, review_large_drawing, safe_edit, rebind_shared_report) and user skills saved with dwg_save_skill. " +
             "Omit name to list available workflows and their one-line descriptions; pass an id, prompt name, skill name or skill:// URI to read the full procedure adapted to the active toolsets and --read-only mode. " +
             "Read-only and server-only; never contacts AutoCAD or modifies any drawing.")]
         public static Task<string> GetWorkflow(
-            [Description("Optional workflow id (translate_text, review_large_drawing, safe_edit), prompt name, skill name or skill:// URI. Omit to list all workflows.")] string name = null)
+            [Description("Optional workflow id (translate_text, review_large_drawing, safe_edit, rebind_shared_report), prompt name, skill name, user skill name or skill:// URI. Omit to list all workflows.")] string name = null)
         {
             var config = ServerState.Config ?? new DwgMcpConfig();
             var clientName = PluginClient.ResolveCurrentClientName();
@@ -146,23 +139,56 @@ namespace Bimwright.Dwg.Server.Tools
                 var workflows = Prompts.WorkflowCatalog.All.Select(def =>
                 {
                     var missing = Prompts.WorkflowCatalog.GetMissingToolsets(def, config);
-                    return new
+                    return (object)new
                     {
                         id = def.Id,
+                        source = "built-in",
                         skill_uri = def.SkillUri,
                         prompt = def.PromptName,
                         description = def.Description,
                         available = missing.Length == 0,
                         missing_toolsets = missing
                     };
-                }).ToArray();
+                }).Concat(Prompts.UserSkillStore.ListAll().Select(user =>
+                {
+                    var missing = Prompts.UserSkillStore.GetMissingToolsets(user, config);
+                    return (object)new
+                    {
+                        id = user.Name,
+                        source = "user",
+                        skill_uri = user.SkillUri,
+                        prompt = (string)null,
+                        description = user.Description,
+                        available = missing.Length == 0,
+                        missing_toolsets = missing,
+                        updated_utc = user.UpdatedUtc.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                    };
+                })).ToArray();
                 return Ok(new { read_only = config.ReadOnlyOrDefault, workflows });
             }
 
             if (!Prompts.WorkflowCatalog.TryFind(name, out var matched))
             {
                 McpFeatureLogging.LogWorkflowTool(name, null, "stdio", clientName);
-                var available = string.Join(", ", Prompts.WorkflowCatalog.All.Select(w => w.Id));
+                // Q9 / 9.3: a user skill never shadows a bundled workflow; it is looked up only after them.
+                if (Prompts.UserSkillStore.TryFind(name, out var userSkill))
+                {
+                    var missingForUser = Prompts.UserSkillStore.GetMissingToolsets(userSkill, config);
+                    return Ok(new
+                    {
+                        id = userSkill.Name,
+                        source = "user",
+                        skill_uri = userSkill.SkillUri,
+                        prompt = (string)null,
+                        description = userSkill.Description,
+                        read_only = config.ReadOnlyOrDefault,
+                        available = missingForUser.Length == 0,
+                        missing_toolsets = missingForUser,
+                        body = Prompts.UserSkillStore.RenderBody(userSkill, config)
+                    });
+                }
+                var available = string.Join(", ", Prompts.WorkflowCatalog.All.Select(w => w.Id)
+                    .Concat(Prompts.UserSkillStore.ListAll().Select(u => u.Name)));
                 return Refuse($"INVALID_ARGUMENT: Unknown workflow '{name.Trim()}'. Available: {available}.");
             }
 
@@ -171,6 +197,7 @@ namespace Bimwright.Dwg.Server.Tools
             return Ok(new
             {
                 id = matched.Id,
+                source = "built-in",
                 skill_uri = matched.SkillUri,
                 prompt = matched.PromptName,
                 description = matched.Description,

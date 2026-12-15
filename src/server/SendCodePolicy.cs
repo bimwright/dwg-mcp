@@ -14,7 +14,13 @@ namespace Bimwright.Dwg.Server
         internal static IEnumerable<MethodInfo> ExposedMethods(Type type, bool enabled)
             => type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
                 .Where(method => method.GetCustomAttribute<McpServerToolAttribute>() is McpServerToolAttribute tool
-                    && (enabled || !IsSendCode(tool.Name)));
+                    && (enabled || !IsSendCodeGated(tool.Name)));
+
+        // Q9 / 9.2: saving and deleting code modules belong to the send_code surface and disappear with it.
+        internal static bool IsSendCodeGated(string toolName)
+            => IsSendCode(toolName)
+                || string.Equals(Normalize(toolName), "save_code_module", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(Normalize(toolName), "delete_code_module", StringComparison.OrdinalIgnoreCase);
 
         // Enforce at the shared wire boundary as well as tools/list. A batch must
         // be refused before sending any preceding writes, including nested batches.

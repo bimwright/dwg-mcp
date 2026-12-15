@@ -49,9 +49,12 @@ namespace Bimwright.Dwg.Plugin.Handlers
             JToken data;
             bool compileOnly;
             bool taskV1;
+            System.Collections.Generic.IReadOnlyList<ScriptModule> modules;
             try
             {
                 ScriptInputContract.Validate(parameters);
+                // Q9 / 9.2: saved modules arrive resolved; every revision hash and the order are verified first.
+                modules = ScriptModuleContract.ParseWire(parameters);
                 data = ScriptInputContract.ParseData(parameters?["data_json"]?.Value<string>());
                 compileOnly = parameters?.Value<bool?>("compile_only") ?? false;
                 taskV1 = ScriptTaskContract.IsTaskV1(parameters);
@@ -62,12 +65,16 @@ namespace Bimwright.Dwg.Plugin.Handlers
             PrivateDependencyResolver.Register(Path.GetDirectoryName(typeof(SendCodeHandler).Assembly.Location));
 #endif
             string validationError;
+            var moduleNames = modules?.Select(m => m.Name).ToArray();
+            var moduleCodes = modules?.Select(m => m.Code).ToArray();
             try
             {
 #if ACAD2025_OR_GREATER
                 validationError = Runtime.Value.Validate(code);
+                if (validationError == null && modules != null) validationError = Runtime.Value.ValidateModules(moduleNames, moduleCodes);
 #else
                 validationError = Bimwright.Dwg.Scripting.ScriptEngine.Validate(code);
+                if (validationError == null && modules != null) validationError = Bimwright.Dwg.Scripting.ScriptEngine.ValidateModules(moduleNames, moduleCodes);
 #endif
             }
             // The first Roslyn call also loads the compiler: report the whole chain (issue #37).
@@ -86,7 +93,9 @@ namespace Bimwright.Dwg.Plugin.Handlers
             {
                 var refs = AppDomain.CurrentDomain.GetAssemblies()
                     .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location)).ToArray();
-                var cacheKey = SendCodeAssemblyLoader.ComputeCacheKey(code, globals.GetType(), imports, refs);
+                var manifestHash = modules == null ? null : ScriptModuleContract.ManifestHash(modules);
+                var cacheKey = SendCodeAssemblyLoader.ComputeCacheKey(
+                    modules == null ? code : code + "\n\0modules:" + manifestHash, globals.GetType(), imports, refs);
                 CompiledScriptArtifact artifact = null;
                 if (!compileOnly)
                 {
@@ -99,9 +108,13 @@ namespace Bimwright.Dwg.Plugin.Handlers
                     using (var cts = new CancellationTokenSource(ExecutionTimeoutMilliseconds))
                     {
 #if ACAD2025_OR_GREATER
-                        compiled = Runtime.Value.Compile(code, globals.GetType(), refs, imports, cts.Token);
+                        compiled = modules == null
+                            ? Runtime.Value.Compile(code, globals.GetType(), refs, imports, cts.Token)
+                            : Runtime.Value.CompileModules(code, moduleNames, moduleCodes, globals.GetType(), refs, imports, cts.Token);
 #else
-                        compiled = Bimwright.Dwg.Scripting.ScriptEngine.Compile(code, globals.GetType(), refs, imports, cts.Token);
+                        compiled = modules == null
+                            ? Bimwright.Dwg.Scripting.ScriptEngine.Compile(code, globals.GetType(), refs, imports, cts.Token)
+                            : Bimwright.Dwg.Scripting.ScriptEngine.CompileModules(code, moduleNames, moduleCodes, globals.GetType(), refs, imports, cts.Token);
 #endif
                     }
 
@@ -119,6 +132,8 @@ namespace Bimwright.Dwg.Plugin.Handlers
                     };
                     if (compiled.TryGetValue("skipped_references", out var compiledSkipped) && compiledSkipped != null)
                         payload["skipped_references"] = compiledSkipped;
+                    if (compiled.TryGetValue("module_signatures", out var moduleSignatures) && moduleSignatures != null)
+                        payload["module_signatures"] = moduleSignatures;
 
                     if (compileOk)
                     {
@@ -150,6 +165,12 @@ namespace Bimwright.Dwg.Plugin.Handlers
                     };
                     if (artifact.SkippedReferences != null && artifact.SkippedReferences.Length != 0)
                         payload["skipped_references"] = artifact.SkippedReferences;
+                }
+
+                if (modules != null)
+                {
+                    payload["script_modules_version"] = ScriptModuleContract.Version;
+                    payload["module_manifest_hash"] = manifestHash;
                 }
 
                 if (artifact != null && !compileOnly)

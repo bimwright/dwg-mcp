@@ -20,6 +20,7 @@ namespace Bimwright.Dwg.Plugin
                 ["atomic_batch_version"] = BatchContract.AtomicVersion,
                 ["batch_contract_version"] = BatchContract.ContractVersion,
                 ["script_task_contract_version"] = ScriptTaskContract.Version,
+                ["script_modules_version"] = ScriptModuleContract.Version,
                 ["report_changes_version"] = Reports.Model.ReportChanges.Version
             };
             try

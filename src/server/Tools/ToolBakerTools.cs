@@ -65,11 +65,13 @@ namespace Bimwright.Dwg.Server.Tools
                 return Task.FromResult(JsonConvert.SerializeObject(new { ok = false, error_code = "not_found", message = "Bake suggestion was not found." }));
             }
 
-            var title = "[ToolBaker] " + (suggestion.Title ?? suggestion.Id);
+            var title = "[ToolBaker] " + BakeIssueDraftRedactor.RedactText(suggestion.Title ?? suggestion.Id);
+            var description = BakeIssueDraftRedactor.RedactText(suggestion.Description ?? "Repeated DWG workflow detected.");
+            var payload = BakeIssueDraftRedactor.RedactPayloadJson(suggestion.PayloadJson);
             var body = string.Join("\n", new[]
             {
                 "## Summary",
-                suggestion.Description ?? "Repeated DWG workflow detected.",
+                description,
                 "",
                 "## Suggestion",
                 "- id: `" + suggestion.Id + "`",
@@ -78,7 +80,7 @@ namespace Bimwright.Dwg.Server.Tools
                 "",
                 "## Payload",
                 "```json",
-                suggestion.PayloadJson ?? "{}",
+                payload,
                 "```"
             });
 

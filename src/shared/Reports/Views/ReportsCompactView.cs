@@ -31,7 +31,9 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             typeof(ReportsCompactView), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
 
         private readonly ReportsViewModel _vm;
+        private readonly ReportsPalette _palette;
         private readonly ComboBox _filter;
+        private readonly Button _import;
         private readonly TextBlock _count, _empty;
         private readonly ListBox _feed;
         private readonly Button _newReportsButton;
@@ -54,32 +56,41 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             public string FocusedReport;
         }
 
-        public ReportsCompactView(ReportsViewModel viewModel)
+        public ReportsCompactView(ReportsViewModel viewModel, ReportsPalette palette = null)
         {
             _vm = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
+            _palette = palette ?? ReportsPalette.Light;
+            var dict = ReportsStyles.DictionaryFor(_palette);
             _filter = new ComboBox { FontSize = 12, MinWidth = 140, VerticalAlignment = VerticalAlignment.Center };
             _filter.Items.Add(L.T("reports.filter.activeDrawing"));
             _filter.Items.Add(L.T("reports.filter.all"));
             AutomationProperties.SetName(_filter, L.T("reports.filter.label"));
             _filter.SelectionChanged += OnFilterSelected;
-            _count = new TextBlock { FontSize = 11.5, Foreground = ReportsStyles.TextSecondary, VerticalAlignment = VerticalAlignment.Center,
+            _import = ReportShareViews.ImportButton(_vm.ImportCommand, _palette);
+            _count = new TextBlock { FontSize = 11.5, Foreground = _palette.TextSecondary, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0) };
+            DockPanel.SetDock(_import, Dock.Right);
             DockPanel.SetDock(_count, Dock.Right);
             var headPanel = new DockPanel();
+            headPanel.Children.Add(_import);
             headPanel.Children.Add(_count);
             headPanel.Children.Add(new Border { Child = _filter, HorizontalAlignment = HorizontalAlignment.Left });
-            var head = new Border { Padding = new Thickness(10, 8, 10, 8), Background = ReportsStyles.Side, BorderBrush = ReportsStyles.BorderBrush,
+            var head = new Border { Padding = new Thickness(10, 8, 10, 8), Background = _palette.Side, BorderBrush = _palette.BorderBrush,
                 BorderThickness = new Thickness(0, 0, 0, 1), Child = headPanel };
             SetDock(head, Dock.Top);
             Children.Add(head);
 
             var template = new FrameworkElementFactory(typeof(StackPanel));
-            template.AppendChild(new FrameworkElementFactory(typeof(ReportDayHeader)));
-            template.AppendChild(new FrameworkElementFactory(typeof(ReportCard)));
+            var dayFactory = new FrameworkElementFactory(typeof(ReportDayHeader));
+            dayFactory.SetValue(ReportDayHeader.PaletteProperty, _palette);
+            var cardFactory = new FrameworkElementFactory(typeof(ReportCard));
+            cardFactory.SetValue(ReportCard.PaletteProperty, _palette);
+            template.AppendChild(dayFactory);
+            template.AppendChild(cardFactory);
             _feed = new ListBox
             {
-                ItemsSource = _vm.Reports, Background = ReportsStyles.Feed, BorderThickness = new Thickness(0), Padding = new Thickness(8),
-                ItemContainerStyle = (Style)ReportsStyles.Dictionary[ReportsStyles.FeedItemKey],
+                ItemsSource = _vm.Reports, Background = _palette.Feed, BorderThickness = new Thickness(0), Padding = new Thickness(8),
+                ItemContainerStyle = (Style)dict[ReportsStyles.FeedItemKey],
                 ItemTemplate = new DataTemplate { VisualTree = template },
                 HorizontalContentAlignment = HorizontalAlignment.Stretch, Focusable = false
             };
@@ -90,11 +101,11 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             KeyboardNavigation.SetTabNavigation(_feed, KeyboardNavigationMode.Continue);
             AutomationProperties.SetName(_feed, L.T("reports.list.label"));
             _feed.SetValue(OwnerProperty, this);
-            _empty = new TextBlock { Margin = new Thickness(16, 24, 16, 16), Foreground = ReportsStyles.TextSecondary, TextWrapping = TextWrapping.Wrap };
-            var feedArea = new Grid { Background = ReportsStyles.Feed };
+            _empty = new TextBlock { Margin = new Thickness(16, 24, 16, 16), Foreground = _palette.TextSecondary, TextWrapping = TextWrapping.Wrap };
+            var feedArea = new Grid { Background = _palette.Feed };
             feedArea.Children.Add(ReportsScrolling.Smooth(_feed, 0.5));
             feedArea.Children.Add(_empty);
-            _newReportsButton = new Button { Style = (Style)ReportsStyles.Dictionary[ReportsStyles.ChipButtonKey],
+            _newReportsButton = new Button { Style = (Style)dict[ReportsStyles.ChipButtonKey],
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(8, 6, 8, 0), Visibility = Visibility.Collapsed, Tag = "NewReportsButton" };
             _newReportsButton.Click += OnNewReportsClicked;
@@ -117,7 +128,9 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         }
 
         internal ReportsViewModel ViewModel => _vm;
+        internal ReportsPalette Palette => _palette;
         internal ComboBox Filter => _filter;
+        internal Button ImportButton => _import;
         internal ListBox Feed => _feed;
         internal TextBlock CountText => _count;
         internal TextBlock EmptyTextBlock => _empty;
@@ -149,6 +162,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _feed.RemoveHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnScrollChanged));
             _restoreVersion++;
             _filter.SelectionChanged -= OnFilterSelected;
+            _import.Command = null;
             Loaded -= OnLoaded;
             IsVisibleChanged -= OnVisibleChanged;
             _feed.ItemsSource = null;
@@ -167,7 +181,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             if (_disposed || detail == null) return null;
             if (_body != null && ReferenceEquals(_body.Detail, detail)) return _body;
             _body?.Dispose();
-            _body = new CompactCardBody(_vm, detail);
+            _body = new CompactCardBody(_vm, detail, _palette);
             return _body;
         }
 
@@ -431,34 +445,63 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
 
     internal sealed class ReportDayHeader : Border
     {
+        public static readonly DependencyProperty PaletteProperty = DependencyProperty.Register(
+            nameof(Palette), typeof(ReportsPalette), typeof(ReportDayHeader),
+            new PropertyMetadata(ReportsPalette.Light, OnPaletteChanged));
+
+        private readonly TextBlock _label;
+
         public ReportDayHeader()
         {
             Padding = new Thickness(3, 7, 3, 5);
             Margin = new Thickness(0, 2, 0, 5);
-            BorderBrush = ReportsStyles.BorderBrush;
             BorderThickness = new Thickness(0, 0, 0, 1);
             IsHitTestVisible = false;
             Focusable = false;
-            var label = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = ReportsStyles.TextSecondary,
+            _label = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold,
                 TextTrimming = TextTrimming.CharacterEllipsis, Tag = "ReportDayHeader", IsHitTestVisible = false };
-            label.SetBinding(TextBlock.TextProperty, new Binding(nameof(ReportListItemViewModel.DayHeading)));
-            Child = label;
+            _label.SetBinding(TextBlock.TextProperty, new Binding(nameof(ReportListItemViewModel.DayHeading)));
+            Child = _label;
             SetBinding(VisibilityProperty, new Binding(nameof(ReportListItemViewModel.HasDayHeading)) { Converter = new BooleanToVisibilityConverter() });
             SetBinding(AutomationProperties.NameProperty, new Binding(nameof(ReportListItemViewModel.DayHeading)));
+            ApplyPalette(ReportsPalette.Light);
+        }
+
+        /// <summary>Light or Dark: set by the view's item template.</summary>
+        public ReportsPalette Palette
+        {
+            get => (ReportsPalette)GetValue(PaletteProperty);
+            set => SetValue(PaletteProperty, value);
+        }
+
+        private static void OnPaletteChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is ReportDayHeader h) h.ApplyPalette(e.NewValue as ReportsPalette ?? ReportsPalette.Light);
+        }
+
+        private void ApplyPalette(ReportsPalette p)
+        {
+            BorderBrush = p.BorderBrush;
+            _label.Foreground = p.TextSecondary;
         }
     }
 
     /// <summary>One compact-mode card; binds to <see cref="ReportListItemViewModel"/> and asks the view for its open body.</summary>
     internal sealed class ReportCard : Border
     {
+        public static readonly DependencyProperty PaletteProperty = DependencyProperty.Register(
+            nameof(Palette), typeof(ReportsPalette), typeof(ReportCard),
+            new PropertyMetadata(ReportsPalette.Light, OnPaletteChanged));
+
         private readonly Button _header;
         private readonly Border _bodyHost;
+        private readonly Ellipse _dot;
+        private readonly TextBlock _summary, _time, _sub, _updated;
         private ReportsCompactView _owner;
+        private ReportsPalette _palette = ReportsPalette.Light;
 
         public ReportCard()
         {
-            Background = ReportsStyles.Surface;
-            BorderBrush = ReportsStyles.BorderBrush;
             BorderThickness = new Thickness(1);
             CornerRadius = new CornerRadius(5);
 
@@ -469,22 +512,21 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var dot = new Ellipse { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left,
+            var dot = _dot = new Ellipse { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(0, 5, 0, 0) };
-            dot.SetBinding(Shape.FillProperty, new Binding(nameof(ReportListItemViewModel.Outcome)) { Converter = OutcomeDotConverter.Instance });
             grid.Children.Add(dot);
-            var summary = new TextBlock { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = ReportsStyles.Text };
+            var summary = _summary = new TextBlock { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
             summary.SetBinding(TextBlock.TextProperty, new Binding(nameof(ReportListItemViewModel.Summary)));
             Grid.SetColumn(summary, 1);
             grid.Children.Add(summary);
-            var time = new TextBlock { FontSize = 11, Foreground = ReportsStyles.TextSecondary, Margin = new Thickness(8, 1, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+            var time = _time = new TextBlock { FontSize = 11, Margin = new Thickness(8, 1, 0, 0), VerticalAlignment = VerticalAlignment.Top };
             time.Tag = "ReportCardTime";
             time.SetBinding(TextBlock.TextProperty, new Binding(nameof(ReportListItemViewModel.CompactTimeText)));
             time.SetBinding(ToolTipProperty, new Binding(nameof(ReportListItemViewModel.TimeTooltip)));
             Grid.SetColumn(time, 2);
             grid.Children.Add(time);
             // Other-model reports are only listed under "All models", so IsOtherDrawing alone decides the sub-line.
-            var sub = new TextBlock { FontSize = 11, Foreground = ReportsStyles.TextSecondary, Margin = new Thickness(0, 2, 0, 0), Tag = "OtherModelLine",
+            var sub = _sub = new TextBlock { FontSize = 11, Margin = new Thickness(0, 2, 0, 0), Tag = "OtherModelLine",
                 TextTrimming = TextTrimming.CharacterEllipsis };
             sub.SetBinding(TextBlock.TextProperty, new Binding(nameof(ReportListItemViewModel.DrawingName))
                 { StringFormat = "{0} · " + L.T("reports.list.otherDrawing").Replace("{", "{{").Replace("}", "}}") });
@@ -493,7 +535,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             Grid.SetColumn(sub, 1);
             Grid.SetColumnSpan(sub, 2);
             grid.Children.Add(sub);
-            var updated = new TextBlock { FontSize = 11, Foreground = ReportsStyles.TextSecondary, Margin = new Thickness(0, 2, 0, 0),
+            var updated = _updated = new TextBlock { FontSize = 11, Margin = new Thickness(0, 2, 0, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis, Tag = "ReportUpdated" };
             updated.SetBinding(TextBlock.TextProperty, new Binding(nameof(ReportListItemViewModel.UpdatedText)));
             updated.SetBinding(VisibilityProperty, new Binding(nameof(ReportListItemViewModel.IsUpdated)) { Converter = new BooleanToVisibilityConverter() });
@@ -503,7 +545,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             Grid.SetColumnSpan(updated, 2);
             grid.Children.Add(updated);
 
-            _header = new Button { Style = (Style)ReportsStyles.Dictionary[ReportsStyles.CardHeaderKey], Content = grid };
+            _header = new Button { Content = grid };
             _header.SetBinding(AutomationProperties.NameProperty, new Binding(nameof(ReportListItemViewModel.Summary)));
             _header.Click += (s, e) => _owner?.Toggle(DataContext as ReportListItemViewModel);
             _bodyHost = new Border();
@@ -511,6 +553,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             stack.Children.Add(_header);
             stack.Children.Add(_bodyHost);
             Child = stack;
+            ApplyPalette(ReportsPalette.Light);
 
             Loaded += (s, e) =>
             {
@@ -527,8 +570,34 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             DataContextChanged += (s, e) => Refresh();
         }
 
+        /// <summary>Light or Dark: set by the view's item template.</summary>
+        public ReportsPalette Palette
+        {
+            get => (ReportsPalette)GetValue(PaletteProperty);
+            set => SetValue(PaletteProperty, value);
+        }
+
         internal Button Header => _header;
         internal bool IsOpen => _bodyHost.Child != null;
+
+        private static void OnPaletteChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is ReportCard card) card.ApplyPalette(e.NewValue as ReportsPalette ?? ReportsPalette.Light);
+        }
+
+        private void ApplyPalette(ReportsPalette p)
+        {
+            _palette = p;
+            Background = p.CardBackground;
+            BorderBrush = IsOpen ? p.CardOpenBorder : p.BorderBrush;
+            _header.Style = (Style)ReportsStyles.DictionaryFor(p)[ReportsStyles.CardHeaderKey];
+            _dot.SetBinding(Shape.FillProperty, new Binding(nameof(ReportListItemViewModel.Outcome))
+                { Converter = OutcomeDotConverter.Instance, ConverterParameter = p });
+            _summary.Foreground = p.Text;
+            _time.Foreground = p.TextSecondary;
+            _sub.Foreground = p.TextSecondary;
+            _updated.Foreground = p.TextSecondary;
+        }
 
         internal void Refresh()
         {
@@ -536,7 +605,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             var item = DataContext as ReportListItemViewModel;
             var vm = _owner?.ViewModel;
             var open = vm != null && item != null && ReferenceEquals(item, vm.SelectedReport);
-            BorderBrush = open ? ReportsStyles.CardOpenBorder : ReportsStyles.BorderBrush;
+            BorderBrush = open ? _palette.CardOpenBorder : _palette.BorderBrush;
             var body = open ? _owner.BodyFor(vm.SelectedDetail) : null;
             if (ReferenceEquals(_bodyHost.Child, body)) return;
             if (body != null && body.Parent is Border previous && !ReferenceEquals(previous, _bodyHost)) previous.Child = null;
@@ -548,27 +617,35 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
     internal sealed class CompactCardBody : StackPanel, IDisposable
     {
         private readonly ReportsViewModel _vm;
+        private readonly ReportsPalette _palette;
         private readonly ReportBodyView _body;
-        private readonly Button _copy, _delete;
+        private readonly ReportRebindBanner _banner;
+        private readonly Button _share, _copy, _delete;
         private bool _disposed;
 
-        public CompactCardBody(ReportsViewModel viewModel, ReportDetailViewModel detail)
+        public CompactCardBody(ReportsViewModel viewModel, ReportDetailViewModel detail, ReportsPalette palette = null)
         {
             _vm = viewModel;
+            _palette = palette ?? ReportsPalette.Light;
             Detail = detail;
             Margin = new Thickness(26, 0, 10, 10);
 
             var meta = new WrapPanel();
-            meta.Children.Add(Spaced(ReportsStyles.Pill(detail.Outcome, detail.OutcomeLabel)));
+            meta.Children.Add(Spaced(ReportsStyles.Pill(detail.Outcome, detail.OutcomeLabel, _palette)));
+            foreach (var chip in ReportShareViews.Chips(detail, _palette)) meta.Children.Add(Spaced(chip));
             if (!string.IsNullOrEmpty(detail.DrawingName))
-                meta.Children.Add(Spaced(new TextBlock { Text = detail.DrawingName, FontSize = 11.5, Foreground = ReportsStyles.TextSecondary,
+                meta.Children.Add(Spaced(new TextBlock { Text = detail.DrawingName, FontSize = 11.5, Foreground = _palette.TextSecondary,
                     VerticalAlignment = VerticalAlignment.Center }));
-            meta.Children.Add(Spaced(ReportsStyles.SelfReportedChip(L.T("reports.detail.unverifiedShort"))));
-            _copy = ReportsStyles.CopyButton(_vm);
+            meta.Children.Add(Spaced(ReportsStyles.SelfReportedChip(L.T("reports.detail.unverifiedShort"), _palette)));
+            _share = ReportShareViews.ShareButton(_vm.ShareCommand, _palette);
+            _share.Width = _share.MinWidth = _share.Height = 24;
+            _share.FontSize = 12;
+            _copy = ReportsStyles.CopyButton(_vm, _palette);
             _copy.Width = _copy.MinWidth = _copy.Height = 24;
             _copy.FontSize = 12;
             _delete = ReportsStyles.DeleteButton(_vm.DeleteCommand);
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(8, 0, 0, 0) };
+            actions.Children.Add(_share);
             actions.Children.Add(_copy);
             actions.Children.Add(_delete);
             DockPanel.SetDock(actions, Dock.Right);
@@ -577,7 +654,16 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             top.Children.Add(meta);
             Children.Add(top);
 
-            _body = new ReportBodyView { Margin = new Thickness(0, 8, 0, 0) };
+            _banner = new ReportRebindBanner(_vm, _palette);
+            _banner.Margin = new Thickness(0, 6, 0, 0);
+            Children.Add(_banner);
+            var note = ReportShareViews.NoteBox(detail, _palette);
+            if (note != null)
+            {
+                note.Margin = new Thickness(0, 6, 0, 0);
+                Children.Add(note);
+            }
+            _body = new ReportBodyView(_palette) { Margin = new Thickness(0, 8, 0, 0) };
             _body.SetDetail(detail);
             Children.Add(_body);
 
@@ -586,6 +672,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
 
         public ReportDetailViewModel Detail { get; }
         internal ReportBodyView Body => _body;
+        internal ReportRebindBanner RebindBanner => _banner;
+        internal Button ShareButton => _share;
         internal Button CopyButton => _copy;
         internal Button DeleteButton => _delete;
 
@@ -594,7 +682,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         {
             if (_disposed) return;
             var pending = _vm.IsDeleteConfirmationPending;
-            ReportsStyles.SyncDeleteButton(_delete, pending, _vm.DeleteLabel);
+            ReportsStyles.SyncDeleteButton(_delete, pending, _vm.DeleteLabel, _palette);
             // Same 24 px square as Copy; the confirm text sizes the button to itself.
             _delete.Height = 24;
             if (pending)
@@ -616,6 +704,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         {
             if (_disposed) return;
             _disposed = true;
+            _share.Command = null;
+            _banner.Dispose();
             _copy.Command = null;
             (_copy as IDisposable)?.Dispose();
             _delete.Command = null;

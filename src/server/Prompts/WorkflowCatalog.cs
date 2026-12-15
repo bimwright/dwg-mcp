@@ -28,6 +28,8 @@ namespace Bimwright.Dwg.Server.Prompts
             "Read-only review of a large drawing in bounded pieces: profile, count regions, split dense regions into strips, page through entities, then answer with coverage and entity links.";
         internal const string SafeEditDescription =
             "Make a requested AutoCAD drawing edit safely: verify target and drawing, survey change impact, agree the smallest scope, edit, read back and report. Read-only sessions survey and propose only.";
+        internal const string RebindSharedReportDescription =
+            "Re-link an imported shared .bwreport file to the open AutoCAD drawing with read-only tools only, confirm matches with the user, and save a new local report without modifying the drawing.";
 
         private static readonly string[] QueryModifyMeta = { "query", "modify", "meta" };
         private static readonly string[] QueryMeta = { "query", "meta" };
@@ -37,6 +39,7 @@ namespace Bimwright.Dwg.Server.Prompts
             new WorkflowDefinition("translate_text", "dwg_translate_text", "dwg-translate-text", TranslateTextDescription, QueryModifyMeta, QueryMeta),
             new WorkflowDefinition("review_large_drawing", "dwg_review_large_drawing", "dwg-review-large-drawing", ReviewLargeDrawingDescription, QueryMeta, QueryMeta),
             new WorkflowDefinition("safe_edit", null, "dwg-safe-edit", SafeEditDescription, QueryModifyMeta, QueryMeta),
+            new WorkflowDefinition("rebind_shared_report", "dwg_rebind_shared_report", "dwg-rebind-shared-report", RebindSharedReportDescription, QueryMeta, QueryMeta),
         };
 
         internal static bool TryFind(string nameOrAlias, out WorkflowDefinition definition)
@@ -171,11 +174,31 @@ namespace Bimwright.Dwg.Server.Prompts
             return PromptBody.Render(body, readOnly ? QueryMeta : QueryModifyMeta, null, effective);
         }
 
+        private const string RebindPromptFileDefault = "Not given. Ask me for the imported report file path.";
+        private const string RebindWorkflowFileDefault = "Use the file path from the user's message (the Reports window's Copy prompt gives it). If there is none, ask for it before reading anything.";
+
+        internal static string RenderRebindSharedReport(DwgMcpConfig config, string file = null) =>
+            RenderRebindSharedReport(config, file, RebindPromptFileDefault);
+
+        private static string RenderRebindSharedReport(DwgMcpConfig config, string file, string missingDefault)
+        {
+            var effective = config ?? ServerState.Config ?? new DwgMcpConfig();
+            return PromptBody.Render(
+                PromptBody.Load("rebind_shared_report"),
+                QueryMeta,
+                new Dictionary<string, string>
+                {
+                    ["file"] = string.IsNullOrWhiteSpace(file) ? missingDefault : file.Trim()
+                },
+                effective);
+        }
+
         internal static string RenderBody(WorkflowDefinition def, DwgMcpConfig config) => def.Id switch
         {
             "translate_text" => RenderTranslateText(config),
             "review_large_drawing" => RenderReviewLargeDrawing(config),
             "safe_edit" => RenderSafeEdit(config),
+            "rebind_shared_report" => RenderRebindSharedReport(config, null, RebindWorkflowFileDefault),
             _ => throw new ArgumentOutOfRangeException(nameof(def), def?.Id, "Unknown workflow definition.")
         };
 

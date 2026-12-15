@@ -42,25 +42,30 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         private readonly Action<ReportsWindowState> _saveState;
         private readonly IReportsScreen _screen;
         private readonly WindowChrome _chrome;
-        private readonly Border _frame, _viewHost, _status;
+        private readonly Border _frame, _viewHost, _status, _titleBar, _modes, _modesDivider, _textSize, _textSizeCard;
         private readonly DockPanel _caption;
         private readonly TextBlock _title, _statusText, _textSizeTitle, _textSizeValue;
         private readonly ToggleButton _wideButton, _compactButton, _textSizeButton;
         private readonly Popup _textSizePopup;
-        private readonly Button _minimizeButton, _maximizeButton, _closeButton, _smallerButton, _largerButton, _resetTextSizeButton;
+        private readonly Button _minimizeButton, _maximizeButton, _closeButton, _smallerButton, _largerButton, _resetTextSizeButton, _statusPromptButton;
         private readonly Path _maximizeGlyph;
         private readonly Ellipse _statusDot;
+        private ReportsPalette _palette;
+        private ResourceDictionary _themeDictionary;
         private ReportsWindowState _state;
         private DisplayMode _mode;
         private FrameworkElement _view;
         private bool _placed, _shutdown, _disposed, _captionHovered;
 
-        public ReportsWindow(ReportsViewModel viewModel, ReportsWindowState state, Action<ReportsWindowState> saveState, IReportsScreen screen = null)
+        /// <param name="isDarkTheme">Dark Smoked glass; Light (default) otherwise. The toast preference decides it.</param>
+        public ReportsWindow(ReportsViewModel viewModel, ReportsWindowState state, Action<ReportsWindowState> saveState, IReportsScreen screen = null,
+            bool isDarkTheme = false)
         {
             _vm = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
             _state = state ?? new ReportsWindowState();
             _saveState = saveState;
             _screen = screen ?? new ReportsScreen();
+            _palette = ReportsPalette.For(isDarkTheme);
             _mode = _vm.Mode;
 
             WindowStartupLocation = WindowStartupLocation.Manual;
@@ -69,8 +74,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             ShowInTaskbar = true;
             FontFamily = ReportsStyles.Ui;
             FontSize = 12.5;
-            Foreground = ReportsStyles.Text;
-            Background = ReportsStyles.Surface;
+
             UseLayoutRounding = true;
             _chrome = new WindowChrome
             {
@@ -78,7 +82,9 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
                 CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false
             };
             WindowChrome.SetWindowChrome(this, _chrome);
-            Resources.MergedDictionaries.Add(ReportsStyles.Dictionary);
+            // Styles are dynamic resources of this dictionary, so a theme change swaps them all at once.
+            _themeDictionary = ReportsStyles.DictionaryFor(_palette);
+            Resources.MergedDictionaries.Add(_themeDictionary);
             ScrollBarFadeBehavior.SetIsEnabled(this, true);
 
             // Hover reveals host details on the same caption row, without reflowing the reading area.
@@ -91,10 +97,11 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _compactButton = ModeButton(CompactIcon, DisplayMode.Compact);
             var modePanel = new StackPanel { Orientation = Orientation.Horizontal };
             modePanel.Children.Add(_wideButton);
-            modePanel.Children.Add(new Border { Width = 1, Background = ReportsStyles.BorderBrush });
+            _modesDivider = new Border { Width = 1 };
+            modePanel.Children.Add(_modesDivider);
             modePanel.Children.Add(_compactButton);
-            var modes = new Border { BorderBrush = ReportsStyles.BorderBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
-                Background = ReportsStyles.Surface, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, Child = modePanel };
+            _modes = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
+                Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, Child = modePanel };
             _minimizeButton = CaptionButton(MinimizeIcon, ReportsStyles.CaptionButtonKey, out _);
             _maximizeButton = CaptionButton(MaximizeIcon, ReportsStyles.CaptionButtonKey, out _maximizeGlyph);
             _closeButton = CaptionButton(CloseIcon, ReportsStyles.CloseButtonKey, out _);
@@ -107,8 +114,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _closeButton.Click += (s, e) => SystemCommands.CloseWindow(this);
 
             // Text size: "Aa" opens a small card (smaller / value / larger, Reset); Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel do the same.
-            _textSizeButton = new ToggleButton { Style = (Style)ReportsStyles.Dictionary[ReportsStyles.ModeButtonKey],
-                Content = new TextBlock { Text = "Aa", FontWeight = FontWeights.SemiBold, FontSize = 12 } };
+            _textSizeButton = new ToggleButton { Content = new TextBlock { Text = "Aa", FontWeight = FontWeights.SemiBold, FontSize = 12 } };
+            _textSizeButton.SetResourceReference(StyleProperty, ReportsStyles.ModeButtonKey);
             WindowChrome.SetIsHitTestVisibleInChrome(_textSizeButton, true);
             _smallerButton = TextSizeStep("\uE738", () => SetTextScale(ReportsTextScale.Smaller(_state.TextScale)));
             _largerButton = TextSizeStep("\uE710", () => SetTextScale(ReportsTextScale.Larger(_state.TextScale)));
@@ -118,18 +125,17 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             stepper.Children.Add(_smallerButton);
             stepper.Children.Add(_textSizeValue);
             stepper.Children.Add(_largerButton);
-            _resetTextSizeButton = new Button { Style = (Style)ReportsStyles.Dictionary[BimwrightStyles.ToolbarButtonKey], Margin = new Thickness(0),
-                HorizontalAlignment = HorizontalAlignment.Stretch };
+            _resetTextSizeButton = new Button { Margin = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch };
+            _resetTextSizeButton.SetResourceReference(StyleProperty, BimwrightStyles.ToolbarButtonKey);
             _resetTextSizeButton.Click += (s, e) => SetTextScale(ReportsTextScale.Default);
             _textSizeTitle = new TextBlock { FontWeight = FontWeights.SemiBold };
             var textSizePanel = new StackPanel();
             textSizePanel.Children.Add(_textSizeTitle);
             textSizePanel.Children.Add(stepper);
             textSizePanel.Children.Add(_resetTextSizeButton);
-            // Same card as the tooltips: white, light border, 6 px corners, soft shadow.
-            var textSizeCard = new Border { Margin = new Thickness(2, 2, 8, 8), Background = ReportsStyles.Surface, BorderBrush = ReportsStyles.BorderBrush,
-                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 10, 12, 12), Child = textSizePanel,
-                Effect = new DropShadowEffect { Color = Color.FromArgb(0x20, 0, 0, 0), Direction = 270, ShadowDepth = 2, BlurRadius = 10, Opacity = 0.35 } };
+            // Same card as the tooltips: surface, light border, 6 px corners, soft shadow.
+            var textSizeCard = _textSizeCard = new Border { Margin = new Thickness(2, 2, 8, 8),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 10, 12, 12), Child = textSizePanel };
             textSizeCard.KeyDown += (s, e) => { if (e.Key == Key.Escape) _textSizePopup.IsOpen = false; };
             _textSizePopup = new Popup { PlacementTarget = _textSizeButton, Placement = PlacementMode.Bottom, VerticalOffset = 4, StaysOpen = false,
                 AllowsTransparency = true, PopupAnimation = ReportMotion.Enabled ? PopupAnimation.Fade : PopupAnimation.None, Child = textSizeCard };
@@ -141,11 +147,11 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             var textSizeHost = new Grid();
             textSizeHost.Children.Add(_textSizeButton);
             textSizeHost.Children.Add(_textSizePopup);
-            var textSize = new Border { BorderBrush = ReportsStyles.BorderBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
-                Background = ReportsStyles.Surface, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, Child = textSizeHost };
+            _textSize = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
+                Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, Child = textSizeHost };
 
             var bar = new DockPanel { Height = CaptionHeight, LastChildFill = true };
-            foreach (var right in new FrameworkElement[] { _closeButton, _maximizeButton, _minimizeButton, textSize, modes })
+            foreach (var right in new FrameworkElement[] { _closeButton, _maximizeButton, _minimizeButton, _textSize, _modes })
             {
                 DockPanel.SetDock(right, Dock.Right);
                 bar.Children.Add(right);
@@ -161,8 +167,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             _caption.MouseEnter += OnCaptionMouseEnter;
             _caption.MouseLeave += OnCaptionMouseLeave;
             bar.Children.Add(_caption);
-            var titleBar = new Border { Background = ReportsStyles.Header, BorderBrush = ReportsStyles.BorderBrush,
-                BorderThickness = new Thickness(0, 0, 0, 1), Child = bar };
+            _titleBar = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Child = bar };
 
             // Status line: dot and text, tinted by tone; the hint shows when there is no status.
             _statusDot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(10, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -171,8 +176,16 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             var statusPanel = new DockPanel();
             DockPanel.SetDock(_statusDot, Dock.Left);
             statusPanel.Children.Add(_statusDot);
+            // RC-AGT-01: an imported report's entities were not found; hand re-linking to the agent.
+            _statusPromptButton = new Button
+            {
+                Command = _vm.CopyAgentPromptCommand, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed, Tag = "StatusCopyAgentPrompt"
+            };
+            DockPanel.SetDock(_statusPromptButton, Dock.Right);
+            statusPanel.Children.Add(_statusPromptButton);
             statusPanel.Children.Add(_statusText);
-            _status = new Border { Height = 26, BorderBrush = ReportsStyles.BorderBrush, BorderThickness = new Thickness(0, 1, 0, 0), Child = statusPanel };
+            _status = new Border { Height = 26, BorderThickness = new Thickness(0, 1, 0, 0), Child = statusPanel };
 
             _viewHost = new Border();
             var root = new Grid();
@@ -181,14 +194,24 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Grid.SetRow(_viewHost, 1);
             Grid.SetRow(_status, 2);
-            root.Children.Add(titleBar);
+            root.Children.Add(_titleBar);
             root.Children.Add(_viewHost);
             root.Children.Add(_status);
-            _frame = new Border { BorderBrush = ReportsStyles.BorderStrongBrush, BorderThickness = new Thickness(1), Background = ReportsStyles.Surface, Child = root };
+            _frame = new Border { BorderThickness = new Thickness(1), Child = root };
             Content = _frame;
 
+            AllowDrop = true;
+            PreviewDragEnter += OnPreviewDragOver;
+            PreviewDragOver += OnPreviewDragOver;
+            DragEnter += OnBubbleDragOver;
+            DragOver += OnBubbleDragOver;
+            PreviewDrop += OnDrop;
+
             ApplyDefaultSize(Config(_mode));
+            ApplyPaletteToChrome();
             _vm.PropertyChanged += OnViewModelChanged;
+            _vm.ShareRequested += OnShareRequested;
+            _vm.ImportRequested += OnImportRequested;
             IsVisibleChanged += OnVisibleChanged;
             Activated += OnActivated;
             StateChanged += OnFrameChanged;
@@ -201,12 +224,17 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
 
         internal DisplayMode CurrentMode => _mode;
         internal ReportsWindowState State => _state;
+        internal ReportsPalette Palette => _palette;
+        internal bool IsDarkTheme => _palette.IsDark;
         internal FrameworkElement View => _view;
         internal ToggleButton WideButton => _wideButton;
         internal ToggleButton CompactButton => _compactButton;
         internal Button MinimizeButton => _minimizeButton;
         internal Button MaximizeButton => _maximizeButton;
         internal Button CloseButton => _closeButton;
+        /// <summary>Import in the current view's list header.</summary>
+        internal Button ImportButton => (_view as ReportsWideView)?.ImportButton ?? (_view as ReportsCompactView)?.ImportButton;
+        internal Button StatusPromptButton => _statusPromptButton;
         internal TextBlock TitleText => _title;
         internal FrameworkElement CaptionArea => _caption;
         internal string HostDetailsText => AutomationProperties.GetHelpText(this);
@@ -222,6 +250,48 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         internal Button ResetTextSizeButton => _resetTextSizeButton;
         internal double ContentScale => (_viewHost.LayoutTransform as ScaleTransform)?.ScaleX ?? 1;
 
+        /// <summary>
+        /// Re-themes the open window live (toast preference "light" / "dark"): chrome, styles and the current view.
+        /// The view is rebuilt in place; selection, filter and reading position live in the view model.
+        /// </summary>
+        public void SetDarkTheme(bool isDark)
+        {
+            if (_disposed || _palette.IsDark == isDark) return;
+            (_view as ReportsCompactView)?.CaptureReadingPosition();
+            (_view as ReportsWideView)?.CaptureReadingPosition();
+            _palette = ReportsPalette.For(isDark);
+            var dictionary = ReportsStyles.DictionaryFor(_palette);
+            Resources.MergedDictionaries.Remove(_themeDictionary);
+            Resources.MergedDictionaries.Add(dictionary);
+            _themeDictionary = dictionary;
+            ApplyPaletteToChrome();
+            ShowView();
+        }
+
+        private void ApplyPaletteToChrome()
+        {
+            var p = _palette;
+            Foreground = p.Text;
+            Background = p.Surface;
+            _modesDivider.Background = p.BorderBrush;
+            _modes.BorderBrush = p.BorderBrush;
+            _modes.Background = p.Surface;
+            _textSize.BorderBrush = p.BorderBrush;
+            _textSize.Background = p.Surface;
+            _textSizeCard.Background = p.Surface;
+            _textSizeCard.BorderBrush = p.BorderBrush;
+            _textSizeCard.Effect = new DropShadowEffect { Color = p.ShadowColor, Direction = 270, ShadowDepth = 2, BlurRadius = 10, Opacity = p.ShadowOpacity };
+            _titleBar.Background = p.Header;
+            _titleBar.BorderBrush = p.BorderBrush;
+            _status.BorderBrush = p.BorderBrush;
+            _statusPromptButton.Style = (Style)ReportsStyles.DictionaryFor(p)[ReportsStyles.TextButtonKey];
+            _frame.BorderBrush = p.BorderStrongBrush;
+            _frame.Background = p.Surface;
+            SyncHostTitle();
+            SyncStatus();
+            ReportsScreen.ApplyThemeChrome(this, p.IsDark);
+        }
+
         /// <summary>Saves the state and closes for real; plain Close and Alt+F4 only hide the window.</summary>
         public void CloseForShutdown()
         {
@@ -235,6 +305,14 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             if (_disposed) return;
             _disposed = true;
             _vm.PropertyChanged -= OnViewModelChanged;
+            _vm.ShareRequested -= OnShareRequested;
+            _vm.ImportRequested -= OnImportRequested;
+            PreviewDragEnter -= OnPreviewDragOver;
+            PreviewDragOver -= OnPreviewDragOver;
+            DragEnter -= OnBubbleDragOver;
+            DragOver -= OnBubbleDragOver;
+            PreviewDrop -= OnDrop;
+            _statusPromptButton.Command = null;
             IsVisibleChanged -= OnVisibleChanged;
             Activated -= OnActivated;
             StateChanged -= OnFrameChanged;
@@ -253,6 +331,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         {
             base.OnSourceInitialized(e);
             ReportsScreen.RoundCorners(this);
+            ReportsScreen.ApplyThemeChrome(this, _palette.IsDark);
             var mode = Config(_mode);
             var saved = _state.BoundsFor(mode);
             Place(mode, saved, saved == null ? (ToastBounds?)null : Rect(saved));
@@ -279,7 +358,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
 
         private ToggleButton ModeButton(Geometry icon, DisplayMode mode)
         {
-            var button = new ToggleButton { Style = (Style)ReportsStyles.Dictionary[ReportsStyles.ModeButtonKey] };
+            var button = new ToggleButton();
+            button.SetResourceReference(StyleProperty, ReportsStyles.ModeButtonKey);
             button.Content = Glyph(icon, button, 16, 14, 1.4);
             WindowChrome.SetIsHitTestVisibleInChrome(button, true);
             button.Click += (s, e) =>
@@ -292,7 +372,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
 
         private static Button CaptionButton(Geometry icon, string styleKey, out Path glyph)
         {
-            var button = new Button { Style = (Style)ReportsStyles.Dictionary[styleKey], VerticalAlignment = VerticalAlignment.Top };
+            var button = new Button { VerticalAlignment = VerticalAlignment.Top };
+            button.SetResourceReference(StyleProperty, styleKey);
             var box = Glyph(icon, button, 10, 10, 1.1);
             glyph = (Path)((Canvas)box.Child).Children[0];
             button.Content = box;
@@ -323,13 +404,15 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             Describe(_largerButton, L.T("reports.textSize.larger"));
             _textSizeTitle.Text = L.T("reports.textSize.title");
             _resetTextSizeButton.Content = L.T("reports.textSize.reset");
+            _statusPromptButton.Content = L.T("reports.agent.copyPrompt");
             SyncMaximizeButton();
             SyncTextScale();
         }
 
         private static Button TextSizeStep(string glyph, Action step)
         {
-            var button = new Button { Style = (Style)ReportsStyles.Dictionary[BimwrightStyles.IconButtonKey], Content = glyph, Margin = new Thickness(0) };
+            var button = new Button { Content = glyph, Margin = new Thickness(0) };
+            button.SetResourceReference(StyleProperty, BimwrightStyles.IconButtonKey);
             button.Click += (s, e) => step();
             return button;
         }
@@ -400,8 +483,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         {
             (_view as IDisposable)?.Dispose();
             _view = _mode == DisplayMode.Compact
-                ? (FrameworkElement)new ReportsCompactView(_vm)
-                : new ReportsWideView(_vm);
+                ? (FrameworkElement)new ReportsCompactView(_vm, _palette)
+                : new ReportsWideView(_vm, _palette);
             _viewHost.Child = _view;
         }
 
@@ -426,8 +509,8 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             AutomationProperties.SetHelpText(_caption, details);
             _title.FontSize = _captionHovered ? 10.5 : 12.5;
             _title.Inlines.Clear();
-            _title.Inlines.Add(new System.Windows.Documents.Run(BrandAssets.WordmarkLeft) { Foreground = ReportAssets.Navy });
-            _title.Inlines.Add(new System.Windows.Documents.Run(BrandAssets.WordmarkRight) { Foreground = ReportAssets.Green });
+            _title.Inlines.Add(new System.Windows.Documents.Run(BrandAssets.WordmarkLeft) { Foreground = _palette.BrandBim });
+            _title.Inlines.Add(new System.Windows.Documents.Run(BrandAssets.WordmarkRight) { Foreground = _palette.BrandWright });
             var suffix = " - " + feature;
             if (_captionHovered)
             {
@@ -484,20 +567,78 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
         private void SyncStatus()
         {
             var hint = string.IsNullOrEmpty(_vm.StatusText);
-            var colors = ReportsStyles.Status(hint ? ReportStatusTone.Neutral : _vm.StatusTone);
+            var colors = ReportsStyles.Status(hint ? ReportStatusTone.Neutral : _vm.StatusTone, _palette);
             var text = hint ? L.T("reports.status.hint") : _vm.StatusText;
             _status.Background = colors.Background;
             _statusDot.Fill = colors.Dot;
             _statusText.Foreground = colors.Text;
             _statusText.Text = text;
             _statusText.ToolTip = text;
+            _statusPromptButton.Visibility = !hint && _vm.StatusOffersAgentPrompt ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>Opens the Share dialog for the selected report (RC-UI-01).</summary>
+        private void OnShareRequested(object sender, EventArgs e)
+        {
+            if (_disposed || _vm.SelectedReport == null) return;
+            var dialog = CreateShareDialog();
+            dialog.Owner = this;
+            dialog.ShowDialog();
+        }
+
+        internal ReportShareDialog CreateShareDialog() => new ReportShareDialog(_vm, _palette);
+
+        private void OnImportRequested(object sender, EventArgs e)
+        {
+            if (_disposed) return;
+            var open = new Microsoft.Win32.OpenFileDialog
+            {
+                Multiselect = true,
+                Filter = L.T("reports.share.fileType") + " (*.bwreport)|*.bwreport"
+            };
+            if (open.ShowDialog(this) == true) _ = _vm.ImportAsync(open.FileNames);
+        }
+
+        private static bool HasFileDrop(DragEventArgs e)
+        {
+            if (e.Data == null) return false;
+            try { return e.Data.GetDataPresent(DataFormats.FileDrop); }
+            catch (System.Runtime.InteropServices.ExternalException) { return false; }
+        }
+
+        private static void OnPreviewDragOver(object sender, DragEventArgs e)
+        {
+            // Only intercept file drops during tunneling so non-file drags (e.g. text into a future input) still reach children.
+            if (!HasFileDrop(e)) return;
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+
+        private static void OnBubbleDragOver(object sender, DragEventArgs e)
+        {
+            if (HasFileDrop(e)) return;
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        /// <summary>Dropped files are imported like the Import button's; the view model reads at most 20 (RC-UI-02).</summary>
+        private void OnDrop(object sender, DragEventArgs e)
+        {
+            if (_disposed || e.Data == null) return;
+            string[] files = null;
+            try { files = e.Data.GetData(DataFormats.FileDrop) as string[]; }
+            catch (System.Runtime.InteropServices.ExternalException) { }
+            if (files == null || files.Length == 0) return;
+            e.Handled = true;
+            _ = _vm.ImportAsync(files);
         }
 
         private void OnViewModelChanged(object sender, PropertyChangedEventArgs e)
         {
             if (_disposed) return;
             if (e.PropertyName == nameof(ReportsViewModel.Mode)) SwitchMode(_vm.Mode);
-            else if (e.PropertyName == nameof(ReportsViewModel.StatusText) || e.PropertyName == nameof(ReportsViewModel.StatusTone)) SyncStatus();
+            else if (e.PropertyName == nameof(ReportsViewModel.StatusText) || e.PropertyName == nameof(ReportsViewModel.StatusTone)
+                || e.PropertyName == nameof(ReportsViewModel.StatusOffersAgentPrompt) || e.PropertyName == nameof(ReportsViewModel.StatusSequence)) SyncStatus();
             else if (e.PropertyName == nameof(ReportsViewModel.HostStatus)) SyncHostTitle();
         }
 
@@ -597,6 +738,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
             {
                 _captionHovered = false;
                 SyncHostTitle();
+                _vm.SetWindowVisible(false);
             }
             if (_disposed || !IsVisible) return;
             if (_placed && WindowState == WindowState.Normal)
@@ -606,7 +748,7 @@ namespace Bimwright.Dwg.Plugin.Reports.Views
                 var current = CurrentBounds();
                 Place(mode, current, current == null ? (ToastBounds?)null : Rect(current));
             }
-            _ = _vm.RefreshAsync();
+            _vm.SetWindowVisible(true);
         }
 
         private void OnActivated(object sender, EventArgs e) { if (!_disposed) _vm.RefreshDates(); }

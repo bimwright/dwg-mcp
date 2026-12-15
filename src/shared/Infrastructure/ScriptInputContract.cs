@@ -13,7 +13,7 @@ namespace Bimwright.Dwg.Plugin
         public const int MaxDataBytes = 512 * 1024;
 
         public static bool IsEnhanced(JToken parameters)
-            => parameters is JObject obj && new[] { "data", "data_json", "compile_only", "script_inputs_version", "result_contract" }.Any(k => obj.Property(k) != null);
+            => parameters is JObject obj && new[] { "data", "data_json", "compile_only", "script_inputs_version", "result_contract", "modules", "resolved_modules", "script_modules_version" }.Any(k => obj.Property(k) != null);
 
         public static bool RequiresDirectCall(string command, JToken parameters)
             => string.Equals(command, "send_code", StringComparison.OrdinalIgnoreCase) && IsEnhanced(parameters);

@@ -11,9 +11,9 @@
 
 Every tool except `dwg_send_code` declares explicit `ReadOnly`, `Destructive`, `Idempotent`, and `OpenWorld` hints. A tool that deletes or overwrites existing drawing data is marked destructive even when AutoCAD UNDO can restore the change.
 
-- Full mode (`--toolsets all`): **79 tools**.
-- Default read-only mode (`--read-only`): **24 tools**.
-- Full read-only mode (`--toolsets all --read-only`): **30 read-only tools** listed below.
+- Full mode (`--toolsets all`): **84 tools**.
+- Default read-only mode (`--read-only`): **25 tools**.
+- Full read-only mode (`--toolsets all --read-only`): **31 read-only tools** listed below.
 
 Use exact rules for the tools you intend to allow. Avoid broad `mcp__dwg-mcp__*` wildcards because they also permit drawing/file writes and arbitrary C# execution. `dwg_send_code` carries no annotations and is intentionally excluded from this read-only allowlist; any persistent approval must be an explicit user choice in your MCP client.
 
@@ -40,6 +40,7 @@ mcp__dwg-mcp__dwg_list_available_targets
 mcp__dwg-mcp__dwg_list_bake_suggestions
 mcp__dwg-mcp__dwg_list_baked_tools
 mcp__dwg-mcp__dwg_list_blocks
+mcp__dwg-mcp__dwg_list_code_modules
 mcp__dwg-mcp__dwg_list_layers
 mcp__dwg-mcp__dwg_list_open_documents
 mcp__dwg-mcp__dwg_list_recent_drawings
@@ -69,6 +70,21 @@ mcp__dwg-mcp__dwg_zoom_window
 - **`compile_only=true`:** Compiles without executing statements or emitting stdout, returning up to 20 compiler diagnostics (`line`, `column`, `code`, `message`, `severity`).
 - **`result_contract="task_v1"`:** Scripts return `McpTaskResult.Pass(value)` or `McpTaskResult.Fail(code, message, details)`. Inspect `ok` and `_task.status`.
 - **Constraints:** `async`/`await` and `#load` are rejected before execution; keep AutoCAD API calls on the calling thread; return JSON-safe DTOs (AutoCAD/COM objects are rejected). Cooperative 30-second cancellation applies. Input `data` values are omitted from call logs and shown only as length/hash metadata in session History.
+
+### Code Modules
+
+Reusable C# helpers are saved with `dwg_save_code_module`, listed with `dwg_list_code_modules` and removed with `dwg_delete_code_module`. They are stored in `%LOCALAPPDATA%\Bimwright\dwg-mcp\modules\modules.json` (atomic file swap; storage that fails integrity validation is refused, never reset) and used with `dwg_send_code(modules=[...])`.
+
+- **Same trust as `dwg_send_code`:** a module is full-trust C#. `dwg_save_code_module` and `dwg_delete_code_module` disappear with `dwg_send_code` (`--disable-send-code`, `--read-only`). `dwg_list_code_modules` only reads local storage and stays available, including under `--read-only`. `MCPDISABLECODE` blocks module scripts in AutoCAD like any other script. Modules never run LISP: `dwg_run_lisp` stays blocked.
+- **Save:** the module and its `requires` are compiled on the pinned AutoCAD with `compile_only` (an active drawing is required, nothing runs) before anything is written. Modules hold declarations only (types, delegates, methods); top-level statements, fields, `async`, `#load`, `#r` and `#line` are refused. Source with credential-like values is refused with `SCRIPT_SOURCE_NOT_STORABLE`; pass secrets as `data` at run time.
+- **`expected_hash` (optional):** pass the `hash` from `dwg_list_code_modules` to replace or delete only that revision; a mismatch returns `MODULE_CONFLICT` and changes nothing. Without it, save creates or replaces and delete removes the current module. `MODULE_IN_USE` refuses deleting a module another module requires.
+- **Limits:** 64 KiB per module, 32 resolved modules, 256 KiB resolved source, dependency depth 16, names `^[a-z][a-z0-9_]{0,63}$`.
+- **Run:** the gateway resolves `modules` and their dependencies and sends them with the script; the plug-in checks every revision hash and compiles script and modules together, also with `compile_only`. A plug-in that has not confirmed module support is refused with `SCRIPT_MODULES_UNSUPPORTED` before anything is sent. Errors name `module:<name>` and the module's own line.
+- **Logs:** the opt-in call log keeps module names, hashes and the source length and SHA-256, never the source.
+
+### User Skills
+
+`dwg_save_skill` and `dwg_delete_skill` save and remove Markdown workflow skills in `%LOCALAPPDATA%\Bimwright\dwg-mcp\skills\<name>\SKILL.md`. A saved skill is served at once after the bundled skills in MCP `skills/list`, `resources/list` and `dwg_get_workflow`, starting with a notice that it is user-saved guidance that changes no safety rule, and leaves them when deleted. Bundled skills cannot be overwritten or deleted. Limits: 96 KiB per skill, 500-character description, 50 skills. Paths with a symlink, junction or reparse point (also in a parent folder) are refused. Both tools are removed under `--read-only`. Skills are plain text: keep credentials out of them; the opt-in call log keeps the content length and SHA-256 only and masks secret-looking text in the other arguments.
 
 ## AutoLISP Refusal and Static Triage
 

@@ -10,13 +10,14 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         public ActivitySnapshot(long cardId, bool isStatus, int succeeded, int failed, int images,
             string title, string body, bool latestSuccess, bool hasFailure,
             Func<ActivityStatusText> statusTextProvider = null, string imagePath = null,
-            IReadOnlyList<ToastActivityEntry> recentEntries = null)
+            IReadOnlyList<ToastActivityEntry> recentEntries = null, int reports = 0)
         {
             CardId = cardId;
             IsStatus = isStatus;
             Succeeded = succeeded;
             Failed = failed;
             Images = images;
+            Reports = reports;
             Title = title;
             Body = body;
             LatestSuccess = latestSuccess;
@@ -33,6 +34,8 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         public int Succeeded { get; }
         public int Failed { get; }
         public int Images { get; }
+        /// <summary>Saved agent reports on this card; each is also counted in <see cref="Succeeded"/>.</summary>
+        public int Reports { get; }
         /// <summary>Activity card: the latest tool. Status card: the status title.</summary>
         public string Title { get; }
         /// <summary>Activity card: the latest result's body. Status card: the status line.</summary>
@@ -112,6 +115,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         private int _succeeded;
         private int _failed;
         private int _images;
+        private int _reports;
         private string _title;
         private string _body;
         private string _imagePath;
@@ -148,16 +152,30 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             get { lock (_gate) return _phase == Phase.Pending; }
         }
 
-        /// <summary>Id of the current or last card; a click on the card reports the same id.</summary>
-        public long CurrentCardId
+        /// <summary>True while any card (activity or status) is currently visible.</summary>
+        public bool HasVisibleCard
         {
-            get { lock (_gate) return _cardId; }
+            get { lock (_gate) return _phase == Phase.Visible; }
         }
 
-        public bool RecordResult(string title, string body, bool success, string imagePath, bool frameUsable,
-            long? durationMs = null)
+        /// <summary>True while a status card is currently visible.</summary>
+        public bool IsShowingStatus
         {
-            var entry = new ToastActivityEntry(title, body, success, durationMs, _wallClock());
+            get { lock (_gate) return _phase == Phase.Visible && _isStatus; }
+        }
+
+        /// <param name="reportId">The saved agent report this result created (its row opens it).</param>
+        public bool RecordResult(string title, string body, bool success, string imagePath, bool frameUsable,
+            long? durationMs = null, string reportId = null)
+            => RecordResultCore(title, body, success, imagePath, !string.IsNullOrEmpty(imagePath), frameUsable,
+                durationMs, reportId);
+
+        /// <param name="isCapture">Counts a successful result as a capture (its Capture counter and filter row).</param>
+        private bool RecordResultCore(string title, string body, bool success, string imagePath, bool isCapture,
+            bool frameUsable, long? durationMs, string reportId)
+        {
+            var entry = new ToastActivityEntry(title, body, success, durationMs, _wallClock(),
+                isCapture: isCapture, reportId: reportId);
             lock (_gate)
             {
                 var activityOpen = !_isStatus && (_phase == Phase.Visible || _phase == Phase.Pending);
@@ -169,8 +187,10 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 if (success)
                 {
                     _succeeded++;
-                    if (!string.IsNullOrEmpty(imagePath))
+                    if (entry.IsCapture)
                         _images++;
+                    if (entry.IsReport)
+                        _reports++;
                 }
                 else
                 {
@@ -212,6 +232,35 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 _latestSuccess = true;
                 Rearm();
                 return RequestRender();
+            }
+        }
+
+        /// <summary>Updates an already-visible status card in place (same CardId) and re-arms its timer.</summary>
+        public bool UpdateVisibleStatus(string title, string body, int seconds,
+            Func<ActivityStatusText> statusTextProvider = null)
+        {
+            lock (_gate)
+            {
+                if (_phase != Phase.Visible || !_isStatus)
+                    return false;
+                _statusSeconds = seconds > 0 ? seconds : DefaultIdleSeconds;
+                _title = title;
+                _body = body;
+                _statusTextProvider = statusTextProvider;
+                _latestSuccess = true;
+                Rearm();
+                return RequestRender();
+            }
+        }
+
+        /// <summary>Keeps an already-visible card open while the user adjusts live visual settings.</summary>
+        public void RearmVisible()
+        {
+            lock (_gate)
+            {
+                if (_phase != Phase.Visible)
+                    return;
+                Rearm();
             }
         }
 
@@ -366,6 +415,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             _succeeded = 0;
             _failed = 0;
             _images = 0;
+            _reports = 0;
             _recentEntries.Clear();
             _title = null;
             _body = null;
@@ -437,6 +487,6 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
 
         private ActivitySnapshot Snapshot() => new ActivitySnapshot(
             _cardId, _isStatus, _succeeded, _failed, _images, _title, _body, _latestSuccess, _hasFailure,
-            _statusTextProvider, _imagePath, _recentEntries.Snapshot());
+            _statusTextProvider, _imagePath, _recentEntries.Snapshot(), _reports);
     }
 }

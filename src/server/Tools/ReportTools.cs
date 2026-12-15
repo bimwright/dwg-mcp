@@ -27,15 +27,10 @@ namespace Bimwright.Dwg.Server.Tools
         internal static readonly string GatewaySession = Guid.NewGuid().ToString("N");
 
         [McpServerTool(Name = "dwg_report_task_result", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false), Description(
-            "Report the finished task to the AutoCAD user in the Reports window. Call it once when a job that worked in AutoCAD is verified, has failed or was cancelled: " +
-            "it changed entities, or it found entities the user should check. Not for a quick answer in chat or a job that stopped before changing anything; never after each tool. " +
-            "task_id is unique per job (1-80; resending from the same gateway to the same AutoCAD replaces that report); outcome completed|failed|cancelled; summary one line (1-120); " +
-            "body optional Markdown subset (headings, lists, **bold**, *italic*, `code`, fenced code blocks, pipe tables, --- rules; underscores are literal), max 32 KiB UTF-8. " +
-            "Link entities as [label](dwg:<handle>[,<handle>...][?doc=<document_id>]) with hexadecimal handles from other dwg_ tools. " +
-            "Without doc a link targets the active drawing; use doc=<_target.document_id> for another open drawing. " +
-            "The response lists unresolved links (bad_syntax, limit_exceeded, no_document, document_not_open, entity_not_found): fix them and resend with the same task_id. " +
-            "Optional call_ids lists up to 100 distinct _history.call_id values from this gateway and AutoCAD process. Omit on resend to keep references; send [] to clear them. " +
-            "Saved as a local file only; does not change any drawing and works without an open drawing when there are no links.")]
+            "Report a finished AutoCAD task in the Reports window. Call once after verifying completion/failure/cancellation when entities changed or need review; never per tool or for chat-only answers. " +
+            "task_id (1-80; resending from the same gateway/AutoCAD replaces it), outcome (completed|failed|cancelled), summary (1 line, 1-120), body (optional Markdown: headings/lists/**bold**/*italic*/`code`/blocks/tables/---; literal underscores; max 32 KiB UTF-8). " +
+            "Link entities: [label](dwg:<handle>[,<handle>...][?doc=<document_id>]) with hex handles (doc=<_target.document_id> for other open drawings). Fix unresolved links and resend. " +
+            "Optional call_ids: up to 100 distinct _history.call_id values (omit on resend to keep; [] clears). Local file only; does not change drawings.")]
         public static Task<string> ReportTaskResult(string task_id, string outcome, string summary, string body = null, string[] call_ids = null)
         {
             var error = ReportLimits.Validate(task_id, outcome, summary, body);

@@ -123,8 +123,9 @@ namespace Bimwright.Dwg.Plugin.Reports.Binding
             };
 
         // SecretMasker writes "[REDACTED]"; followed by "(" it would read as link markup the agent never wrote.
-        private static string MaskBody(string body)
+        internal static string MaskBody(string body)
         {
+            if (body == null) return null;
             return SecretMasker.Mask(body).Replace("[REDACTED](", @"\[REDACTED\](");
         }
 
@@ -139,7 +140,14 @@ namespace Bimwright.Dwg.Plugin.Reports.Binding
             if (references.TryGetValue(document.Token, out var reference)) return reference;
             reference = "d" + report.Documents.Count.ToString(CultureInfo.InvariantCulture);
             references.Add(document.Token, reference);
-            report.Documents.Add(new ReportDocument { Ref = reference, Token = document.Token, Title = document.Title, Path = document.Path });
+            report.Documents.Add(new ReportDocument
+            {
+                Ref = reference,
+                Token = document.Token,
+                Title = document.Title,
+                Path = document.Path,
+                MatchName = string.IsNullOrWhiteSpace(document.MatchName) ? ReportMatchName.ForDrawing(document.Title, document.Path) : document.MatchName
+            });
             return reference;
         }
     }

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.6.0 — 2026-12-15
 
 ### Installer (BW-INSTALL-001)
 
@@ -21,6 +21,16 @@
 - The installer recognises a running server after its folder was moved, and an old server copy that runs as `Bimwright.Dwg.Server.exe` (the name before the rename): `-Inspect` reports it running and `-PruneOldServers` keeps it. This also works on Windows PowerShell 5.1 when `%TEMP%` holds letters the ANSI code page cannot write (for example a Vietnamese user name on an English Windows): the installer builds its process lookup in memory instead of compiling it with `Add-Type`.
 - New `tests/installer/InstallerContract.Tests.ps1` runs the installer as a real process in an isolated profile on Windows PowerShell 5.1 and PowerShell 7.
 
+### Reports window
+
+- The Reports window does less work on a large report folder. A reload reads only reports that are new or changed since the last load. A report file over 8 MiB is skipped. A hidden window no longer reloads on every new report; it reloads once when shown again. Deleting a report no longer blocks AutoCAD while the file is removed. A reload no longer waits forever when AutoCAD shuts down during it.
+- Clicking a `dwg:` link now keeps your zoom: AutoCAD centers the view on the linked entities and selects them, and zooms out only when they do not fit on screen. Before, every click zoomed to the entities plus a 10 % margin, so a small entity filled the screen and you had to zoom back out by hand. The size is measured in the view's own axes, so a twisted view or rotated UCS also keeps the entities on screen. Set `"reportLinkZoom": "fit"` in `settings.json` for the old behavior.
+
+### Report sharing
+
+- The Reports window can **Share** a report as a `.bwreport` file (sender, optional note) and **Import** such files, by button or drag and drop: up to 20 files at a time, 2 MiB each. Shared files leave out session tokens, local file paths and call references, keep only `acad_year` in `source`, and re-mask summary, body, sender and note. A file from another bimwright product, a newer format, or one that fails the report limits is refused and changes nothing. Imported reports live under `reports\imported\` (at most 200), show who shared them, match the open drawing by normalized filename, verify the recorded AutoCAD entity type before selecting/zooming, and are never read by `dwg_get_report_history`. When a link falls back from an open document token to matching by path or filename (for both local and imported reports), `AcadEntityNavigator` checks the active drawing first before scanning other open tabs.
+- New bundled read-only skill `dwg-rebind-shared-report` (prompt `dwg_rebind_shared_report`, workflow `rebind_shared_report`). It re-links an imported report whose links do not reach the open drawing: it treats the file as untrusted data, locates matching entities with read-only tools, confirms matches with the user, and writes a new local report without modifying the drawing. The Reports window's **Copy prompt for agent** hands it the imported file path. `skills/list` and `dwg_get_workflow` now list four bundled workflows.
+
 ### MCP 2026-07-28 (SDK, Tasks, Skills)
 
 - Update `ModelContextProtocol` from `1.4.2` to `2.4.1`. The server now negotiates MCP `2026-07-28` (`server/discover`) while still accepting older clients (`initialize`), and refreshes per-request client identity via `AsyncLocal` (`SDK-CLIENT-NAME`).
@@ -28,9 +38,27 @@
 - Add bundled MCP Skills (`ModelContextProtocol.Extensions.Skills` `2.4.1`, SEP-2640) backed by a single-source `WorkflowCatalog` (`dwg-translate-text`, `dwg-review-large-drawing`, `dwg-safe-edit`), keep `dwg_translate_text` and `dwg_review_large_drawing` prompts as thin wrappers, and add read-only `dwg_get_workflow` (`meta` toolset; 55 tools default / 79 with `--toolsets all`, 24 default read-only / 30 with `--toolsets all --read-only`).
 - Add bounded passive MCP feature logging (`[McpSession]`, `[Prompts]`, `[Skills]`, `[Workflows]`, `[Tasks]`) via `DiagnosticLog` to `dwg-mcp.log` (never creates `*.jsonl` call logs when `--disable-call-log` is set).
 - The server instructions and the READMEs link the feedback page (https://bimwright.dev/feedback). The link is descriptive only; nothing is sent.
+- Tighten eager startup tool descriptions (`dwg_list_available_targets`, `dwg_switch_target`, `dwg_health`) and move `dwg_report_task_result` to lazy loading (`alwaysLoad` off) with automated byte-budget tests (`<= 1,200 B` per eager tool, `<= 2,800 B` total eager metadata) so multi-gateway clients with tight startup budgets never evict startup tools.
 
-### Toast
+### Code Modules and user skills (Q9)
 
+- Add Code Modules, ported from rvt-mcp: `dwg_save_code_module`, `dwg_list_code_modules`, `dwg_delete_code_module` and a `modules` parameter on `dwg_send_code`. A module is a reusable C# helper (types, delegates and methods only) saved in `%LOCALAPPDATA%\Bimwright\dwg-mcp\modules\` after a compile-only check on the pinned AutoCAD (an active drawing is required; nothing runs). `dwg_send_code(modules=[...])` sends the saved modules and their `requires` with the script, and AutoCAD compiles them together, also with `compile_only`; errors name `module:<name>` and its line. Limits: 64 KiB per module, 32 resolved modules, 256 KiB in all, dependency depth 16. `expected_hash` on save and delete is optional: pass the `hash` from `dwg_list_code_modules` to change only that revision (`MODULE_CONFLICT` otherwise, nothing changes). Module source with credential-like values is refused (`SCRIPT_SOURCE_NOT_STORABLE`); the call log keeps the source length and SHA-256 only.
+- `dwg_save_code_module` and `dwg_delete_code_module` are removed with `dwg_send_code` (`--disable-send-code`, `--read-only`); `dwg_list_code_modules` reads local storage only and stays available, also under `--read-only`. Modules never run LISP.
+- Gateway and plugin must be updated together for modules: the gateway checks `script_modules_version` on plugin health and refuses an older plugin with `SCRIPT_MODULES_UNSUPPORTED` and `isError=true` before sending the script. Scripts without modules are unchanged.
+- Add user skills, ported from rvt-mcp: `dwg_save_skill` and `dwg_delete_skill` save and remove Markdown procedures in `%LOCALAPPDATA%\Bimwright\dwg-mcp\skills\<name>\SKILL.md`. A saved skill appears at once after the bundled skills in MCP `skills/list`, `resources/list` and `dwg_get_workflow` (marked as user-saved guidance) and leaves them when deleted. Bundled skills cannot be overwritten or deleted; 96 KiB per skill, 50 skills; symlinks and junctions are refused. Both tools are removed under `--read-only`.
+- Tool count: 84 (60 at bare default startup); `--read-only` exposes 25 by default and 31 with `--toolsets all`.
+- Reject raw prefixed provider tokens (`AKIA`/`ASIA` AWS access keys, `gh[pousr]_`/`github_pat_` GitHub tokens, and PEM private key headers) in code-module persistence checks and `SecretMasker`, and harden `ToastContentBuilder` generic JSON field reads so a non-string `message` does not discard a valid string `summary`.
+
+### Toast & Appearance
+
+- Redesign the activity toast with Optical Glass and a 1-row Dynamic Island resting capsule. A deliberate hover expands it to the identity line, a 4-column counter dock (success, failed, capture, report; click a counter to show only those calls), the recent activity list, and a footer with **Pause for today** and a Settings gear that opens `MCPSETTINGS` on its Toast tab. Ported from rvt-mcp.
+- Show a brief compact host-identity intro (`dwg-mcp <year>`, without agent or PID) on the resting 1-row capsule whenever a new activity card opens, then roll it upward into the latest tool name (skipped on status cards and reduced motion, cancelled immediately on hover or drag); update the left status orb to reflect the latest call's outcome (`✓` emerald vs `✕` crimson) while the red failed counter keeps the card's total failure count.
+- **Behavior change:** a click on the card no longer opens History or a report. A report row in the expanded card opens that report in the Reports window, and the card stays open (only × or the idle time closes it); History stays on `MCPHISTORY` and Settings. A card with an agent report no longer stays 30 s longer: it closes after the normal idle time.
+- Fix the expanded toast not collapsing when the pointer leaves: a `MouseLeave` read at the same pixel as the last `MouseMove` is no longer ignored, the 24 DIP shadow margin no longer counts as the card, and the card collapses on the next tick when Windows misses `WM_MOUSELEAVE`.
+- Add **Glass opacity** (`toastOpacity`, 70–100 % in 2 % steps, default 80 %) and **Appearance** Light/Dark (`toastTheme`, default `"light"`, optional `"dark"`) to `MCPSETTINGS` → Toast, saved in `settings.json`. Both preview live on the card; the theme saves at once, the opacity when you release the slider. The appearance also themes the Reports window, live if it is open; a saved `"auto"` reads as `"light"`. A failed save shows under the control and the new value stays for this session.
+- **Behavior change:** the card can be dragged by default (`toastDragEnabled` is on unless `settings.json` sets it to `false`). Dragging is steadier: a drag is committed when the mouse capture is lost or the button-up is missed, the card is not replaced, parked or resized while you drag, hover timers stop when a drag starts, a bottom-anchored card no longer jumps when dragged down after a hover, and dropping it with a thumbnail open keeps its resting height. A dragged position is saved off the UI thread; a failed save shows in open Settings.
+- Drag across monitors with different DPI: the card moves in physical pixels, stays on a secondary or negative-coordinate monitor, and comes back onto a remaining monitor when one is unplugged.
+- Capture thumbnails sit in a taller 156 DIP slot with a centred, hairline-bordered frame (decoded at 480 px), so 16:9, 4:3 and portrait captures show without dark side bars or cropping; the card is 324 DIP wide.
 - A card that slides to another corner now always stops in its place. When the last frames of the slide were not drawn (for example while AutoCAD was busy), the card stayed where the last drawn frame left it until the next update moved it. Same fix as bimwright/rvt-mcp#136.
 
 ### Batch
@@ -68,6 +96,7 @@
 - Fix a result not being saved to the `outputs` folder (`storage_unavailable`) while an old output file was open in another program: a file over 7 days old, or over a cap and older than 36 hours, that cannot be deleted now is skipped and removed by a later save, and the new file is saved.
 - Fix a result not being saved to the `outputs` folder (`storage_unavailable`) when a leftover temporary file was read-only, denied deletion, or held with a lock violation (antivirus or the indexer): such a file is now left for a later save to remove. Other errors, such as a missing folder or a full disk, still report `storage_unavailable`.
 - `dwg_send_code`, `dwg_batch_execute` and `AGENTS.md` now say that output files are kept at least 36 hours and at most 7 days (they said only "7 days").
+- Redact credentials (`sk-...`, `Bearer ...`, `api_key`/`password`/`token`/`secret` assignments and JSON fields), `http://`/`https://` URLs, Windows and UNC paths, and `.dwg`/`.dxf`/`.dwt`/`.dws` filenames from `title`, `description`, and `PayloadJson` in `dwg_create_bake_issue_draft` output while keeping suggestion metadata (`id`, `source`, `score`, `tool` name, and JSON keys) intact.
 
 ## 2.5.3 — 2026-12-09
 
