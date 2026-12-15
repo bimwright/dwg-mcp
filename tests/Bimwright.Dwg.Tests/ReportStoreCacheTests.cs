@@ -106,5 +106,34 @@ namespace Bimwright.Dwg.Tests
             store.Save(new AgentReport { TaskId = "same", Outcome = "completed", Summary = "Bravo" });
             Assert.Equal("Bravo", Assert.Single(store.LoadNewest()).Summary);
         }
+
+        [Fact]
+        public void Delete_evicts_task_map_so_resaving_same_task_creates_fresh_report()
+        {
+            var store = new ReportStore(_dir);
+            var session = Guid.NewGuid().ToString("N");
+            var first = store.Save(new AgentReport
+            {
+                TaskId = "repeat-task",
+                Outcome = "completed",
+                Summary = "first",
+                Source = new ReportSource { ClientSession = session }
+            });
+            Assert.Single(store.LoadNewest());
+
+            store.Delete(first.ReportId);
+            Assert.Empty(store.LoadNewest());
+
+            var second = store.Save(new AgentReport
+            {
+                TaskId = "repeat-task",
+                Outcome = "completed",
+                Summary = "second",
+                Source = new ReportSource { ClientSession = session }
+            });
+            Assert.False(second.Replaced);
+            Assert.NotEqual(first.ReportId, second.ReportId);
+            Assert.Equal("second", Assert.Single(store.LoadNewest()).Summary);
+        }
     }
 }
