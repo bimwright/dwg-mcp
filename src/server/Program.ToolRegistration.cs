@@ -10,7 +10,8 @@ namespace Bimwright.Dwg.Server
 {
     public partial class Program
     {
-        // TOOL-ALWAYSLOAD (BW-MCP-UPGRADE-001): startup and report tools preload even under Tool Search; never send_code.
+        // TOOL-ALWAYSLOAD (BW-MCP-UPGRADE-001 / TOOL-ALWAYSLOAD-BUDGET): only the 3 startup tools preload;
+        // dwg_report_task_result and dwg_send_code stay lazy.
         internal const string AlwaysLoadMetadataKey = "anthropic/alwaysLoad";
         internal const string AntigravityAlwaysLoadMetadataKey = "antigravity/alwaysLoad";
         internal static readonly string[] AlwaysLoadToolNames =
@@ -18,7 +19,6 @@ namespace Bimwright.Dwg.Server
             "dwg_health",
             "dwg_list_available_targets",
             "dwg_switch_target",
-            "dwg_report_task_result",
         };
 
         internal static readonly (string[] Toolsets, Type ToolType, bool ExcludeWhenReadOnly,

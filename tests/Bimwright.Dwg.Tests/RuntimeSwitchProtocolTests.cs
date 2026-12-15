@@ -108,7 +108,7 @@ namespace Bimwright.Dwg.Tests
                 });
                 // TOOL-ALWAYSLOAD: test the public contract independently of the registration allowlist.
                 var alwaysLoadKeys = new[] { "anthropic/alwaysLoad", "antigravity/alwaysLoad" };
-                var expectedAlwaysLoad = new[] { "dwg_health", "dwg_list_available_targets", "dwg_report_task_result", "dwg_switch_target" }
+                var expectedAlwaysLoad = new[] { "dwg_health", "dwg_list_available_targets", "dwg_switch_target" }
                     .Where(names.Contains).ToArray();
                 foreach (var alwaysLoadKey in alwaysLoadKeys)
                 {
@@ -119,6 +119,10 @@ namespace Bimwright.Dwg.Tests
                         .ToArray();
                     Assert.Equal(expectedAlwaysLoad, actualAlwaysLoad);
                 }
+                var reportTool = wireTools.FirstOrDefault(t => t.Value<string>("name") == "dwg_report_task_result");
+                if (reportTool != null)
+                    foreach (var alwaysLoadKey in alwaysLoadKeys)
+                        Assert.Null(reportTool["_meta"]?[alwaysLoadKey]);
                 var healthTool = wireTools.FirstOrDefault(t => t.Value<string>("name") == "dwg_health");
                 if (healthTool != null)
                     Assert.NotNull(healthTool["_meta"]?[HealthRuntimeInfo.ClientRuntimeMetadataKey]);
@@ -273,7 +277,7 @@ namespace Bimwright.Dwg.Tests
                 var namesAgain = ((JArray)listedAgain["result"]["tools"]).Select(t => t.Value<string>("name")).ToArray();
                 Assert.Equal(names, namesAgain);
 
-                var expectedAlwaysLoad = new[] { "dwg_health", "dwg_list_available_targets", "dwg_report_task_result", "dwg_switch_target" }
+                var expectedAlwaysLoad = new[] { "dwg_health", "dwg_list_available_targets", "dwg_switch_target" }
                     .Where(names.Contains).ToArray();
                 foreach (var alwaysLoadKey in new[] { "anthropic/alwaysLoad", "antigravity/alwaysLoad" })
                 {
