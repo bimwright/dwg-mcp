@@ -188,6 +188,64 @@ namespace Bimwright.Dwg.Tests
         }
 
         [Fact]
+        public void Input_inspector_matches_camelCase_schema_against_snake_case_wire_params_without_extra_keys()
+        {
+            const string schema = @"{
+                ""type"": ""object"",
+                ""properties"": {
+                    ""entityIds"": { ""type"": ""array"", ""items"": { ""type"": ""string"" } },
+                    ""targetLang"": { ""type"": ""string"" },
+                    ""includeGeometry"": { ""type"": ""boolean"", ""default"": false },
+                    ""groupingStrength"": { ""type"": ""string"", ""default"": ""normal"" },
+                    ""applyUnicodeStyle"": { ""type"": ""boolean"", ""default"": false },
+                    ""finalScale"": { ""type"": ""number"", ""default"": 0.8 },
+                    ""dataJson"": { ""type"": ""string"" },
+                    ""unusedOpt"": { ""type"": ""string"" }
+                },
+                ""required"": [""entityIds"", ""targetLang""]
+            }";
+            const string wireParams = @"{
+                ""entity_ids"": [""7F5AD"", ""2A4F""],
+                ""target_lang"": ""vi"",
+                ""include_geometry"": true,
+                ""grouping_strength"": ""weak"",
+                ""apply_unicode_style"": true,
+                ""final_scale"": 0.75,
+                ""data"": ""{\""k\"":1}""
+            }";
+
+            var model = ActivityInputInspector.Inspect(schema, wireParams);
+            Assert.True(model.HasSchema);
+            Assert.False(model.ParseFailed);
+            Assert.Equal(7, model.PassedCount);
+            Assert.Equal(0, model.DefaultCount);
+            Assert.Equal(1, model.OmittedCount);
+            Assert.All(model.Parameters, p => Assert.False(p.IsExtra));
+            Assert.Equal(
+                new[] { "entity_ids", "target_lang", "include_geometry", "grouping_strength", "apply_unicode_style", "final_scale", "data", "unusedOpt" },
+                model.Parameters.Select(p => p.Name).ToArray());
+
+            // Verify ActivityHistoryDetails sanitization preserves keys cleanly for ActivityInputInspector.
+            var history = new ActivityHistory();
+            var vm = ToastContentBuilder.BuildCompleted("get_entity_properties", "{\"ok\":true}", true, null, "Props", 12);
+            history.Record(vm, JObject.Parse("{\"handles\":[\"7F5AD\"],\"include_geometry\":true}"), "{\"ok\":true}", description: "Props");
+            var entry = Assert.Single(history.Snapshot());
+            const string propsSchema = @"{
+                ""type"": ""object"",
+                ""properties"": {
+                    ""handles"": { ""type"": ""string"" },
+                    ""includeGeometry"": { ""type"": ""boolean"", ""default"": false }
+                },
+                ""required"": [""handles""]
+            }";
+            var entryModel = ActivityInputInspector.Inspect(propsSchema, entry.Input, entry.InputTruncated);
+            Assert.Equal(2, entryModel.PassedCount);
+            Assert.Equal(0, entryModel.DefaultCount);
+            Assert.Equal(0, entryModel.OmittedCount);
+            Assert.All(entryModel.Parameters, p => Assert.False(p.IsExtra));
+        }
+
+        [Fact]
         public void Code_formatter_handles_csharp_redacted_hash_sql_safe_spill_and_tabular_arrays()
         {
             // Raw C# and redacted {length, sha256}

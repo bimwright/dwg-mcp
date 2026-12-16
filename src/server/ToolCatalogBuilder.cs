@@ -20,6 +20,46 @@ namespace Bimwright.Dwg.Server
         public const int TimeoutSeconds = 30;
         public const int MaxFullDescriptionLength = 4096;
 
+        // Wire parameter names that differ from the MCP C# parameter name beyond case/underscore/-Json normalization.
+        private static readonly IReadOnlyDictionary<(string ToolName, string ParamName), string> WireParamAliases =
+            new Dictionary<(string, string), string>
+            {
+                [("dwg_send_code", "data")] = "data_json",
+                [("dwg_accept_bake_suggestion", "id")] = "suggestion_id",
+                [("dwg_accept_bake_suggestion", "name")] = "tool_name"
+            };
+
+        // Server-synthesized wire keys added before dispatching to the plugin.
+        private static readonly IReadOnlyDictionary<string, (string Name, string Type, string Description)[]> ServerWireProperties =
+            new Dictionary<string, (string, string, string)[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["dwg_send_code"] = new[]
+                {
+                    ("script_inputs_version", "integer", "Script input contract version sent by the gateway."),
+                    ("script_modules_version", "integer", "Code module contract version sent by the gateway."),
+                    ("resolved_modules", "array", "Resolved code modules compiled with the script.")
+                },
+                ["dwg_run_baked_tool"] = new[]
+                {
+                    ("tool_record", "object", "Baked tool definition resolved on the server.")
+                },
+                ["dwg_report_task_result"] = new[]
+                {
+                    ("client_session", "string", "Gateway session identifier attached by the server."),
+                    ("changes", "object", "Resolved call change references attached by the gateway.")
+                },
+                ["dwg_accept_bake_suggestion"] = new[]
+                {
+                    ("description", "string", "Baked tool description."),
+                    ("source", "string", "Suggestion source (preset or macro)."),
+                    ("handler_tool", "string", "Target built-in handler command."),
+                    ("fixed_args", "object", "Fixed default arguments baked into the tool."),
+                    ("sequence", "array", "Command sequence for macro baked tools."),
+                    ("source_code", "string", "Generated baked tool source."),
+                    ("created_from_suggestion_id", "string", "Origin suggestion identifier.")
+                }
+            };
+
         public static JObject Build(IEnumerable<Type> toolTypes, bool enableSendCode = true, bool readOnly = false)
         {
             var tools = new List<JObject>();
@@ -45,7 +85,7 @@ namespace Bimwright.Dwg.Server
                         };
                         if (fullDescription != null)
                             entry["full_description_en"] = fullDescription;
-                        entry["parameters_schema"] = BuildParametersSchema(method);
+                        entry["parameters_schema"] = BuildParametersSchema(method, tool.Name);
                         tools.Add(entry);
                     }
                 }
@@ -72,7 +112,7 @@ namespace Bimwright.Dwg.Server
             return normalized.Substring(0, cut).TrimEnd() + "…";
         }
 
-        internal static JObject BuildParametersSchema(MethodInfo method)
+        internal static JObject BuildParametersSchema(MethodInfo method, string toolName = null)
         {
             var properties = new JObject();
             var required = new JArray();
@@ -84,12 +124,30 @@ namespace Bimwright.Dwg.Server
                     if (ShouldSkipParameter(param))
                         continue;
 
+                    var wireName = toolName != null && WireParamAliases.TryGetValue((toolName, param.Name), out var aliased)
+                        ? aliased
+                        : param.Name;
+
                     var propSchema = BuildParameterSchema(param);
-                    properties[param.Name] = propSchema;
+                    properties[wireName] = propSchema;
 
                     var isNullable = Nullable.GetUnderlyingType(param.ParameterType) != null;
                     if (!param.IsOptional && !param.HasDefaultValue && !isNullable)
-                        required.Add(param.Name);
+                        required.Add(wireName);
+                }
+            }
+
+            if (toolName != null && ServerWireProperties.TryGetValue(toolName, out var extraProps))
+            {
+                foreach (var extra in extraProps)
+                {
+                    if (properties[extra.Name] != null)
+                        continue;
+                    properties[extra.Name] = new JObject
+                    {
+                        ["type"] = extra.Type,
+                        ["description"] = extra.Description
+                    };
                 }
             }
 
