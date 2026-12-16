@@ -74,35 +74,41 @@ internal static class ToastHistoryTests
         try
         {
             window.Show();
-            var grid = Field<DataGrid>(window, "_grid");
-            var search = Field<TextBox>(window, "_search");
-            var status = Field<ComboBox>(window, "_status");
-            var kind = Field<ComboBox>(window, "_kind");
-            if (!window.Title.Contains("dwg-mcp 2024") || grid.Columns.Count != 6 || grid.Items.Count != 2)
-                throw new Exception("History must show the instance identity and RVT-style outcome table.");
-            grid.SelectedIndex = 0;
-            if (!Field<TextBox>(window, "_what").Text.Contains("compile error")
-                || Field<Border>(window, "_detail").Visibility != Visibility.Visible)
-                throw new Exception("Selecting a failed call must show its compact outcome.");
+            var view = Field<ActivityHistoryView>(window, "_view");
+            var grid = Field<DataGrid>(view, "_grid");
+            var search = Field<TextBox>(view, "_searchBox");
+            var status = Field<ComboBox>(view, "_filterCombo");
+            var kind = Field<ComboBox>(view, "_kindCombo");
+            if (!window.Title.Contains("dwg-mcp 2024") || grid.Columns.Count != 6 || view.ShownTopLevelCount != 2)
+                throw new Exception("History must show the instance identity and 6-column ActivityHistoryView table.");
+            grid.SelectedItem = grid.Items.OfType<ActivityHistoryEntry>().First();
+            if (!Field<TextBox>(view, "_whatDesc").Text.Contains("compile error")
+                || Field<Border>(view, "_inputCard").Visibility != Visibility.Visible
+                || Field<Border>(view, "_runCard").Visibility != Visibility.Visible
+                || Field<Border>(view, "_outputCard").Visibility != Visibility.Visible)
+                throw new Exception("Selecting a failed call must show its 4-card detail layout.");
             search.Text = "compile";
-            if (grid.Items.Count != 1) throw new Exception("History search did not filter summaries.");
+            if (view.ShownTopLevelCount != 1) throw new Exception("History search did not filter summaries.");
             search.Text = "";
             status.SelectedIndex = 1;
-            if (grid.Items.Count != 1 || !((ActivityHistoryEntry)grid.Items[0]).Success)
+            var filteredEntries = grid.Items.OfType<ActivityHistoryEntry>().ToList();
+            if (filteredEntries.Count != 1 || !filteredEntries[0].Success)
                 throw new Exception("History success filter is incorrect.");
             status.SelectedIndex = 0;
             kind.SelectedIndex = 2;
-            if (grid.Items.Count != 1 || ((ActivityHistoryEntry)grid.Items[0]).Kind != ToolActivityKind.Write)
+            filteredEntries = grid.Items.OfType<ActivityHistoryEntry>().ToList();
+            if (filteredEntries.Count != 1 || filteredEntries[0].Kind != ToolActivityKind.Write)
                 throw new Exception("History write filter is incorrect.");
             kind.SelectedIndex = 0;
             history.Record(ToastContentBuilder.BuildCompleted("create_line", null, true, null, null));
             typeof(HistoryWindow).GetMethod("RefreshEntries", BindingFlags.NonPublic | BindingFlags.Instance)
                 .Invoke(window, new object[] { false });
-            if (grid.Items.Count != 3) throw new Exception("History did not pick up a new completion.");
-            var toolbar = (WrapPanel)((Grid)window.Content).Children[0];
-            toolbar.Children.OfType<Button>().Single(b => (string)b.Content == "New session").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            if (grid.Items.Count != 0 || history.Snapshot().Length != 0
-                || Field<Border>(window, "_detail").Visibility != Visibility.Collapsed)
+            Pump();
+            if (view.ShownTopLevelCount != 3) throw new Exception("History did not pick up a new completion.");
+            Click(Field<Button>(view, "_newSessionButton"));
+            Pump();
+            if (view.ShownTopLevelCount != 0 || history.Snapshot().Length != 0
+                || Field<Border>(view, "_inputCard").Visibility != Visibility.Collapsed)
                 throw new Exception("New session must clear the table and its stale detail.");
         }
         finally { window.Close(); }
@@ -123,13 +129,22 @@ internal static class ToastHistoryTests
             var window = Field<McpToastWindow>(manager, "_window");
             typeof(McpToastManager).GetMethod("OnReportClicked", BindingFlags.NonPublic | BindingFlags.Instance)
                 .Invoke(manager, new object[] { "0123456789abcdef0123456789abcdef" });
-            // Q11-Toast: a report row opens Reports and the card stays; only × or idle dismisses it.
             if (!ReferenceEquals(Field<McpToastWindow>(manager, "_window"), window))
                 throw new Exception("A failed Reports open must be contained and keep the toast open.");
         }
         finally { manager.DismissAllImmediate(); manager.Dispose(); }
         Console.WriteLine("PASS: a failed Reports callback is contained and keeps the card");
     }
+
+    private static void Pump()
+    {
+        var frame = new DispatcherFrame();
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => frame.Continue = false));
+        Dispatcher.PushFrame(frame);
+    }
+
+    private static void Click(Button button) => typeof(Button)
+        .GetMethod("OnClick", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(button, null);
 
     private static T Field<T>(object owner, string name) => (T)owner.GetType()
         .GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(owner);
