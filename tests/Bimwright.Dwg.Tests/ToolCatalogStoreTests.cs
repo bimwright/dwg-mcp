@@ -60,5 +60,43 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(ToolCatalogStatus.Empty, ToolCatalogStore.Status);
             Assert.Empty(ToolCatalogStore.Snapshot());
         }
+
+        [Fact]
+        public void Accepts_full_description_and_schema_and_resolves_prefix_and_bake_alias()
+        {
+            var error = ToolCatalogStore.AcceptJson(JObject.Parse(@"{
+                ""tools"": [
+                    {
+                        ""name"": ""dwg_list_layers"",
+                        ""description"": ""Short"",
+                        ""full_description_en"": ""Full normalized server description."",
+                        ""parameters_schema"": { ""type"": ""object"", ""properties"": { ""include_counts"": { ""type"": ""boolean"", ""default"": false } } },
+                        ""source"": ""built-in"",
+                        ""timeout_seconds"": 30
+                    },
+                    {
+                        ""name"": ""dwg_accept_bake_suggestion"",
+                        ""description"": ""Accept bake"",
+                        ""full_description_en"": ""Full bake description."",
+                        ""source"": ""built-in"",
+                        ""timeout_seconds"": 30
+                    }
+                ]
+            }"));
+
+            Assert.Null(error);
+            var layers = ToolCatalogStore.FindTool("list_layers");
+            Assert.NotNull(layers);
+            Assert.Equal("dwg_list_layers", layers.Name);
+            Assert.Equal("Full normalized server description.", layers.FullDescriptionEn);
+            Assert.Contains("include_counts", layers.ParametersSchema);
+
+            Assert.Same(layers, ToolCatalogStore.FindTool("DWG_LIST_LAYERS"));
+
+            var bake = ToolCatalogStore.FindTool("apply_bake");
+            Assert.NotNull(bake);
+            Assert.Equal("dwg_accept_bake_suggestion", bake.Name);
+            Assert.Equal("Full bake description.", bake.FullDescriptionEn);
+        }
     }
 }

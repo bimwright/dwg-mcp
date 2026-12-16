@@ -43,17 +43,28 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             => Clip(ErrorSanitizer.Sanitize(BakeRedactor.RedactSource(
                 QuotedSecret.Replace(text ?? string.Empty, match => match.Groups["prefix"].Value + "\"<secret>\""))));
 
-        internal static string Json(JToken token)
+        internal static string Json(JToken token) => Json(token, out _);
+
+        internal static string Json(JToken token, out bool truncated)
         {
+            truncated = false;
             if (token == null || token.Type == JTokenType.Null) return string.Empty;
             var remaining = 256;
-            return Clip(Redact(token, 0, ref remaining).ToString(Formatting.Indented, Array.Empty<JsonConverter>()));
+            var redacted = Redact(token, 0, ref remaining);
+            var hitLimit = remaining < 0;
+            var raw = JsonConvert.SerializeObject(redacted, Formatting.Indented);
+            var clipped = Clip(raw, out var wasClipped);
+            truncated = hitLimit || wasClipped;
+            return clipped;
         }
 
-        internal static string Result(string json)
+        internal static string Result(string json) => Result(json, out _);
+
+        internal static string Result(string json, out bool truncated)
         {
+            truncated = false;
             if (string.IsNullOrWhiteSpace(json)) return string.Empty;
-            try { return Json(JToken.Parse(json)); }
+            try { return Json(JToken.Parse(json), out truncated); }
             catch (JsonException) { return "[unavailable: invalid result JSON]"; }
         }
 
@@ -93,7 +104,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 // Results sometimes embed JSON in a string; apply the same key policy.
                 var trimmed = value.TrimStart();
                 if (trimmed.StartsWith("{") || trimmed.StartsWith("["))
-                    try { return new JValue(Redact(JToken.Parse(value), depth + 1, ref remaining).ToString(Formatting.None, Array.Empty<JsonConverter>())); }
+                    try { return new JValue(JsonConvert.SerializeObject(Redact(JToken.Parse(value), depth + 1, ref remaining), Formatting.None)); }
                     catch (JsonException) { return new JValue("[unavailable: invalid embedded JSON]"); }
                 return new JValue(value.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? "[binary omitted]" : Text(value));
             }
@@ -110,9 +121,12 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 return new JObject { ["length"] = body.Length, ["sha256"] = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(body))).Replace("-", "").ToLowerInvariant() };
         }
 
-        private static string Clip(string text)
+        private static string Clip(string text) => Clip(text, out _);
+
+        private static string Clip(string text, out bool clipped)
         {
-            if (text.Length <= MaxCharacters) return text;
+            if (text.Length <= MaxCharacters) { clipped = false; return text; }
+            clipped = true;
             var length = MaxCharacters - Omitted.Length - 1;
             if (char.IsHighSurrogate(text[length - 1])) length--;
             return text.Substring(0, length) + "\n" + Omitted;

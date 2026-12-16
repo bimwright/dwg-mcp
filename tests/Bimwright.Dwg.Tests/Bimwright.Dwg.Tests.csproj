@@ -56,6 +56,7 @@
     <Compile Include="..\..\src\shared\Reports\Presentation\*.cs" LinkBase="Shared\Reports\Presentation" />
     <Compile Include="..\..\src\shared\Reports\Navigation\*.cs" LinkBase="Shared\Reports\Navigation" />
     <Compile Include="..\..\src\shared\Presentation\Common\*.cs" LinkBase="Shared\Presentation\Common" />
+    <Compile Include="..\..\src\shared\Presentation\History\*.cs" LinkBase="Shared\Presentation\History" />
     <Compile Include="..\..\src\shared\Config\ReportsWindowState.cs" LinkBase="Shared\Config" />
     <Compile Include="..\..\src\shared\Config\PluginSettings.Reports.cs" LinkBase="Shared\Config" />
     <Compile Include="..\..\src\shared\Views\Toast\AgentDisplayName.cs" LinkBase="Shared\Views\Toast" />
