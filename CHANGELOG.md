@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.6.0 — 2026-12-15
+## 2.6.0 — 2026-12-17
 
 ### Installer (BW-INSTALL-001)
 
@@ -31,6 +31,11 @@
 - The Reports window can **Share** a report as a `.bwreport` file (sender, optional note) and **Import** such files, by button or drag and drop: up to 20 files at a time, 2 MiB each. Shared files leave out session tokens, local file paths and call references, keep only `acad_year` in `source`, and re-mask summary, body, sender and note. A file from another bimwright product, a newer format, or one that fails the report limits is refused and changes nothing. Imported reports live under `reports\imported\` (at most 200), show who shared them, match the open drawing by normalized filename, verify the recorded AutoCAD entity type before selecting/zooming, and are never read by `dwg_get_report_history`. When a link falls back from an open document token to matching by path or filename (for both local and imported reports), `AcadEntityNavigator` checks the active drawing first before scanning other open tabs.
 - New bundled read-only skill `dwg-rebind-shared-report` (prompt `dwg_rebind_shared_report`, workflow `rebind_shared_report`). It re-links an imported report whose links do not reach the open drawing: it treats the file as untrusted data, locates matching entities with read-only tools, confirms matches with the user, and writes a new local report without modifying the drawing. The Reports window's **Copy prompt for agent** hands it the imported file path. `skills/list` and `dwg_get_workflow` now list four bundled workflows.
 
+### History: Activities tab
+
+- Redesign the History **Activities** tab ([#47](https://github.com/bimwright/dwg-mcp/pull/47)), as in rvt-mcp: commands are grouped into bursts, `dwg_batch_execute` rows expand into their sub-commands, and each call shows WHAT (the tool's full description), INPUT (highlighted C# for `dwg_send_code`, typed parameters, baked-tool and batch views), RUN (status, duration, estimated tokens, input and output sizes) and OUTPUT (highlighted JSON, a Table view for row arrays and the local spill receipt). Labels are in English, Vietnamese and Simplified Chinese.
+- History opens only spill files inside the local `outputs` folder (no UNC, relative, out-of-root or reparse paths); code and output stay redacted as before.
+
 ### MCP 2026-07-28 (SDK, Tasks, Skills)
 
 - Update `ModelContextProtocol` from `1.4.2` to `2.4.1`. The server now negotiates MCP `2026-07-28` (`server/discover`) while still accepting older clients (`initialize`), and refreshes per-request client identity via `AsyncLocal` (`SDK-CLIENT-NAME`).
@@ -55,7 +60,7 @@
 - Show a brief compact host-identity intro (`dwg-mcp <year>`, without agent or PID) on the resting 1-row capsule whenever a new activity card opens, then roll it upward into the latest tool name (skipped on status cards and reduced motion, cancelled immediately on hover or drag); update the left status orb to reflect the latest call's outcome (`✓` emerald vs `✕` crimson) while the red failed counter keeps the card's total failure count.
 - **Behavior change:** a click on the card no longer opens History or a report. A report row in the expanded card opens that report in the Reports window, and the card stays open (only × or the idle time closes it); History stays on `MCPHISTORY` and Settings. A card with an agent report no longer stays 30 s longer: it closes after the normal idle time.
 - Fix the expanded toast not collapsing when the pointer leaves: a `MouseLeave` read at the same pixel as the last `MouseMove` is no longer ignored, the 24 DIP shadow margin no longer counts as the card, and the card collapses on the next tick when Windows misses `WM_MOUSELEAVE`.
-- Add **Glass opacity** (`toastOpacity`, 70–100 % in 2 % steps, default 80 %) and **Appearance** Light/Dark (`toastTheme`, default `"light"`, optional `"dark"`) to `MCPSETTINGS` → Toast, saved in `settings.json`. Both preview live on the card; the theme saves at once, the opacity when you release the slider. The appearance also themes the Reports window, live if it is open; a saved `"auto"` reads as `"light"`. A failed save shows under the control and the new value stays for this session.
+- Add **Glass opacity** (`toastOpacity`, 50–100 % in 2 % steps, default 80 %) and **Appearance** Light/Dark (`toastTheme`, default `"light"`, optional `"dark"`) to `MCPSETTINGS` → Toast, saved in `settings.json`. Both preview live on the card; the theme saves at once, the opacity when you release the slider. The appearance also themes the Reports window, live if it is open; a saved `"auto"` reads as `"light"`. A failed save shows under the control and the new value stays for this session.
 - **Behavior change:** the card can be dragged by default (`toastDragEnabled` is on unless `settings.json` sets it to `false`). Dragging is steadier: a drag is committed when the mouse capture is lost or the button-up is missed, the card is not replaced, parked or resized while you drag, hover timers stop when a drag starts, a bottom-anchored card no longer jumps when dragged down after a hover, and dropping it with a thumbnail open keeps its resting height. A dragged position is saved off the UI thread; a failed save shows in open Settings.
 - Drag across monitors with different DPI: the card moves in physical pixels, stays on a secondary or negative-coordinate monitor, and comes back onto a remaining monitor when one is unplugged.
 - Capture thumbnails sit in a taller 156 DIP slot with a centred, hairline-bordered frame (decoded at 480 px), so 16:9, 4:3 and portrait captures show without dark side bars or cropping; the card is 324 DIP wide.
@@ -97,6 +102,7 @@
 - Fix a result not being saved to the `outputs` folder (`storage_unavailable`) when a leftover temporary file was read-only, denied deletion, or held with a lock violation (antivirus or the indexer): such a file is now left for a later save to remove. Other errors, such as a missing folder or a full disk, still report `storage_unavailable`.
 - `dwg_send_code`, `dwg_batch_execute` and `AGENTS.md` now say that output files are kept at least 36 hours and at most 7 days (they said only "7 days").
 - Redact credentials (`sk-...`, `Bearer ...`, `api_key`/`password`/`token`/`secret` assignments and JSON fields), `http://`/`https://` URLs, Windows and UNC paths, and `.dwg`/`.dxf`/`.dwt`/`.dws` filenames from `title`, `description`, and `PayloadJson` in `dwg_create_bake_issue_draft` output while keeping suggestion metadata (`id`, `source`, `score`, `tool` name, and JSON keys) intact.
+- Fix a deleted report coming back: after `ReportStore.Delete`, saving a result again with the same `task_id` reused the deleted report's ID. It now creates a new report ([#46](https://github.com/bimwright/dwg-mcp/pull/46)). Same fix as rvt-mcp.
 
 ## 2.5.3 — 2026-12-09
 

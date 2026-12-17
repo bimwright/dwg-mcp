@@ -4,14 +4,14 @@ namespace Bimwright.Dwg.Plugin
     public static class PreferenceValues
     {
         public const int DefaultToastOpacityPercent = 80;
-        public const int MinToastOpacityPercent = 70;
+        public const int MinToastOpacityPercent = 50;
         public const int MaxToastOpacityPercent = 100;
         public const int ToastOpacityStepPercent = 2;
         public const string ToastThemeLight = "light";
         public const string ToastThemeDark = "dark";
         public const string DefaultToastTheme = ToastThemeLight;
 
-        /// <summary>Clamps to 70-100 and snaps to the 2% slider step; a missing value is the default 80.</summary>
+        /// <summary>Clamps to 50-100 and snaps to the 2% slider step; a missing value is the default 80.</summary>
         public static int ToastOpacityPercent(int? percent)
         {
             if (!percent.HasValue)

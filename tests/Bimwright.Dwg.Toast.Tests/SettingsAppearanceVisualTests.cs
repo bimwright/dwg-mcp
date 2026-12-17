@@ -47,8 +47,8 @@ internal static class SettingsAppearanceVisualTests
             var note = window.AppearanceNote;
             if ((string)theme.SelectedValue != "light" || host.ToastTheme != "light")
                 throw new Exception("A saved \"auto\" theme must read as Light in Settings and the toast.");
-            if (opacity.Value != 84 || opacity.Minimum != 70 || opacity.Maximum != 100 || opacity.TickFrequency != 2 || host.GlassOpacity != 84)
-                throw new Exception("The opacity slider must show the saved 84% on a 70-100% scale in 2% steps.");
+            if (opacity.Value != 84 || opacity.Minimum != 50 || opacity.Maximum != 100 || opacity.TickFrequency != 2 || host.GlassOpacity != 84)
+                throw new Exception("The opacity slider must show the saved 84% on a 50-100% scale in 2% steps.");
 
             theme.SelectedValue = "dark";
             var saved = JObject.Parse(File.ReadAllText(path));

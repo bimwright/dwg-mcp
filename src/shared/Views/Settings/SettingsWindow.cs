@@ -394,7 +394,7 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
 
         /// <summary>
         /// Appearance (Light / Dark, one preference for the toast and the Reports window) and glass opacity
-        /// (70-100 %, 2 % steps): both preview live; the theme saves at once, the opacity when the slider is released.
+        /// (50-100 %, 2 % steps): both preview live; the theme saves at once, the opacity when the slider is released.
         /// </summary>
         private void AddAppearanceSettings(Panel panel)
         {

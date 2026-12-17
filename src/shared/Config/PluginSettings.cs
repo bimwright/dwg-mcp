@@ -105,7 +105,7 @@ namespace Bimwright.Dwg.Plugin
             return ReadShowBranding(FilePath) ?? DefaultShowBranding;
         }
 
-        /// <summary>Glass opacity (70-100, step 2); missing or malformed is the default 80.</summary>
+        /// <summary>Glass opacity (50-100, step 2); missing or malformed is the default 80.</summary>
         public static int LoadToastOpacity()
         {
             return PreferenceValues.ToastOpacityPercent(ReadToastOpacity(FilePath));

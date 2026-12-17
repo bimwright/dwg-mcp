@@ -113,7 +113,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             _idleSeconds = PluginSettings.NormalizeToastIdleSeconds(seconds);
         }
 
-        /// <summary>Frosted glass background opacity percentage (70-100, step 2; default 80).</summary>
+        /// <summary>Frosted glass background opacity percentage (50-100, step 2; default 80).</summary>
         public int GlassOpacity => _glassOpacity;
 
         public void SetGlassOpacity(int opacityPercent)

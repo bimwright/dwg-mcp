@@ -57,7 +57,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
 
         public void SetShowBranding(bool show) => _host.SetShowBranding(show);
 
-        /// <summary>Current frosted glass background opacity percentage (70-100, step 2).</summary>
+        /// <summary>Current frosted glass background opacity percentage (50-100, step 2).</summary>
         public int GlassOpacity => _host.GlassOpacity;
 
         /// <summary>

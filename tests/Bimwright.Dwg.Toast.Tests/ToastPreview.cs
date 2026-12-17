@@ -13,7 +13,7 @@ using Bimwright.Dwg.Plugin.Views.Toast;
 
 /// <summary>
 /// Interactive production-window harness for testing Optical Glass, Dynamic Island, Light/Dark theme,
-/// 70-100% opacity, multi-monitor drag, mid-drag tool bursts, capture thumbnail ratios, and report rows
+/// 50-100% opacity, multi-monitor drag, mid-drag tool bursts, capture thumbnail ratios, and report rows
 /// without opening AutoCAD.
 /// </summary>
 internal sealed class ToastPreview : Window
@@ -129,7 +129,7 @@ internal sealed class ToastPreview : Window
         {
             Text = "Drives the real production WPF McpToastWindow and McpToastManager without AutoCAD. " +
                    "Drag the toast across monitors, start \"Tool stream (12s)\" while dragging, switch Light/Dark, " +
-                   "adjust Glass opacity (70-100%), or compare 16:9, 4:3, 1:1 and 3:4 capture frames.",
+                   "adjust Glass opacity (50-100%), or compare 16:9, 4:3, 1:1 and 3:4 capture frames.",
             TextWrapping = TextWrapping.Wrap,
             Foreground = McpToastTheme.TextSecondary,
             Margin = new Thickness(0, 6, 0, 12)
