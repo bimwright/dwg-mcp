@@ -229,6 +229,35 @@ namespace Bimwright.Dwg.Tests
             Assert.Contains("DOCUMENT_UNCONFIRMED", error.Message);
         }
 
+        // FC-DOC-04: the Start page has no drawing to confirm, so the refusal must lead to opening one.
+        // Verifying the same instance again changes nothing until a drawing is open.
+        [Theory]
+        [InlineData("create_line")]
+        [InlineData("send_code")]
+        [InlineData("save_drawing")]
+        [InlineData("survey_change_impact")]
+        public async Task FC_DOC_04_no_open_drawing_refusal_leads_to_opening_one_and_its_steps_work(string command)
+        {
+            using var host = new Host(100) { DocumentId = null };
+            var client = Client(host);
+            await client.SwitchTargetAsync("pid:100");
+            await client.SwitchTargetAsync("pid:100");
+            var sent = host.Requests;
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => client.SendAsync(command, new { }));
+
+            Assert.StartsWith("DOCUMENT_UNCONFIRMED: no drawing was open", error.Message, StringComparison.Ordinal);
+            Assert.Equal(sent, host.Requests);
+            var open = error.Message.IndexOf("dwg_open_drawing", StringComparison.Ordinal);
+            var verify = error.Message.IndexOf("dwg_switch_target(target=\"pid:100\", verify=true)", StringComparison.Ordinal);
+            Assert.True(open >= 0 && verify > open, error.Message);
+
+            Assert.True((await client.SendAsync("open_drawing", new { })).Ok);
+            host.DocumentId = "doc-opened";
+            await client.SwitchTargetAsync("pid:100");
+            Assert.True((await client.SendAsync(command, new { })).Ok);
+        }
+
         [Theory]
         [InlineData(null)]
         [InlineData("2024")]

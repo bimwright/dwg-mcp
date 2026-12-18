@@ -40,5 +40,31 @@ namespace Bimwright.Dwg.Tests
             Assert.DoesNotContain("Project A", sanitized);
             Assert.Contains("<path>", sanitized);
         }
+
+        [Theory]
+        [InlineData(@"No file at 'C:\Jobs\Tower A\plan.dwg'. The path must be reachable.", "No file at '<path>'. The path must be reachable.")]
+        [InlineData(@"Access to the path 'C:\Jobs\plan.dwg' is denied.", "Access to the path '<path>' is denied.")]
+        [InlineData(@"Could not find file '\\server\Shared Folder\plan.dwg'.", "Could not find file '<path>'.")]
+        [InlineData(@"'C:\Jobs\O'Brien\plan.dwg' is in use.", "'<path>' is in use.")]
+        [InlineData(@"'C:\Jobs\Owners' docs\plan.dwg' is in use.", "'<path>' is in use.")]
+        public void Sanitize_KeepsTheTextAfterASingleQuotedPath(string raw, string expected)
+            => Assert.Equal(expected, ErrorSanitizer.Sanitize(raw));
+
+        // When the closing quote is missing or another path follows, the rest of the line is masked as before.
+        [Theory]
+        [InlineData(@"cannot open 'C:\Jobs\O'Brien\plan.dwg")]
+        [InlineData(@"cannot open 'C:\Jobs\Owners' docs\plan.dwg")]
+        [InlineData(@"cannot copy 'C:\Jobs\a.dwg' to C:\Jobs\O'Brien docs\plan.dwg")]
+        [InlineData(@"cannot copy 'C:\Jobs\a.dwg' to '\\server\O'Brien docs\plan.dwg'")]
+        public void Sanitize_NeverLeaksPartOfAQuotedPath(string raw)
+        {
+            var sanitized = ErrorSanitizer.Sanitize(raw);
+
+            Assert.Contains("<path>", sanitized);
+            Assert.DoesNotContain("\\", sanitized);
+            Assert.DoesNotContain("Brien", sanitized);
+            Assert.DoesNotContain("docs", sanitized);
+            Assert.DoesNotContain(".dwg", sanitized);
+        }
     }
 }
