@@ -75,7 +75,11 @@ Dán câu lệnh sau vào AI agent có quyền chạy terminal trên máy (Claud
 Check the current version of AutoCAD in this PC and install the BIMwright dwg-mcp latest release for me
 ```
 
-### Cách 2: Cài thủ công (PowerShell Setup ZIP)
+### Cách 2: Cài thủ công (Windows Setup hoặc PowerShell ZIP)
+
+**Windows Setup (.exe, từ v2.6.1):** tải `DwgMcp.Setup-<tag>-win-x64.exe` từ [GitHub Releases](https://github.com/bimwright/dwg-mcp/releases/latest), đóng AutoCAD, chạy file, rồi chọn phiên bản AutoCAD và các ứng dụng AI cần kết nối. Không cần quyền quản trị. File chưa có chữ ký số, nên hãy đối chiếu với file `.sha256` nếu Windows hỏi lại trước khi chạy. Muốn gỡ, vào **Windows Settings -> Apps -> Installed apps -> dwg-mcp**.
+
+**PowerShell Setup ZIP:**
 
 1. **Tải bản phát hành mới nhất:** mở [GitHub Releases](https://github.com/bimwright/dwg-mcp/releases/latest), tải file `DwgMcp.Setup-<tag>-win-x64.zip` và giải nén.
 2. **Chạy bộ cài:** đóng AutoCAD, mở PowerShell tại thư mục vừa giải nén, chạy thử với `-WhatIf` rồi cài thật:

@@ -1,6 +1,6 @@
 # Installation, Upgrade, and Uninstall
 
-`dwg-mcp` ships as a Setup ZIP containing a self-contained .NET 10 MCP server (`dwg-mcp.exe`) and version-specific AutoCAD plugins (`Bimwright.Dwg.bundle`).
+`dwg-mcp` ships as a Windows Setup (`.exe`, see [Windows Setup](#windows-setup-exe)) and a Setup ZIP with the same files: a self-contained .NET 10 MCP server (`dwg-mcp.exe`) and version-specific AutoCAD plugins (`Bimwright.Dwg.bundle`).
 
 ## Setup ZIP (Recommended)
 
@@ -51,6 +51,32 @@ Restart AutoCAD and configured MCP clients after installation.
 
 The same flow for agents is in `AGENTS.md` inside the Setup ZIP.
 
+## Windows Setup (.exe)
+
+From v2.6.1, `DwgMcp.Setup-v<version>-win-x64.exe` is the same package with a wizard in front. Every step is done by the `install.ps1` and `uninstall-all.ps1` described on this page, so the result, the checks and the rollback are the same.
+
+1. Compare the file with its `.sha256` asset: `Get-FileHash .\DwgMcp.Setup-v<version>-win-x64.exe`. The file is not code-signed yet, so Windows SmartScreen may show a warning.
+2. Close AutoCAD and run the file as your normal Windows user. It needs no administrator rights.
+3. Choose the AutoCAD versions. A version that already has dwg-mcp is always updated with the rest, because every installed AutoCAD version must match the server.
+4. Tick the AI apps to connect. None is ticked for you, and an app that already starts this server needs no tick. Claude Desktop uses the [`.mcpb` extension](#claude-desktop-extension-mcpb) instead.
+5. Check the plan and click **Install**. Nothing changes before that. The last page says what is left to do; "installed" does not mean that AutoCAD and your AI app are connected yet, so finish with the verification step of the [README quick start](../README.md#quick-start).
+
+**Update:** run the newer `.exe`, or let an agent run the newer ZIP. Both update the same installation.
+
+**Remove:** open **Windows Settings > Apps > Installed apps > dwg-mcp > Uninstall**. The downloaded `.exe` is not needed. It removes the same parts as `uninstall-all.ps1 -Yes` and asks whether to keep your settings and history; keeping them is the default.
+
+Switches for an unattended run, for example by an IT administrator for the signed-in user:
+
+| Command | Effect |
+|---|---|
+| `DwgMcp.Setup-v<version>-win-x64.exe /VERYSILENT /SUPPRESSMSGBOXES` | Install for every detected AutoCAD version; connect no AI app |
+| `... /YEARS=2025,2026` | Only these AutoCAD versions (plus those that already have dwg-mcp) |
+| `... /CLIENTS=codex,vscode` | Also connect these AI apps, with the names `install.ps1 -Client` takes |
+| `... /LOG="C:\path\setup.log"` | Write the log there instead of `%TEMP%` |
+| `"%LOCALAPPDATA%\Bimwright\dwg-mcp\setup\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES` | Remove dwg-mcp and keep user data; add `/PURGE` to delete user data too |
+
+A silent install that cannot finish (AutoCAD is open, an AI app cannot be configured) ends with a non-zero exit code and changes nothing. A silent removal also changes nothing while AutoCAD is open; if another program still uses a file, it removes the rest, ends with a non-zero exit code and stays in Installed apps, so run it again after closing that program. AI agents should keep using the ZIP, which reports a JSON result.
+
 ## Upgrade
 
 1. Close AutoCAD and all MCP clients connected to `dwg-mcp`.
@@ -60,6 +86,8 @@ The same flow for agents is in `AGENTS.md` inside the Setup ZIP.
 The server path stays `%LOCALAPPDATA%\Bimwright\dwg-mcp\server\current\dwg-mcp.exe`, and the installer preserves settings, ToolBaker data, and captures. Ambiguous legacy/current data roots stop without merging; a committed DWG migration marker permits retaining both separately. Uninstall is not an upgrade rollback.
 
 ## Uninstall
+
+If you installed with the Windows Setup, use **Windows Settings > Apps > Installed apps > dwg-mcp**. The script below works for both kinds of installation and removes that entry as well.
 
 Run `uninstall.ps1` from the Setup ZIP to remove the AutoCAD bundle, server copies, discovery files, and caches under `%LOCALAPPDATA%\Bimwright\dwg-mcp\`. User settings, config, logs, and captures are preserved unless you pass `-Purge`.
 
@@ -90,5 +118,15 @@ cd dwg-mcp
 dotnet build src/Bimwright.Dwg.sln
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Years 2024
 ```
+
+Package the Setup ZIP, then the Windows Setup from the same files:
+
+```powershell
+pwsh -NoProfile -File .\scripts\package-client-setup.ps1 -Config Release
+pwsh -NoProfile -File .\scripts\package-windows-setup.ps1
+pwsh -NoProfile -File .\tests\installer\verify-windows-setup.ps1 -Setup .\build\client-setup\DwgMcp.Setup-v<x.y.z>-win-x64.exe
+```
+
+`package-windows-setup.ps1` needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.5.2 or a later 6.x. It builds the Windows Setup from the stage folder that `package-client-setup.ps1` left behind, so run it right after that script; the `.exe` and the ZIP of a release must come from the same run. `verify-windows-setup.ps1` installs into a disposable profile but registers the Installed apps name of that `.exe` for a moment; on a machine you use, build a second `.exe` with `-OutputDir <temp> -AppId <test name>` and pass the same `-AppId` and `-Stage` to the verifier. The wizard (`scripts/windows-setup/`) holds no install logic: change `install.ps1` or `uninstall-all.ps1` instead.
 
 `NETLOAD` remains available inside AutoCAD for loading Debug builds directly.
