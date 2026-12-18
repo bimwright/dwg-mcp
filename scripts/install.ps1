@@ -2038,9 +2038,11 @@ function Get-DwgClientStates([string]$Exe) {
         $entry = Get-DwgClientEntry $spec
         if (-not $detected -and -not $entry.HasEntry) { continue }
         $points = if ($entry.HasEntry -and $entry.Command) { Test-SamePath $entry.Command $Exe } elseif ($entry.HasEntry) { $false } else { $null }
+        # Why -Client would refuse this client, so a caller can say so before asking for it.
+        $unusable = if ($entry.UnreadableReason) { $entry.UnreadableReason } elseif (-not $points) { Get-ClientUnusableReason $spec }
         [ordered]@{ id = $spec.Name; detected = $detected; has_entry = $entry.HasEntry; points_to_current = $points
             command = $entry.Command; action = 'skipped'; scope = 'user'; path = $entry.Path
-            reason = $(if ($entry.UnreadableReason) { $entry.UnreadableReason } else { 'not requested' }) }
+            reason = $(if ($unusable) { $unusable } else { 'not requested' }) }
     }
 }
 
@@ -2113,6 +2115,33 @@ function Add-DwgClientNextSteps($States, [string]$Exe) {
     }
     if (-not @($States | Where-Object { $_.has_entry -and $_.points_to_current }).Count) {
         Add-BwNextStep 'CONFIGURE_CLIENT' "Add an MCP server named dwg-mcp with command $Exe to your MCP client, or run install.ps1 -Client <name>."
+    }
+}
+
+# Installed apps entries that the Windows Setup (.exe) registered for this folder.
+# Matched by folder, so an entry of another profile or product is never touched.
+function Get-WindowsSetupEntries([string]$SetupDir) {
+    $want = [IO.Path]::GetFullPath($SetupDir).TrimEnd('\')
+    foreach ($key in @(Get-ChildItem -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue)) {
+        $location = [string]$key.GetValue('InstallLocation')
+        if ($location -and $location.TrimEnd('\') -eq $want) { $key.PSPath }
+    }
+}
+
+# A machine installed with the Windows Setup (.exe) keeps its uninstaller under
+# setup\. When this script updates dwg-mcp, the removal scripts there and the
+# version that Installed apps shows move to this release as well.
+function Update-WindowsSetup {
+    $setupDir = Join-Path $env:LOCALAPPDATA 'Bimwright\dwg-mcp\setup'
+    $entries = @(Get-WindowsSetupEntries $setupDir)
+    if (-not $entries.Count -or -not (Test-Path -LiteralPath $setupDir -PathType Container)) { return }
+    try {
+        foreach ($name in 'install.ps1', 'install-contract.ps1', 'plugin-payload.ps1', 'setup-validation.ps1', 'uninstall-all.ps1') {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $setupDir $name) -Force
+        }
+        foreach ($entry in $entries) { Set-ItemProperty -LiteralPath $entry -Name 'DisplayVersion' -Value $setupVersion.TrimStart('v') }
+    } catch {
+        Write-Warning ("Installed apps still shows the previous dwg-mcp version: {0}" -f $_.Exception.Message)
     }
 }
 
@@ -2465,6 +2494,7 @@ if (-not $Uninstall -and -not $WhatIfPreference -and $serverCommand -and $ownSer
     }
 }
 $script:installChanges = $null
+if (-not $Uninstall -and -not $WhatIfPreference -and $ownServerRoot) { Update-WindowsSetup }
 
 Write-Host ""
 Write-Host "=== install.ps1 summary ==="
