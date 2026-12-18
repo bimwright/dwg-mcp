@@ -6,6 +6,7 @@
 - `uninstall-all.ps1` also removes the Windows Setup's `setup\` folder and Installed apps entry once everything else is gone (an incomplete removal keeps both, so it can be repeated from there), and `install.ps1` keeps the version shown there up to date. `-Inspect` now gives the reason when a detected client cannot be configured (for example `codex CLI not on PATH`).
 - Fix `uninstall-all.ps1 -Purge` stopping at the first file that is in use: it now deletes the rest of the data folder where it can, and the result lists what is left in `data.remaining` instead of an empty list.
 - Fix the refusal on the AutoCAD Start page: with no drawing open, a write, `dwg_capture_view_image` or `dwg_survey_change_impact` said to call `dwg_switch_target` again, which changed nothing. It still returns `DOCUMENT_UNCONFIRMED`, and now says to open a drawing with `dwg_open_drawing` first and then verify it.
+- Fix error messages cut off at a path in single quotes: `Access to the path '<path>' is denied.` no longer stops at `<path>`. The path itself stays hidden.
 
 ## 2.6.0 — 2026-12-17
 
