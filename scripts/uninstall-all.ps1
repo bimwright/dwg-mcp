@@ -227,6 +227,9 @@ function Invoke-Step4-Discovery {
             } catch {
                 Write-Warning ("[step4] failed to remove {0}: {1}" -f $Root, $_.Exception.Message)
                 $script:failed += 'step4-discovery'
+                if (Test-Path -LiteralPath $Root) {
+                    $script:dataKept += @(Get-ChildItem -LiteralPath $Root -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+                }
                 return
             }
         }
@@ -241,6 +244,7 @@ function Invoke-Step4-Discovery {
     # settings, config, ToolBaker data, logs, captures, and anything we do
     # not recognize - stays. LiteralPath everywhere: names may contain [ ].
     $preserved = @()
+    $stepFailed = ($inUse.Count -gt 0)
     foreach ($e in Get-ChildItem -LiteralPath $Root -Force) {
         if ($e.Name -eq 'server' -and $inUse.Count) {
             $preserved += $e.Name
@@ -270,7 +274,9 @@ function Invoke-Step4-Discovery {
             } catch {
                 Write-Warning ("[step4] failed to remove {0}: {1}" -f $e.FullName, $_.Exception.Message)
                 $script:failed += 'step4-discovery'
-                return
+                $stepFailed = $true
+                $preserved += $e.Name
+                continue
             }
         }
     }
@@ -280,7 +286,7 @@ function Invoke-Step4-Discovery {
         } catch {
             Write-Warning ("[step4] failed to remove empty {0}: {1}" -f $Root, $_.Exception.Message)
             $script:failed += 'step4-discovery'
-            return
+            $stepFailed = $true
         }
     }
     $script:dataKept += @($preserved | ForEach-Object { Join-Path $Root $_ })
@@ -290,7 +296,7 @@ function Invoke-Step4-Discovery {
     if (-not $Purge -and $preserved.Count -gt 0) {
         Write-Host "[step4] kept personal data and logs - run with -Purge to delete everything"
     }
-    if ($inUse.Count -eq 0) { $script:handled += 'step4-discovery' }
+    if (-not $stepFailed) { $script:handled += 'step4-discovery' }
     if ($Purge -and $hadToolBakerData) { $script:handled += 'step5-toolbaker (contained)' }
 }
 
