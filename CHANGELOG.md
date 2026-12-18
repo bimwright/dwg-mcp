@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add a Windows Setup: `DwgMcp.Setup-v<version>-win-x64.exe` with a `.sha256`, next to the Setup ZIP. The wizard shows the AutoCAD versions and AI apps it finds, connects only the apps you tick, and changes nothing before **Install**. dwg-mcp then appears in Windows **Installed apps**, where it can be removed without the downloaded file; your settings and history are kept unless you choose to delete them. It runs the same `install.ps1` and `uninstall-all.ps1` as the ZIP. The file is not code-signed yet.
+- `uninstall-all.ps1` also removes the Windows Setup's `setup\` folder and Installed apps entry once everything else is gone (an incomplete removal keeps both, so it can be repeated from there), and `install.ps1` keeps the version shown there up to date. `-Inspect` now gives the reason when a detected client cannot be configured (for example `codex CLI not on PATH`).
+
 ## 2.6.0 — 2026-12-17
 
 ### Installer (BW-INSTALL-001)

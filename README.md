@@ -75,7 +75,11 @@ Paste this prompt into an AI agent with local terminal access (Claude, Antigravi
 Check the current version of AutoCAD in this PC and install the BIMwright dwg-mcp latest release for me
 ```
 
-### Option 2: Manual install (PowerShell Setup ZIP)
+### Option 2: Manual install (Windows Setup or PowerShell ZIP)
+
+**Windows Setup (.exe, from v2.6.1):** download `DwgMcp.Setup-<tag>-win-x64.exe` from [GitHub Releases](https://github.com/bimwright/dwg-mcp/releases/latest), close AutoCAD, run the file, then choose your AutoCAD versions and the AI apps to connect. No administrator rights are needed. The file is not code-signed yet, so compare it with its `.sha256` file if Windows asks before running it. To remove it later, use **Windows Settings -> Apps -> Installed apps -> dwg-mcp**.
+
+**PowerShell Setup ZIP:**
 
 1. **Download latest release:** open [GitHub Releases](https://github.com/bimwright/dwg-mcp/releases/latest), download `DwgMcp.Setup-<tag>-win-x64.zip`, and extract it.
 2. **Run the installer:** close AutoCAD, open PowerShell in the extracted folder, preview with `-WhatIf`, then install:

@@ -58,6 +58,8 @@ local MCP server for the current Windows user. No administrator rights.
   and user data is kept. Every AutoCAD year already installed is updated with
   it; a year this package no longer ships is removed and reported as
   `MANAGED_YEAR_DROPPED`.
+- These scripts also update and remove an installation made with the Windows
+  Setup (`.exe`).
 - `install.ps1 -Uninstall [-Years <years>]` removes the plug-in and keeps the
   server and the client entries.
 - `uninstall-all.ps1 -Yes` removes the plug-in, the server and the `dwg-mcp`

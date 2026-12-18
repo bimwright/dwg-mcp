@@ -75,7 +75,11 @@ AutoCAD 2025 で 78 ツールのベンチマークを検証済み ([ベンチマ
 Check the current version of AutoCAD in this PC and install the BIMwright dwg-mcp latest release for me
 ```
 
-### 方法 2: 手動インストール (PowerShell Setup ZIP)
+### 方法 2: 手動インストール (Windows Setup または PowerShell ZIP)
+
+**Windows Setup（.exe、v2.6.1 以降）：** [GitHub Releases](https://github.com/bimwright/dwg-mcp/releases/latest) から `DwgMcp.Setup-<tag>-win-x64.exe` をダウンロードし、AutoCAD を終了してから実行し、AutoCAD のバージョンと接続する AI アプリを選択します。管理者権限は不要です。まだコード署名がないため、実行前に Windows が確認を求めた場合は `.sha256` ファイルと照合してください。削除するには **Windows の設定 -> アプリ -> インストールされているアプリ -> dwg-mcp** を開きます。
+
+**PowerShell Setup ZIP：**
 
 1. **最新リリースをダウンロード:** [GitHub Releases](https://github.com/bimwright/dwg-mcp/releases/latest) から `DwgMcp.Setup-<tag>-win-x64.zip` を取得して展開します。
 2. **インストーラーを実行:** AutoCAD を閉じ、展開フォルダで PowerShell を開いて `-WhatIf` 確認後にインストールします:
