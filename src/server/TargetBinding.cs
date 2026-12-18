@@ -48,12 +48,16 @@ namespace Bimwright.Dwg.Server
                     bound.Generation = ++generation;
                 }
                 Validate(bound);
+                // Verified while no drawing was open: verifying again cannot help until one is.
+                if (bound.Confirmed && bound.DocumentId == null && command != "open_drawing"
+                    && (TargetContract.IsWrite(command) || TargetContract.RequiresVerifiedDrawing(command)))
+                    throw new InvalidOperationException("DOCUMENT_UNCONFIRMED: no drawing was open when pid:" + bound.Discovery.Pid + " was verified; command was not sent. " +
+                        "If AutoCAD still has no drawing open, call dwg_list_recent_drawings, ask the user which file to open, then call dwg_open_drawing with its absolute path. " +
+                        "With the intended drawing active, call " + SwitchCommand(ExplicitSelector(bound, null)) + ", then retry.");
                 if (TargetContract.RequiresVerifiedDrawing(command))
                     TargetContract.CheckVerifiedDrawing(bound.Context, bound.DocumentId);
                 if (TargetContract.IsWrite(command) && !bound.Confirmed)
                     throw new InvalidOperationException("TARGET_UNCONFIRMED: the instance and active drawing must be verified before writes. " + Recovery());
-                if (TargetContract.IsWrite(command) && command != "open_drawing" && bound.DocumentId == null)
-                    throw new InvalidOperationException("DOCUMENT_UNCONFIRMED: the active drawing must be verified before writes. " + Recovery());
                 return Copy(bound);
             }
         }
