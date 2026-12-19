@@ -2327,6 +2327,10 @@ try {
                 # Receipt: the next install reads the installed version from it.
                 if ($manifest) { Copy-Item -LiteralPath (Join-Path $SourceDir 'manifest.json') -Destination (Join-Path $serverSourceDir 'manifest.json') }
             }
+            # A browser-downloaded ZIP extracted by Explorer marks every file as
+            # coming from the Internet; Copy-Item/Move-Item keep that mark, and .NET
+            # Framework hosts refuse to load a marked plug-in (0x80131515).
+            Get-ChildItem -LiteralPath $script:installStage -Recurse -File | Unblock-File
             # Recheck after staging; a user may have launched AutoCAD meanwhile.
             Assert-AutoCadClosed
         }
@@ -2417,9 +2421,6 @@ try {
         $serverCommand = Install-DwgMcpServer -ServerDir $serverSourceDir -InstallRoot $ServerInstallRoot
         if ($serverCommand -and -not $WhatIfPreference) {
             if ($manifest) { Assert-InstalledPayload -Prefix 'server/' -Destination $ServerInstallRoot }
-            # A browser-downloaded ZIP extracted by Explorer marks every file as
-            # coming from the Internet; Copy-Item/Move-Item keep that mark.
-            Get-ChildItem -LiteralPath $ServerInstallRoot -Recurse -File | Unblock-File
             Test-ServerExecutable -Path $serverCommand
             $serverCheck = 'OK'
         } elseif ($serverCommand) {
