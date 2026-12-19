@@ -387,5 +387,15 @@ namespace Bimwright.Dwg.Tests
                 ExportPathPolicy.CanonicalResolverOverride.Value = prevResolver;
             }
         }
+
+        [Theory]
+        [InlineData(Environment.SpecialFolder.ApplicationData, "Claude")]
+        [InlineData(Environment.SpecialFolder.LocalApplicationData, @"Claude-Data\claude_test")]
+        public void ClaudeDesktopConfig_IsProtected(Environment.SpecialFolder root, string folder)
+        {
+            var path = Path.Combine(Environment.GetFolderPath(root), folder, "claude_desktop_config.json");
+            var err = ExportPathPolicy.ValidateWriteFilePath(path, "output_path", new[] { ".json" }, requireParentExists: false);
+            Assert.Contains("protected", err, StringComparison.OrdinalIgnoreCase);
+        }
     }
 }
