@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 2.6.1 — 2026-12-19
+
+Installer fixes and a Windows Setup. The tools are the same as in 2.6.0. If AutoCAD 2022-2024 did not load the plug-in after an install from a downloaded ZIP, run the 2.6.1 installer over it.
+
 - Add a Windows Setup: `DwgMcp.Setup-v<version>-win-x64.exe` with a `.sha256`, next to the Setup ZIP. The wizard shows the AutoCAD versions and AI apps it finds, connects only the apps you tick, and changes nothing before **Install**. dwg-mcp then appears in Windows **Installed apps**, where it can be removed without the downloaded file; your settings and history are kept unless you choose to delete them. It runs the same `install.ps1` and `uninstall-all.ps1` as the ZIP. The file is not code-signed yet.
 - `uninstall-all.ps1` also removes the Windows Setup's `setup\` folder and Installed apps entry once everything else is gone (an incomplete removal keeps both, so it can be repeated from there), and `install.ps1` keeps the version shown there up to date. `-Inspect` now gives the reason when a detected client cannot be configured (for example `codex CLI not on PATH`).
 - Fix `uninstall-all.ps1 -Purge` stopping at the first file that is in use: it now deletes the rest of the data folder where it can, and the result lists what is left in `data.remaining` instead of an empty list.

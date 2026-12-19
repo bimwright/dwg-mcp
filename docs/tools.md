@@ -1,6 +1,6 @@
 # Tool Reference (84 Tools)
 
-Version 2.6.0 exposes **60 tools** at bare default startup (`query`, `modify`, `meta`, `view`) and **84 tools** when all toolsets are enabled (`--toolsets all`, seeded automatically by `install.ps1`). Under `--read-only`, bare default exposes **25 tools** and `--toolsets all --read-only` exposes **31 tools**.
+Version 2.6.1 exposes **60 tools** at bare default startup (`query`, `modify`, `meta`, `view`) and **84 tools** when all toolsets are enabled (`--toolsets all`, seeded automatically by `install.ps1`). Under `--read-only`, bare default exposes **25 tools** and `--toolsets all --read-only` exposes **31 tools**.
 
 MCP `2026-07-28` clients can run `dwg_get_drawing_profile`, `dwg_cluster_bands`, `dwg_translate_and_rewrite`, `dwg_collapse_and_rewrite`, `dwg_open_drawing`, `dwg_export_dxf` and `dwg_batch_execute` as MCP Tasks; other clients call them synchronously.
 
