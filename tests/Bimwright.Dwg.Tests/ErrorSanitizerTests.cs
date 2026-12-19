@@ -47,6 +47,8 @@ namespace Bimwright.Dwg.Tests
         [InlineData(@"Could not find file '\\server\Shared Folder\plan.dwg'.", "Could not find file '<path>'.")]
         [InlineData(@"'C:\Jobs\O'Brien\plan.dwg' is in use.", "'<path>' is in use.")]
         [InlineData(@"'C:\Jobs\Owners' docs\plan.dwg' is in use.", "'<path>' is in use.")]
+        [InlineData(@"'C:\Jobs\Owners' plan.dwg' is in use.", "'<path>' is in use.")]
+        [InlineData(@"'C:\Jobs\tool.dll' is not a .NET assembly.", "'<path>' is not a .NET assembly.")]
         public void Sanitize_KeepsTheTextAfterASingleQuotedPath(string raw, string expected)
             => Assert.Equal(expected, ErrorSanitizer.Sanitize(raw));
 
@@ -54,6 +56,8 @@ namespace Bimwright.Dwg.Tests
         [Theory]
         [InlineData(@"cannot open 'C:\Jobs\O'Brien\plan.dwg")]
         [InlineData(@"cannot open 'C:\Jobs\Owners' docs\plan.dwg")]
+        [InlineData(@"cannot open 'C:\Jobs\Owners' plan.dwg")]
+        [InlineData(@"cannot open 'C:\Jobs\Owners' plan (1).dwg")]
         [InlineData(@"cannot copy 'C:\Jobs\a.dwg' to C:\Jobs\O'Brien docs\plan.dwg")]
         [InlineData(@"cannot copy 'C:\Jobs\a.dwg' to '\\server\O'Brien docs\plan.dwg'")]
         public void Sanitize_NeverLeaksPartOfAQuotedPath(string raw)

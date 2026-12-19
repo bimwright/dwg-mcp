@@ -8,9 +8,10 @@ namespace Bimwright.Dwg.Plugin
     {
         // A path in single quotes ends at the last closing quote of the line, so the text after it survives
         // ("Access to the path '...' is denied."). A quote inside a name (O'Brien) does not close it, and when
-        // more path text follows the quote, the patterns below mask the rest of the line.
+        // more path text follows the quote (a backslash or a file extension), the patterns below mask the rest of
+        // the line.
         private static readonly Regex QuotedPath = new Regex(
-            @"'(?:[A-Za-z]:\\|\\\\)[^\r\n""]*'(?=[\s.,;:)\]]|$)(?![^\r\n]*\\)",
+            @"'(?:[A-Za-z]:\\|\\\\)[^\r\n""]*'(?=[\s.,;:)\]]|$)(?![^\r\n]*(?:\\|[^\s.]\.[A-Za-z]))",
             RegexOptions.Compiled);
 
         private static readonly Regex WindowsPath = new Regex(
