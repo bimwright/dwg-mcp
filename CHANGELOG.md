@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The activity toast does less work on AutoCAD's UI thread, as in rvt-mcp 2.6.1. What it reports and its settings are unchanged.
+  - A burst of tool results redraws the card at most about 16 times a second instead of once per result. The last result is always shown. Status cards, pause and on/off still show at once, or with a redraw that is already waiting (at most 60 ms).
+  - The card no longer uses blur, shadow or mask effects, and opening and closing it resizes the window at most twice instead of on every frame. The shadow is drawn as two flat layers, and the light that followed the pointer is gone.
+  - Captures are read and decoded off the UI thread. While the next capture loads, a click still opens the one on screen.
+  - New results are added to the activity list without rebuilding the rows already there.
+  - Motion is off in a Remote Desktop session, as it already was when Windows animations are off.
+
 ## 2.6.1 — 2026-12-19
 
 Installer fixes and a Windows Setup. The tools are the same as in 2.6.0. If AutoCAD 2022-2024 did not load the plug-in after an install from a downloaded ZIP, run the 2.6.1 installer over it.

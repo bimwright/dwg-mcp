@@ -265,7 +265,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             string reportId = null)
         {
             if (_activity.RecordResult(title, body, success, hasImage, IsOwnerFrameUsable(), imagePath, durationMs, reportId))
-                _host.Post(manager => manager.Render());
+                _host.Post(manager => manager.ScheduleRender());
         }
 
         private void ShowStatus(string title, string body, int seconds, bool allowWhenDisabled = false,
