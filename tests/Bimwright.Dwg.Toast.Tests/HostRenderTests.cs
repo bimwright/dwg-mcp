@@ -17,7 +17,8 @@ using Bimwright.Dwg.Plugin.Views.Toast;
 
 /// <summary>
 /// The real notifier, host and manager together: live tool results are coalesced, every other card change is
-/// drawn at once, and the display subscription works on the toast thread and ends with the manager.
+/// drawn at once, the card follows AutoCAD's window and work area, and the display subscription works on the toast
+/// thread and ends with the manager.
 /// </summary>
 internal static class HostRenderTests
 {
@@ -27,6 +28,7 @@ internal static class HostRenderTests
     {
         CheckDisplayChangeReachesTheToastThread();
         CheckDisposeReleasesTheManager();
+        CheckCardFollowsOwnerAndWorkArea();
         CheckLateDrawFailureIsContained();
         CheckFlushDrawsAtOnce();
         CheckLiveResults(dedicatedThread: false);
@@ -254,6 +256,50 @@ internal static class HostRenderTests
             manager.Dispose();
         }
         Console.WriteLine("PASS: a failed redraw at the end of a burst is logged, does not reach the dispatcher and the next result draws");
+    }
+
+    /// <summary>LW-11: the card follows the owner window, and a work area that changes without a display event.</summary>
+    private static void CheckCardFollowsOwnerAndWorkArea()
+    {
+        var owner = OwnerWindow();
+        var activity = new ActivityAggregator(() => 60);
+        var manager = new McpToastManager(Dispatcher.CurrentDispatcher, activity, motionEnabled: () => false,
+            cursorPosition: () => new Point(-999, -999));
+        try
+        {
+            var handle = new WindowInteropHelper(owner).Handle;
+            manager.SetOwnerHandle(handle);
+            if (activity.RecordResult("List Layers", "Done", true, null, true)) manager.Render();
+            var window = Field<McpToastWindow>(manager, "_window");
+            Point At() => window.TryGetWindowDeviceRect(out var topLeft, out _) ? topLeft : default(Point);
+            Pump(250);
+
+            var before = At();
+            GetWindowRect(handle, out var rect);
+            SetWindowPos(handle, IntPtr.Zero, rect.Left + 120, rect.Top + 80, 0, 0, 0x0001 | 0x0004 | 0x0010); // no size, z-order or focus change
+            WaitUntil(Pump, () => Math.Abs(At().X - before.X - 120) <= 1 && Math.Abs(At().Y - before.Y - 80) <= 1,
+                "the card did not follow its owner window");
+
+            // The state left behind when a bar docked at the left of every monitor is hidden: the card stands beside
+            // it and the remembered work areas still leave it out. Windows raises no display event for that.
+            const int bar = 400;
+            var home = At();
+            var monitors = Field<IReadOnlyList<ToastBounds>>(manager, "_cachedMonitorsPx");
+            SetField(manager, "_cachedMonitorsPx",
+                monitors.Select(m => new ToastBounds(m.Left + bar, m.Top, m.Width - bar, m.Height)).ToArray());
+            SetField(manager, "_lastTargetLeftPx", (int)home.X + bar);
+            window.SetPositionPixels((int)home.X + bar, (int)home.Y);
+            Expect(At().X == home.X + bar, "the fixture could not place the card beside the docked bar");
+            WaitUntil(Pump, () => At() == home, "the card stayed in the old work area after it changed without a display event");
+
+            // Reading every monitor on each tick is what the cache avoids.
+            monitors = Field<IReadOnlyList<ToastBounds>>(manager, "_cachedMonitorsPx");
+            Pump(250);
+            Expect(monitors != null && ReferenceEquals(monitors, Field<IReadOnlyList<ToastBounds>>(manager, "_cachedMonitorsPx")),
+                "an unchanged work area must keep the cached monitors");
+        }
+        finally { manager.DismissAllImmediate(); manager.Dispose(); owner.Close(); }
+        Console.WriteLine("PASS: LW-11 the card follows its owner window and a work area that changes without a display event");
     }
 
     /// <summary>LW-10: SystemEvents may call from its own thread; the placement cache is only touched on the toast thread.</summary>

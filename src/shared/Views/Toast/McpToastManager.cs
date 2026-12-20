@@ -650,6 +650,10 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         private void PositionWindowPixels(McpToastWindow window, ToastPositionOptions options,
             ToastBounds ownerPx, ToastBounds ownerWorkPx, double ownerDipPerPx, bool animate)
         {
+            // Resizing, hiding or docking a bar changes the work area without a display event. ownerWorkPx is read live.
+            if (_cachedMonitorsPx != null && !ContainsBounds(_cachedMonitorsPx, ownerWorkPx))
+                ClearPlacementCache();
+
             var ownerPxPerDip = ownerDipPerPx > 0 ? 1.0 / ownerDipPerPx : 1.0;
             var winPxPerDip = GetWindowPxPerDip(window, ownerPxPerDip);
             double widthPx, heightPx;
@@ -926,6 +930,17 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         private IReadOnlyList<ToastBounds> GetCachedMonitorWorkAreasPx()
         {
             return _cachedMonitorsPx ?? (_cachedMonitorsPx = GetAllMonitorWorkAreasPx());
+        }
+
+        private static bool ContainsBounds(IReadOnlyList<ToastBounds> areas, ToastBounds area)
+        {
+            for (var i = 0; i < areas.Count; i++)
+            {
+                if (areas[i].Left == area.Left && areas[i].Top == area.Top
+                    && areas[i].Width == area.Width && areas[i].Height == area.Height)
+                    return true;
+            }
+            return false;
         }
 
         private static IReadOnlyList<ToastBounds> GetAllMonitorWorkAreasPx()
