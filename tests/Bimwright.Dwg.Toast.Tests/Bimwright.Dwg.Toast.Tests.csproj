@@ -59,6 +59,7 @@
     <Compile Include="../../src/shared/Reports/Presentation/*.cs" LinkBase="Reports\Presentation" />
     <Compile Include="../../src/shared/Reports/Model/*.cs" LinkBase="Reports\Model" />
     <Compile Include="../../src/shared/Presentation/Common/*.cs" LinkBase="Presentation" />
+    <Compile Include="../../src/shared/Presentation/Toast/ToastCardViewModel.cs" Link="Presentation/ToastCardViewModel.cs" />
     <Compile Include="../../src/shared/Config/ReportsWindowState.cs" Link="ReportsWindowState.cs" />
     <Compile Include="../../src/shared/Infrastructure/ReleaseMetadataClient.cs" Link="ReleaseMetadataClient.cs" />
     <Compile Include="../../src/shared/Infrastructure/ReleaseNoticeCheck.cs" Link="ReleaseNoticeCheck.cs" />
