@@ -241,6 +241,8 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                     catch (Exception ex)
                     {
                         startupError = ex;
+                        _manager?.Dispose();
+                        _manager = null;
                         PluginLog.Debug("McpToastHost dedicated-thread startup failed: " + ex.Message);
                     }
                     finally
@@ -257,6 +259,8 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                     }
                     finally
                     {
+                        // Also covers a dispatcher that ends without Shutdown: the manager holds a static event.
+                        _manager?.Dispose();
                         if (_toastApplication != null)
                         {
                             try { _toastApplication.Shutdown(); }
@@ -399,7 +403,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             if (dispatcher == null || manager == null || dispatcher.HasShutdownStarted)
                 return;
 
-            dispatcher.BeginInvoke(new Action(() =>
+            dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
                 try
                 {

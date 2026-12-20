@@ -28,6 +28,11 @@ internal static class Program
                 ToastCardStateChecks.Run();
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--host")
+            {
+                HostRenderTests.Run();
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--localization")
             {
                 LocalizationVisualTests.Run();
@@ -144,6 +149,7 @@ internal static class Program
             CheckPauseKeepsTheCard();
             CheckSettingsKeepsTheCard();
             Console.WriteLine("PASS: single-card activity manager and WPF guards");
+            HostRenderTests.Run(); // keep last: it ends the process's WPF Application
             return 0;
         }
         catch (Exception ex)
