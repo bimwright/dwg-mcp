@@ -125,7 +125,9 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 Interval = TimeSpan.FromMilliseconds(BurstRenderIntervalMs)
             };
             _burstTimer.Tick += OnBurstTimerTick;
-            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            // Best-effort: without this event the owner's work area and a drag still refresh the cached bounds.
+            try { SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged; }
+            catch (Exception ex) { PluginLog.Debug("McpToastManager display subscription failed: " + ex.Message); }
         }
 
         public void SetOwnerHandle(IntPtr hwnd)
