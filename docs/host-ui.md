@@ -9,6 +9,7 @@ Activity toasts are on by default and never steal keyboard focus:
 - Displays gateway name, AutoCAD year, active agent name (for example `dwg-mcp 2027 - Claude`; hovering reveals the AutoCAD PID), latest tool name, and odometer-style Success, Failed, and Capture counters.
 - Allowlisted view captures appear as a centered thumbnail for at least 5 seconds; click the thumbnail to open the image, or click elsewhere on the card to open History or the latest agent report.
 - Hovering expands the recent-results list with a **Pause for today** button (silences all `dwg-mcp` activity cards on the machine until local midnight, with immediate **Resume**).
+- The card does not animate when Windows animations are off or AutoCAD runs in a Remote Desktop session.
 - While AutoCAD is minimized or showing a modal dialog, counts continue tracking and the card renders once the frame is usable again.
 - Commands: `MCPTOAST` toggles toasts; `MCPSETTINGS` opens Settings (idle timeout 10/20/30/60s, default 20s, toast corner, branding toggle, UI language, and update check toggle).
 - Stored in `%LOCALAPPDATA%\Bimwright\dwg-mcp\settings.json`; `BIMWRIGHT_DWG_ENABLE_TOAST=0` overrides at launch.
