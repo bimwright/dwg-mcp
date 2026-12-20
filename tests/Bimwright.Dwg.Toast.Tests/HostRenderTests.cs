@@ -27,6 +27,7 @@ internal static class HostRenderTests
     {
         CheckDisplayChangeReachesTheToastThread();
         CheckDisposeReleasesTheManager();
+        CheckLateDrawFailureIsContained();
         CheckFlushDrawsAtOnce();
         CheckLiveResults(dedicatedThread: false);
         // Last in the process: ending the toast's own thread also ends the AppDomain's only WPF Application, and no
@@ -206,6 +207,53 @@ internal static class HostRenderTests
             Directory.Delete(sandbox, recursive: true);
         }
         Console.WriteLine("PASS: LW-08 held results are drawn at once when the dialog closes, also during a drag");
+    }
+
+    /// <summary>The last redraw of a burst runs from a timer: a failure there is logged and never reaches AutoCAD's dispatcher.</summary>
+    private static void CheckLateDrawFailureIsContained()
+    {
+        var activity = new ActivityAggregator(() => 60);
+        var marker = "fixture draw failure " + Guid.NewGuid().ToString("N");
+        var fail = false;
+        var failures = 0;
+        Exception escaped = null;
+        var manager = new McpToastManager(Dispatcher.CurrentDispatcher, activity, motionEnabled: () => false,
+            instanceIdentity: () =>
+            {
+                if (!fail) return null;
+                failures++;
+                throw new InvalidOperationException(marker);
+            });
+        void Add(string title)
+        {
+            if (activity.RecordResult(title, "Done", true, null, true)) manager.ScheduleRender();
+        }
+        DispatcherUnhandledExceptionEventHandler onUnhandled = (_, e) => { escaped = e.Exception; e.Handled = true; };
+        Dispatcher.CurrentDispatcher.UnhandledException += onUnhandled;
+        try
+        {
+            Add("List Layers");
+            JustDrawn(manager);
+            Add("List Blocks");
+            fail = true;
+            WaitUntil(Pump, () => failures > 0, "the last redraw of a burst never ran");
+            Expect(escaped == null, "a failed redraw reached the dispatcher: " + escaped?.Message);
+            fail = false;
+            Add("Save Drawing");
+            WaitUntil(Pump, () => Card(Field<McpToastWindow>(manager, "_window"))?.Title == "Save Drawing",
+                "the card stopped drawing after a failed redraw");
+            DiagnosticLog.Flush(5000);
+            var log = Path.Combine(DiagnosticLog.LocalAppDataOverride, "Bimwright", "dwg-mcp", "dwg-mcp.log");
+            Expect(File.ReadAllText(log).Contains(marker), "a failed redraw was not logged");
+        }
+        finally
+        {
+            fail = false;
+            Dispatcher.CurrentDispatcher.UnhandledException -= onUnhandled;
+            manager.DismissAllImmediate();
+            manager.Dispose();
+        }
+        Console.WriteLine("PASS: a failed redraw at the end of a burst is logged, does not reach the dispatcher and the next result draws");
     }
 
     /// <summary>LW-10: SystemEvents may call from its own thread; the placement cache is only touched on the toast thread.</summary>

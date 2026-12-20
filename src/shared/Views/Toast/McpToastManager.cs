@@ -191,7 +191,12 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             if (!_burstRenderPending)
                 return;
             _burstRenderPending = false;
-            Render();
+            try { Render(); }
+            catch (Exception ex)
+            {
+                // The host catches and logs a posted draw. This one runs from a timer, so AutoCAD's dispatcher would get it.
+                PluginLog.Debug("McpToastManager burst render failed: " + ex);
+            }
         }
 
         /// <summary>
