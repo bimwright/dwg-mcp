@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace Bimwright.Dwg.Plugin.Drawing
 {
@@ -87,7 +88,10 @@ namespace Bimwright.Dwg.Plugin.Drawing
                         return true;
 
                     case VariableType.Double:
-                        coercedValue = Convert.ToDouble(rawValue);
+                        // Text comes from the agent, which always writes a decimal point; the Windows regional format must not apply.
+                        coercedValue = rawValue is string text
+                            ? double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)
+                            : Convert.ToDouble(rawValue);
                         return true;
                 }
             }

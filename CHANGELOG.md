@@ -15,6 +15,7 @@
 - Fix a script that throws `OperationCanceledException` being reported as "execution cancelled after 30s", as if it had not run. It is now a script error with `executed: true`; its changes may already be in the drawing.
 - Fix `dwg_capture_view_image` failing on paper-space layouts, also when AutoCAD is idle (issue #58). AutoCAD writes temporary views and dictionaries into the drawing while it renders a layout, and the capture took them for a user's edit.
 - Fix `dwg_inspect_view_region`, `dwg_restore_view` and paged reads (`dwg_query_entities` cursors, `dwg_get_drawing_profile` snapshots) refusing an unchanged drawing as changed. AutoCAD 2024 updates a drawing's associative network on every command, and that counted as an edit.
+- Fix `dwg_set_system_variable` misreading a decimal number sent as text (`"2.5"`) for `DIMSCALE` or `TEXTSIZE` when the Windows regional format uses a decimal comma: Vietnamese, German or Spanish (Spain) set 25 without an error, Russian or French refused it. The decimal separator is now always a dot, and text with a comma (`"2,5"`, `"1,000"`) is refused on every computer. Numbers sent as numbers were always read correctly. Failing tests on a Russian computer were reported in #62.
 - When `dwg_capture_view_image` refuses a capture because the drawing, layout, viewport or camera changed, the error now names the fields that changed (for example `document.observed_revision`), without their values.
 
 ## 2.6.1 — 2026-12-19
