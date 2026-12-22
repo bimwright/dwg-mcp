@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Newtonsoft.Json.Linq;
 
 namespace Bimwright.Dwg.Plugin.View
@@ -18,8 +20,26 @@ namespace Bimwright.Dwg.Plugin.View
         internal static void EnsureUnchanged(JObject before, JObject after)
         {
             if (!JToken.DeepEquals(before, after))
-                throw new InvalidOperationException("drawing, layout, viewport or camera changed during capture; retry after the view settles");
+                throw new InvalidOperationException("drawing, layout, viewport or camera changed during capture (changed: "
+                    + string.Join(", ", ChangedFields(before, after)) + "); retry after the view settles");
         }
+
+        // Names only: values such as layout names stay out of the error.
+        private static IEnumerable<string> ChangedFields(JObject before, JObject after)
+        {
+            foreach (var section in Names(before).Union(Names(after)))
+            {
+                if (!(before[section] is JObject a) || !(after[section] is JObject b))
+                {
+                    if (!JToken.DeepEquals(before[section], after[section])) yield return section;
+                    continue;
+                }
+                foreach (var field in Names(a).Union(Names(b)))
+                    if (!JToken.DeepEquals(a[field], b[field])) yield return section + "." + field;
+            }
+        }
+
+        private static IEnumerable<string> Names(JObject value) => value.Properties().Select(p => p.Name);
 
         internal static JObject BuildResult(
             JObject context, string outputPath, string imageFormat, int actualWidth, int actualHeight,
