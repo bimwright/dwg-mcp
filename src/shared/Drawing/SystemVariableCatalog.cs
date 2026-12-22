@@ -75,7 +75,7 @@ namespace Bimwright.Dwg.Plugin.Drawing
                 switch (meta.Type)
                 {
                     case VariableType.String:
-                        coercedValue = rawValue.ToString();
+                        coercedValue = Convert.ToString(rawValue, CultureInfo.InvariantCulture);
                         return true;
 
                     case VariableType.Int:
@@ -97,7 +97,7 @@ namespace Bimwright.Dwg.Plugin.Drawing
             }
             catch (Exception)
             {
-                error = $"value '{rawValue}' cannot be coerced to variable type {meta.Type}";
+                error = FormattableString.Invariant($"value '{rawValue}' cannot be coerced to variable type {meta.Type}");
                 return false;
             }
 

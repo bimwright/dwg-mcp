@@ -118,6 +118,22 @@ namespace Bimwright.Dwg.Tests
             });
         }
 
+        [Theory]
+        [InlineData("en-US")]
+        [InlineData("vi-VN")]
+        [InlineData("ru-RU")]
+        [InlineData("es-ES")]
+        [InlineData("fr-FR")]
+        [InlineData("ar-SA")]
+        public void Coerce_WritesNumbersAsTextWithDecimalPointUnderEveryRegionalFormat(string culture)
+        {
+            InCulture(culture, () =>
+            {
+                AssertCoerces("CLAYER", 2.5d, "2.5");
+                AssertRefuses("OSMODE", 3000000000.5d, "value '3000000000.5' cannot be coerced to variable type Int");
+            });
+        }
+
         private static void AssertCoerces(string name, object input, object expected)
         {
             var success = SystemVariableCatalog.TryCoerceValue(name, input, out var coerced, out var error);
