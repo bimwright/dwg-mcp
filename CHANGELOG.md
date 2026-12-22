@@ -10,6 +10,8 @@
   - Motion is off in a Remote Desktop session, as it already was when Windows animations are off.
 - Fix `dwg_send_code` promising that a running script is cancelled after 30 seconds (issue #58). Only compilation stops at 30 seconds: a running script keeps AutoCAD's main thread until it returns, so a slow native call can leave AutoCAD busy or freeze it. The tool description and docs now say so.
 - Fix a script that throws `OperationCanceledException` being reported as "execution cancelled after 30s", as if it had not run. It is now a script error with `executed: true`; its changes may already be in the drawing.
+- Fix `dwg_capture_view_image` failing on paper-space layouts, also when AutoCAD is idle (issue #58). AutoCAD writes temporary views and dictionaries into the drawing while it renders a layout, and the capture took them for a user's edit.
+- Fix `dwg_inspect_view_region`, `dwg_restore_view` and paged reads (`dwg_query_entities` cursors, `dwg_get_drawing_profile` snapshots) refusing an unchanged drawing as changed. AutoCAD 2024 updates a drawing's associative network on every command, and that counted as an edit.
 - When `dwg_capture_view_image` refuses a capture because the drawing, layout, viewport or camera changed, the error now names the fields that changed (for example `document.observed_revision`), without their values.
 
 ## 2.6.1 — 2026-12-19
