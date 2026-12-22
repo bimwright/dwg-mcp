@@ -55,9 +55,9 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
         public SettingsWindow()
         {
             Title = L.T("settings.title");
-            Width = 560;
-            Height = 460;
-            MinWidth = 480;
+            Width = L.Locale == "ru" ? 740 : 560;
+            Height = L.Locale == "ru" ? 600 : 460;
+            MinWidth = L.Locale == "ru" ? 520 : 480;
             MinHeight = 380;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = Brushes.White;
@@ -80,6 +80,8 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
             };
             _applyNote = new TextBlock
             {
+                MaxWidth = L.Locale == "ru" ? 175 : double.PositiveInfinity,
+                TextWrapping = TextWrapping.Wrap,
                 Foreground = Brushes.IndianRed,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 10, 0)
@@ -515,10 +517,11 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
             panel.Children.Add(status);
 
             var grid = new GridView();
-            grid.Columns.Add(Column(L.T("settings.tools.name"), "Name", 180));
-            grid.Columns.Add(Column(L.T("settings.tools.description"), "Description", 220));
-            grid.Columns.Add(Column(L.T("settings.tools.source"), "Source", 70));
-            grid.Columns.Add(Column(L.T("settings.tools.timeout"), "TimeoutSeconds", 70));
+            var russian = L.Locale == "ru";
+            grid.Columns.Add(Column(L.T("settings.tools.name"), "Name", russian ? 216 : 180));
+            grid.Columns.Add(Column(L.T("settings.tools.description"), "Description", russian ? 250 : 220));
+            grid.Columns.Add(Column(L.T("settings.tools.source"), "Source", russian ? 96 : 70));
+            grid.Columns.Add(Column(L.T("settings.tools.timeout"), "TimeoutSeconds", russian ? 73 : 70));
             var itemStyle = new Style(typeof(ListViewItem));
             itemStyle.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("Description")));
             tools = new ListView { View = grid, ItemContainerStyle = itemStyle };
@@ -575,7 +578,7 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
                 : L.T("settings.general.listener.on");
             _startupText.Text = L.T("settings.general.startup",
                 ("state", L.T(App.AutoStartTransport ? "settings.general.listener.on" : "settings.general.listener.off")),
-                ("source", App.AutoStartSource));
+                ("source", L.SourceLabel(App.AutoStartSource)));
             _startupSaveNote.Text = string.IsNullOrEmpty(App.AutoStartSaveError) ? string.Empty
                 : L.T("settings.general.startup.saveFailed") + " " + App.AutoStartSaveError;
             var canCopy = running && !pipe && port.HasValue;
@@ -640,11 +643,22 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
             var rows = new List<ToolCatalogEntry>();
             foreach (var tool in ToolCatalogStore.Snapshot())
             {
+                var description = tool.Source == "built-in" ? L.ToolLabel(tool.Name, tool.Description) : tool.Description;
                 if (query.Length == 0
                     || (tool.Name != null && tool.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                    || (description != null && description.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
                     || (tool.Description != null && tool.Description.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0))
                 {
-                    rows.Add(tool);
+                    // Snapshot shares its entries with History. Localize the displayed row only.
+                    rows.Add(new ToolCatalogEntry
+                    {
+                        Name = tool.Name,
+                        Description = description,
+                        Source = L.SourceLabel(tool.Source),
+                        TimeoutSeconds = tool.TimeoutSeconds,
+                        FullDescriptionEn = tool.FullDescriptionEn,
+                        ParametersSchema = tool.ParametersSchema
+                    });
                 }
             }
             _tools.ItemsSource = rows;
@@ -744,6 +758,19 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
 
         private static GridViewColumn Column(string header, string path, double width)
         {
+            if (L.Locale == "ru" && (path == "Description" || path == "Name"))
+            {
+                var cell = new FrameworkElementFactory(typeof(TextBlock));
+                cell.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(path));
+                cell.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+                cell.SetValue(TextBlock.MarginProperty, new Thickness(0, 2, 0, 2));
+                return new GridViewColumn
+                {
+                    Header = header,
+                    Width = width,
+                    CellTemplate = new DataTemplate { VisualTree = cell }
+                };
+            }
             return new GridViewColumn { Header = header, DisplayMemberBinding = new System.Windows.Data.Binding(path), Width = width };
         }
     }

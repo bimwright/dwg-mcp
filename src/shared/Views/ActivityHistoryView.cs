@@ -715,6 +715,7 @@ namespace Bimwright.Dwg.Plugin.Views
             var pluginDesc = !string.IsNullOrWhiteSpace(entry.ToolDescription)
                 ? entry.ToolDescription
                 : entry.Summary ?? string.Empty;
+            pluginDesc = L.ToolLabel(entry.CommandName, pluginDesc);
             _whatDesc.Text = pluginDesc;
             _whatDesc.Visibility = string.IsNullOrEmpty(pluginDesc) && _vm.ShowServerDescription
                 ? Visibility.Collapsed

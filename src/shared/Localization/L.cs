@@ -28,6 +28,17 @@ namespace Bimwright.Dwg.Plugin.Localization
         }
 
         public static string T(string key, params (string Name, object Value)[] args) => Current.Text(key, args);
+
+        // Optional UI labels. Keep the original MCP name, schema and server description on the wire.
+        internal static string ToolLabel(string name, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return fallback;
+            var key = name.StartsWith("dwg_", StringComparison.OrdinalIgnoreCase) ? name : "dwg_" + name;
+            if (key == "dwg_apply_bake") key = "dwg_accept_bake_suggestion";
+            return Current.Label(key, fallback);
+        }
+
+        internal static string SourceLabel(string source) => Current.Label("source." + source, source);
     }
 
     internal sealed class StringTable
@@ -36,6 +47,7 @@ namespace Bimwright.Dwg.Plugin.Localization
             RegexOptions.CultureInvariant);
         private readonly IReadOnlyDictionary<string, string> _english;
         private readonly IReadOnlyDictionary<string, string> _localized;
+        private readonly Lazy<IReadOnlyDictionary<string, string>> _labels;
 
         private StringTable(string locale, IReadOnlyDictionary<string, string> english, IReadOnlyDictionary<string, string> localized)
         {
@@ -43,6 +55,13 @@ namespace Bimwright.Dwg.Plugin.Localization
             Culture = LocaleResolver.Culture(locale);
             _english = english;
             _localized = localized;
+            _labels = new Lazy<IReadOnlyDictionary<string, string>>(() => EmbeddedCatalog.Load(locale, "tools"));
+        }
+
+        internal string Label(string key, string fallback)
+        {
+            var labels = _labels.Value;
+            return labels != null && labels.TryGetValue(key, out var value) ? value : fallback;
         }
 
         internal string Locale { get; }
@@ -99,12 +118,14 @@ namespace Bimwright.Dwg.Plugin.Localization
 
     internal static class EmbeddedCatalog
     {
-        internal static IReadOnlyDictionary<string, string> Load(string locale)
+        internal static IReadOnlyDictionary<string, string> Load(string locale) => Load(locale, "strings");
+
+        internal static IReadOnlyDictionary<string, string> Load(string locale, string catalog)
         {
             try
             {
                 using (var stream = typeof(EmbeddedCatalog).Assembly.GetManifestResourceStream(
-                    "Bimwright.Dwg.Localization.strings." + locale + ".json"))
+                    "Bimwright.Dwg.Localization." + catalog + "." + locale + ".json"))
                 {
                     if (stream == null) return null;
                     using (var reader = new StreamReader(stream, new UTF8Encoding(false, true), false))
