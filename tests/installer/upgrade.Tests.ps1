@@ -83,6 +83,9 @@ function Write-FixtureManifest {
 function New-Fixture([bool]$Legacy=$false) {
     $script:caseRoot=Join-Path $testRoot ([guid]::NewGuid().ToString('N'))
     $env:USERPROFILE=Join-Path $script:caseRoot 'profile/user'
+    # Windows PowerShell finds LocalApplicationData under USERPROFILE. Without this folder it gets an empty path and
+    # writes its module cache (Microsoft\Windows\PowerShell\) into the current folder, which is the repository.
+    New-Item -ItemType Directory -Path "$env:USERPROFILE\AppData\Local" -Force | Out-Null
     $env:APPDATA=Join-Path $script:caseRoot 'profile/roaming'
     $env:LOCALAPPDATA=Join-Path $script:caseRoot 'profile/local'
     $script:SourceDir=Join-Path $script:caseRoot 'package'
