@@ -57,7 +57,8 @@ namespace Bimwright.Dwg.Plugin.Views.Settings
             Title = L.T("settings.title");
             Width = L.Locale == "ru" ? 740 : 560;
             Height = L.Locale == "ru" ? 600 : 460;
-            MinWidth = L.Locale == "ru" ? 520 : 480;
+            // AutoCAD restores the last saved size over Width; only a minimum keeps the Russian tool columns visible.
+            MinWidth = L.Locale == "ru" ? 740 : 480;
             MinHeight = 380;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = Brushes.White;

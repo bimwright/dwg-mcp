@@ -35,7 +35,11 @@ internal static class LocalizationVisualTests
                     Measure(settings);
                     var combo = LogicalChildren(settings).OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == L.T("settings.language.label"));
                     Check(combo.Items.Cast<ComboBoxItem>().Select(i => (string)i.Content).SequenceEqual(new[] { "English", "Tiếng Việt", "简体中文", "Русский" }), "Language choices");
-                    if (locale == "ru") CheckRussianToolSearch(settings);
+                    if (locale == "ru")
+                    {
+                        CheckRussianToolSearch(settings);
+                        CheckRussianToolColumnsFitTheSizeAutoCadRestores();
+                    }
                     var next = locale == "vi" ? "zh-CN" : "vi";
                     combo.SelectedValue = next;
                     Check(PluginSettings.LoadUiLanguage() == next && L.Locale == locale, "Locale must change only at startup");
@@ -110,6 +114,37 @@ internal static class LocalizationVisualTests
             Check(ToolCatalogStore.FindTool("health").Description == "Original description", "Original catalog");
         }
         finally { ToolCatalogStore.Clear(); }
+    }
+
+    // AutoCAD saves each modeless window's size and applies it again when the window opens, over the size set in the
+    // constructor. A size saved with the English labels (560x460) must not hide the Russian columns.
+    private static void CheckRussianToolColumnsFitTheSizeAutoCadRestores()
+    {
+        var tools = new Newtonsoft.Json.Linq.JArray();
+        for (var i = 0; i < 60; i++) // enough rows for the vertical scroll bar, which takes width from the columns
+            tools.Add(new Newtonsoft.Json.Linq.JObject { ["name"] = "dwg_fixture_" + i, ["description"] = "Fixture", ["source"] = "built-in" });
+        var settings = new SettingsWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = 50, Top = 50, ShowInTaskbar = false, ShowActivated = false };
+        try
+        {
+            Check(ToolCatalogStore.AcceptJson(new Newtonsoft.Json.Linq.JObject { ["tools"] = tools }) == null, "Tool fixture");
+            settings.Width = 560;
+            settings.Height = 460;
+            settings.Show();
+            var list = LogicalChildren(settings).OfType<ListView>().Single();
+            LogicalChildren(settings).OfType<TabControl>().Single().SelectedItem = LogicalChildren(settings).OfType<TabItem>().Single(t => LogicalChildren(t).Contains(list));
+            settings.UpdateLayout();
+            var scroll = VisualChildren(list).OfType<ScrollViewer>().First();
+            Check(scroll.ComputedVerticalScrollBarVisibility == Visibility.Visible, "Tool rows must overflow");
+            Check(scroll.ScrollableWidth == 0, $"Tool columns hidden by {scroll.ScrollableWidth:0} px at the size AutoCAD restores");
+        }
+        finally { settings.Close(); ToolCatalogStore.Clear(); }
+    }
+
+    private static IEnumerable<DependencyObject> VisualChildren(DependencyObject parent)
+    {
+        yield return parent;
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+            foreach (var child in VisualChildren(System.Windows.Media.VisualTreeHelper.GetChild(parent, i))) yield return child;
     }
 
     private static IEnumerable<DependencyObject> LogicalChildren(DependencyObject parent)
