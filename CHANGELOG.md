@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `install.ps1 -Years` and the Windows Setup now change only the AutoCAD versions you choose, as in rvt-mcp. Until now every version that already had dwg-mcp was updated as well. A version you leave out keeps its plug-in and is reported as `unchanged`, with the warning `MANAGED_YEAR_KEPT` when it does not match the new server. Without `-Years`, all of them are updated as before.
 - The activity toast does less work on AutoCAD's UI thread, as in rvt-mcp 2.6.1. What it reports and its settings are unchanged.
   - A burst of tool results redraws the card at most about 16 times a second instead of once per result. The last result is always shown. Status cards, pause and on/off still show at once, or with a redraw that is already waiting (at most 60 ms).
   - The card no longer uses blur, shadow or mask effects, and opening and closing it resizes the window at most twice instead of on every frame. The shadow is drawn as two flat layers, and the light that followed the pointer is gone.

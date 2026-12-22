@@ -202,6 +202,25 @@ try {
         Assert ($code -ne 0) 'Setup left out a requested AutoCAD version and reported success'
         Assert (-not (Test-Path -LiteralPath $script:root) -and -not (Test-Path -LiteralPath $installedApps)) 'Setup changed something'
     }
+    Test 'IC-GUI-04 IC-YRS-02 /YEARS leaves another AutoCAD version as it is, and the plan says so' {
+        New-Case
+        $other = $Product.ExtraManagedYear
+        Add-ProductManagedYear $other
+        $keptDir = Get-ProductPluginPath $other
+        $bundleManifest = Join-Path (Get-ProductBundleRoot) 'PackageContents.xml'
+        Write-Text $bundleManifest ('<?xml version="1.0" encoding="utf-8"?><ApplicationPackage SchemaVersion="1.0" ProductCode="{{8A3F7B2D-1C4E-4D5F-9A6B-7E8C9D0F1A2B}}"><Components><ComponentEntry AppName="older release" ModuleName="./Contents/{0}/Bimwright.Dwg.Plugin.Acad{1}.dll" /></Components></ApplicationPackage>' -f $other, ($other - 2000))
+        $before = @(Get-ChildItem -LiteralPath $keptDir -Recurse -File | Get-FileHash | ForEach-Object { $_.Hash }) -join ','
+        $plan = Invoke-Bridge 'Preview' @('-Years', "$year")
+        Assert ((@(Get-Listed $plan.years 'action') -join ',') -eq 'installed,unchanged') "Plan: $(@(Get-Listed $plan.years 'action') -join ',')"
+        $notes = @(Get-Listed $plan.warnings)
+        Assert ($notes.Count -eq 1 -and $notes[0] -match "$other") "Warnings: $($notes -join ' | ')"
+        Install-Exe
+        Assert (Test-Path -LiteralPath (Join-Path (Get-ProductPluginPath $year) $pluginDll)) 'Chosen version not installed'
+        Assert ($before -and (@(Get-ChildItem -LiteralPath $keptDir -Recurse -File | Get-FileHash | ForEach-Object { $_.Hash }) -join ',') -eq $before) 'The other version changed'
+        [xml]$installed = [IO.File]::ReadAllText($bundleManifest)
+        $modules = @($installed.ApplicationPackage.Components | ForEach-Object { [string]$_.ComponentEntry.ModuleName })
+        Assert ($modules.Count -eq 2 -and @($modules -match "/$other/").Count -eq 1 -and @($modules -match "/$year/").Count -eq 1) "AutoCAD would not load both versions: $($modules -join ', ')"
+    }
     Test 'IC-GUI-04 IC-LAY-03 An old data folder that blocks the install stops Setup at the plan' {
         New-Case
         Write-Text (Join-Path $env:LOCALAPPDATA 'Bimwright\Dwg\a.txt') 'x'
