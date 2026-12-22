@@ -24,7 +24,7 @@ powershell -ExecutionPolicy Bypass -File "$dir\install.ps1" -Years 2024 -Client 
 
 What `install.ps1` does:
 
-- Detects installed AutoCAD years (where `acad.exe` exists) and installs every matching packed year; `-Years 2024,2025,2026` selects an explicit list.
+- Detects installed AutoCAD years (where `acad.exe` exists) and installs every matching packed year; `-Years 2024,2025,2026` selects an explicit list, and only those years change.
 - Requires AutoCAD to be closed; caught errors trigger hash-verified recovery of recorded server, plugin, and client-config replacements, reporting retained backup paths if restoration is incomplete.
 - Deploys `%APPDATA%\Autodesk\ApplicationPlugins\Bimwright.Dwg.bundle\` (removing stale bundles with the same ProductCode) and installs the server at the fixed path `%LOCALAPPDATA%\Bimwright\dwg-mcp\server\current\dwg-mcp.exe`.
 - Seeds `%LOCALAPPDATA%\Bimwright\dwg-mcp\dwgmcp.config.json` with `"toolsets": ["all"]` on a fresh install; an existing `toolsets` key is preserved.
@@ -57,7 +57,7 @@ From v2.6.1, `DwgMcp.Setup-v<version>-win-x64.exe` is the same package with a wi
 
 1. Compare the file with its `.sha256` asset: `Get-FileHash .\DwgMcp.Setup-v<version>-win-x64.exe`. The file is not code-signed yet, so Windows SmartScreen may show a warning.
 2. Close AutoCAD and run the file as your normal Windows user. It needs no administrator rights.
-3. Choose the AutoCAD versions. A version that already has dwg-mcp is always updated with the rest, because every installed AutoCAD version must match the server.
+3. Choose the AutoCAD versions to add or update. A version you leave unticked stays as it is. If it already has dwg-mcp, its older plug-in then runs with the newer server, and some tools may not work there until you update it too.
 4. Tick the AI apps to connect. None is ticked for you, and an app that already starts this server needs no tick. Claude Desktop uses the [`.mcpb` extension](#claude-desktop-extension-mcpb) instead.
 5. Check the plan and click **Install**. Nothing changes before that. The last page says what is left to do; "installed" does not mean that AutoCAD and your AI app are connected yet, so finish with the verification step of the [README quick start](../README.md#quick-start).
 
@@ -70,7 +70,7 @@ Switches for an unattended run, for example by an IT administrator for the signe
 | Command | Effect |
 |---|---|
 | `DwgMcp.Setup-v<version>-win-x64.exe /VERYSILENT /SUPPRESSMSGBOXES` | Install for every detected AutoCAD version; connect no AI app |
-| `... /YEARS=2025,2026` | Only these AutoCAD versions (plus those that already have dwg-mcp) |
+| `... /YEARS=2025,2026` | Only these AutoCAD versions; another one that already has dwg-mcp stays as it is |
 | `... /CLIENTS=codex,vscode` | Also connect these AI apps, with the names `install.ps1 -Client` takes |
 | `... /LOG="C:\path\setup.log"` | Write the log there instead of `%TEMP%` |
 | `"%LOCALAPPDATA%\Bimwright\dwg-mcp\setup\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES` | Remove dwg-mcp and keep user data; add `/PURGE` to delete user data too |

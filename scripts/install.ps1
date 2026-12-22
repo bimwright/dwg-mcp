@@ -29,11 +29,12 @@
 
   Every replacement is recorded and rolled back on error. Other bundles
   carrying dwg-mcp's ProductCode (Bimwright-era copies) are removed; a
-  machine-wide copy under %ProgramData% blocks the install. Every plug-in
-  left in the bundle comes from the package, the same release as the server:
-  a year already in the bundle but not selected is replaced from the package,
-  or removed with a warning when the package does not ship it. The installed
-  bundle is verified against the package and the server is started once
+  machine-wide copy under %ProgramData% blocks the install. With -Years
+  only those AutoCAD years change: another year already in the bundle keeps its
+  plug-in, with a warning when it does not match the new server. Without -Years
+  every year in the bundle is replaced from the package, or removed with a
+  warning when the package does not ship it. The installed bundle is verified
+  against the package and the server is started once
   with --help.
 
   From the repo (no bundle/ beside this script) it deploys
@@ -42,6 +43,11 @@
 .PARAMETER SourceDir
   Setup root or plugin source directory. Defaults to the current setup root
   when bundle/ or server/ exists beside this script.
+
+.PARAMETER Years
+  AutoCAD years to install or update, as a comma list (2022-2027). Other years
+  are left as they are. Omitted: every detected AutoCAD the package ships and
+  every year already in the bundle. With -Uninstall, removes only those years.
 
 .PARAMETER Uninstall
   Remove the Bimwright.Dwg plugin bundle (and stale bundles with the same
@@ -262,19 +268,35 @@ function Find-MachineWideDuplicates {
     return $found
 }
 
+# The host year a PackageContents.xml component is for; 0 when it names none.
+function Get-ComponentYear($Component) {
+    if ([string]$Component.ComponentEntry.ModuleName -match '(\d{4})[\\/][^\\/]+\.dll') { return [int]$Matches[1] }
+    return 0
+}
+
 # Write a PackageContents.xml covering $coverYears to $OutPath, from a
 # template (the package's own manifest when present, else the repo's
 # scripts\PackageContents.xml). XmlWriter to file keeps the utf-8
 # declaration honest - StringWriter would mislabel it utf-16.
-function Save-BundleManifest([string]$OutPath, [int[]]$CoverYears, [string]$TemplatePath, [string]$ExistingPath) {
+# With $KeepYears, only those years come from $ExistingPath, as it has them.
+function Save-BundleManifest([string]$OutPath, [int[]]$CoverYears, [string]$TemplatePath, [string]$ExistingPath, [int[]]$KeepYears = @()) {
     [xml]$xml = Get-Content -LiteralPath $TemplatePath -Raw
     if ($ExistingPath -and [IO.File]::Exists($ExistingPath)) {
         [xml]$existing = [IO.File]::ReadAllText($ExistingPath)
+        $existingYears = @($existing.ApplicationPackage.Components | ForEach-Object { Get-ComponentYear $_ })
+        foreach ($component in @($xml.ApplicationPackage.Components)) {
+            $year = Get-ComponentYear $component
+            if ($KeepYears -contains $year -and $existingYears -contains $year) { [void]$xml.ApplicationPackage.RemoveChild($component) }
+        }
         foreach ($component in @($existing.ApplicationPackage.Components)) {
+            if ($KeepYears.Count -and $KeepYears -notcontains (Get-ComponentYear $component)) { continue }
             $module = [string]$component.ComponentEntry.ModuleName
             if ($module -match '(\d{4})[\\/][^\\/]+\.dll' -and $CoverYears -contains [int]$Matches[1] -and
                 @($xml.ApplicationPackage.Components | Where-Object { [string]$_.ComponentEntry.ModuleName -eq $module }).Count -eq 0) {
-                [void]$xml.ApplicationPackage.AppendChild($xml.ImportNode($component, $true))
+                $imported = $xml.ImportNode($component, $true)
+                # Releases before 2.5.3 wrote AutoCAD, which Civil 3D, Plant 3D and other verticals do not load.
+                foreach ($requirements in @($imported.SelectNodes('RuntimeRequirements[@Platform="AutoCAD"]'))) { $requirements.SetAttribute('Platform', 'AutoCAD*') }
+                [void]$xml.ApplicationPackage.AppendChild($imported)
             }
         }
     }
@@ -2090,6 +2112,32 @@ function Get-DwgLegacyRootState {
     return [ordered]@{ path = $old; status = $status }
 }
 
+# The one plan -Inspect, -WhatIf and install follow (IC-YRS-01..03). -Years is
+# exactly what changes: another managed year is kept as it is. Without -Years
+# every managed year follows the package, and one it lacks is dropped.
+function Get-DwgYearPlan([int[]]$Requested, [int[]]$Packed, [int[]]$Detected, [int[]]$Managed) {
+    $selected = @(if ($Requested.Count) { $Requested | Sort-Object -Unique } else { $Packed | Where-Object { $Detected -contains $_ } })
+    $others = @($Managed | Where-Object { $selected -notcontains $_ })
+    # Plug-ins from before the data folder moved keep using the old folder, which
+    # this install moves away: the new server could not find them, so none is kept.
+    $keep = @(if ($Requested.Count -and (Get-DwgLegacyRootState).status -ne 'pending') { $others })
+    $rest = @($others | Where-Object { $keep -notcontains $_ })
+    return [pscustomobject]@{
+        Selected  = $selected
+        Keep      = $keep
+        Refresh   = @($rest | Where-Object { $Packed -contains $_ })
+        Drop      = @($rest | Where-Object { $Packed -notcontains $_ })
+        NotPacked = @($selected | Where-Object { $Packed -notcontains $_ })
+    }
+}
+
+# Version of an installed plug-in, for example 2.5.3+bf47ce05...; empty when unreadable.
+function Get-DwgPluginVersion([int]$Year) {
+    $dll = Join-Path $script:bundleTargetRoot ('Contents\{0}\Bimwright.Dwg.Plugin.Acad{1:00}.dll' -f $Year, ($Year - 2000))
+    if (-not [IO.File]::Exists($dll)) { return '' }
+    return ([string][Diagnostics.FileVersionInfo]::GetVersionInfo($dll).ProductVersion).Trim()
+}
+
 # State shared by -Inspect and install: package, host, what is installed now.
 function Set-DwgResultState([int[]]$Packed, [int[]]$Selected, [int[]]$Managed) {
     if (-not $script:bwResult) { return }
@@ -2104,7 +2152,7 @@ function Set-DwgResultState([int[]]$Packed, [int[]]$Selected, [int[]]$Managed) {
     if ($script:bwResult.host.running) { Add-BwNextStep 'CLOSE_HOST' 'Close every AutoCAD window, then run the installer again.' }
 }
 
-function Add-DwgPluginResults([int[]]$Selected, [int[]]$Refresh, [int[]]$Drop, [int[]]$Managed, [int[]]$Packed) {
+function Add-DwgPluginResults([int[]]$Selected, [int[]]$Refresh, [int[]]$Drop, [int[]]$Managed, [int[]]$Packed, [int[]]$Keep = @()) {
     foreach ($year in $Selected) {
         $missing = $Packed.Count -and $Packed -notcontains $year
         Add-BwResultItem 'plugins' ([ordered]@{ year = $year; path = (Join-Path $script:bundleTargetRoot "Contents\$year")
@@ -2117,6 +2165,13 @@ function Add-DwgPluginResults([int[]]$Selected, [int[]]$Refresh, [int[]]$Drop, [
     foreach ($year in $Drop) {
         Add-BwResultItem 'plugins' ([ordered]@{ year = $year; path = (Join-Path $script:bundleTargetRoot "Contents\$year"); action = 'dropped'; reason = 'not in this package' })
         Add-BwWarning 'MANAGED_YEAR_DROPPED' "AutoCAD ${year}: this package has no plug-in for it, so the installed one is removed. Keep an older release for that year or use another AutoCAD year."
+    }
+    foreach ($year in $Keep) {
+        Add-BwResultItem 'plugins' ([ordered]@{ year = $year; path = (Join-Path $script:bundleTargetRoot "Contents\$year"); action = 'unchanged'; reason = 'not selected' })
+        $version = Get-DwgPluginVersion $year
+        $release = $setupVersion.TrimStart('v')
+        if ($version -eq ('{0}+{1}' -f $release, $(if ($manifest) { $manifest.commit }))) { continue }
+        Add-BwWarning 'MANAGED_YEAR_KEPT' ("AutoCAD {0} was not selected, so it keeps its dwg-mcp plug-in ({1}) while the server becomes {2}. Some tools may not work in that AutoCAD until you run the installer again and select it." -f $year, $(if ($version) { $version.Split('+')[0] } else { 'unknown version' }), $release)
     }
 }
 
@@ -2174,10 +2229,12 @@ if ($Inspect) {
     $detectedYears = @(Get-InstalledAutoCadYears)
     # Without a package (repo build) other years stay as they are: nothing is
     # refreshed or dropped (IC-INS-04).
-    $selected = @(if ($Years.Count) { $Years } elseif ($bundleSourceDir) { $packed | Where-Object { $detectedYears -contains $_ } } else { $detectedYears })
-    $refresh = @(if ($bundleSourceDir) { $managed | Where-Object { $selected -notcontains $_ -and $packed -contains $_ } })
-    $drop = @(if ($bundleSourceDir) { $managed | Where-Object { $selected -notcontains $_ -and $packed -notcontains $_ } })
-    $notPacked = @(if ($bundleSourceDir) { $selected | Where-Object { $packed -notcontains $_ } })
+    $selected = @(if ($Years.Count) { $Years } else { $detectedYears })
+    $refresh = @(); $drop = @(); $notPacked = @(); $keep = @()
+    if ($bundleSourceDir) {
+        $plan = Get-DwgYearPlan $Years $packed $detectedYears $managed
+        $selected = $plan.Selected; $refresh = $plan.Refresh; $drop = $plan.Drop; $notPacked = $plan.NotPacked; $keep = $plan.Keep
+    }
     if ($notPacked.Count) { Add-BwWarning 'YEAR_NOT_IN_PACKAGE' ("This package does not ship AutoCAD {0}; an install with these -Years would stop with exit code 30." -f ($notPacked -join ', ')) }
     Set-DwgResultState $packed $selected $managed
     $legacy = Get-DwgLegacyRootState
@@ -2185,7 +2242,7 @@ if ($Inspect) {
         Add-BwWarning 'LEGACY_ROOT_IN_USE' ("A dwg-mcp server is running from {0}; an install would stop with exit code 11 until the MCP clients that use it are closed." -f $legacy.path)
         Add-BwNextStep 'RESTART_CLIENT' "Close the MCP clients that run dwg-mcp from $($legacy.path), then run the installer again."
     }
-    Add-DwgPluginResults $selected $refresh $drop $managed $packed
+    Add-DwgPluginResults $selected $refresh $drop $managed $packed $keep
     $exe = Join-Path $ServerInstallRoot 'dwg-mcp.exe'
     $states = @(Get-DwgClientStates $exe)
     Set-BwResultField 'server' ([ordered]@{ path = $exe
@@ -2198,6 +2255,8 @@ if ($Inspect) {
     return
 }
 
+# Years the caller named; only these change (IC-YRS-02).
+$requestedYears = @(if ($Years.Count) { $Years } elseif ($Version) { [int]$Version })
 if (-not $Years -or $Years.Count -eq 0) {
     if ($Version) {
         $Years = @([int]$Version)
@@ -2253,10 +2312,12 @@ $script:installChanges = New-Object System.Collections.Generic.List[object]
 if ($Uninstall) { $script:installChanges = $null }
 $script:installStage = $null
 $script:legacyRootRelocated = $false
-# Years already in the bundle but not selected: replaced from the package
+# Years already in the bundle but not selected: kept as they are when the caller
+# named other years ($keepYears); otherwise replaced from the package
 # ($refreshYears) or removed because the package lacks them ($dropYears).
 $refreshYears = @()
 $dropYears = @()
+$keepYears = @()
 
 try {
     # Validate every selected payload before replacing any installed file.
@@ -2270,18 +2331,12 @@ try {
             elseif ($hasSetupLayout) { Assert-SetupManifest -Root $SourceDir -Manifest $manifest }
         } catch { throw (New-BwInstallError 'package_invalid' 'PACKAGE_INVALID' $_.Exception.Message) }
         if ($bundleSourceDir) {
-            # Every plug-in left in the bundle must come from this package, the
-            # same release as the server. An unselected year the user already
-            # has stays installed when the package ships it, now from the package.
-            foreach ($year in @(Get-BundleYears $bundleTargetRoot | Where-Object { $Years -notcontains $_ })) {
-                if (Test-Path -LiteralPath (Join-Path $bundleSourceDir "Contents\$year") -PathType Container) { $refreshYears += $year }
-                else { $dropYears += $year }
-            }
+            $packedYears = @(Get-PackageYears)
+            $plan = Get-DwgYearPlan $requestedYears $packedYears $Years $script:managedBefore
+            $refreshYears = $plan.Refresh; $dropYears = $plan.Drop; $keepYears = $plan.Keep; $notPacked = $plan.NotPacked
             foreach ($year in $dropYears) {
                 Write-Warning ("AutoCAD {0}: the installed bundle has a plug-in for it but this package does not; {1} its folder and manifest entry so no plug-in from another release remains." -f $year, $(if ($WhatIfPreference) { 'would remove' } else { 'removing' }))
             }
-            $packedYears = @(Get-PackageYears)
-            $notPacked = @($Years | Where-Object { $packedYears -notcontains $_ })
             if ($notPacked.Count) {
                 throw (New-BwInstallError 'no_compatible_host' 'YEAR_NOT_IN_PACKAGE' ("This package does not ship AutoCAD {0} (packed: {1}). Nothing was changed." -f ($notPacked -join ', '), $(if ($packedYears.Count) { $packedYears -join ', ' } else { 'none' })))
             }
@@ -2394,11 +2449,11 @@ try {
                 $dropDir = Join-Path $bundleTargetRoot "Contents\$year"
                 if (Test-Path -LiteralPath $dropDir) { Move-ToRollback $dropDir }
             }
-            # Regenerate PackageContents.xml. A package install covers exactly
-            # the years it installed from the package; a repo build keeps every
+            # Regenerate PackageContents.xml. A package install covers the years it
+            # installed from the package and the kept ones; a repo build keeps every
             # other year dir already present (union of already-present and new).
-            $coverYears = @($Years) + $refreshYears
-            $existingManifest = $null
+            $coverYears = @($Years) + $refreshYears + $keepYears
+            $existingManifest = if ($keepYears.Count) { Join-Path $bundleTargetRoot 'PackageContents.xml' } else { $null }
             if (-not $bundleSourceDir) {
                 foreach ($dir in @(Get-ChildItem -LiteralPath (Join-Path $bundleTargetRoot 'Contents') -Directory -ErrorAction SilentlyContinue)) {
                     if ($dir.Name -match '^\d{4}$' -and $coverYears -notcontains [int]$dir.Name) { $coverYears += [int]$dir.Name }
@@ -2408,7 +2463,7 @@ try {
             $template = if ($bundleSourceDir) { Join-Path $bundleSourceDir 'PackageContents.xml' } else { Join-Path $PSScriptRoot 'PackageContents.xml' }
             $manifestDir = Join-Path $script:installStage 'manifest-out'
             New-Item -ItemType Directory -Path $manifestDir -Force | Out-Null
-            Save-BundleManifest -OutPath (Join-Path $manifestDir 'PackageContents.xml') -CoverYears $coverYears -TemplatePath $template -ExistingPath $existingManifest
+            Save-BundleManifest -OutPath (Join-Path $manifestDir 'PackageContents.xml') -CoverYears $coverYears -TemplatePath $template -ExistingPath $existingManifest -KeepYears $keepYears
             Set-InstallPath -Source (Join-Path $manifestDir 'PackageContents.xml') -Destination (Join-Path $bundleTargetRoot 'PackageContents.xml')
         }
 
@@ -2458,11 +2513,13 @@ try {
             $verifyYears = @($Years)
             if ($bundleSourceDir) {
                 # Verify every year left in the bundle, read back from disk.
-                $expectedYears = @(@($Years) + $refreshYears | Sort-Object -Unique)
+                $expectedYears = @(@($Years) + $refreshYears + $keepYears | Sort-Object -Unique)
                 $verifyYears = @(Get-BundleYears $bundleTargetRoot)
                 if (($verifyYears -join ',') -ne ($expectedYears -join ',')) {
-                    throw ("Add-in verification failed: bundle carries AutoCAD {0}; expected only {1} from this package." -f ($verifyYears -join ', '), ($expectedYears -join ', '))
+                    throw ("Add-in verification failed: bundle carries AutoCAD {0}; expected only {1}." -f ($verifyYears -join ', '), ($expectedYears -join ', '))
                 }
+                # A kept year is not from this package, so it is not compared with it.
+                $verifyYears = @($verifyYears | Where-Object { $keepYears -notcontains $_ })
             }
             Assert-InstalledPlugin -InstallYears $verifyYears -BundleDir $bundleTargetRoot
             $verified += ($verifyYears | ForEach-Object { "Acad$_" })
@@ -2524,6 +2581,7 @@ if ($skipped.Count) { Write-Host ("Skipped : {0}" -f ($skipped -join ', ')) }
 if ($removedDuplicates.Count) { Write-Host ("Removed : {0}{1}" -f ($removedDuplicates -join ', '), $(if ($WhatIfPreference) { ' (preview)' } else { '' })) }
 if ($refreshYears.Count) { Write-Host ("Replaced: {0} - already in the bundle, now from this package{1}" -f ($refreshYears -join ', '), $(if ($WhatIfPreference) { ' (preview)' } else { '' })) }
 if ($dropYears.Count) { Write-Host ("Dropped : {0} - not in this package, removed from the bundle{1}" -f ($dropYears -join ', '), $(if ($WhatIfPreference) { ' (preview)' } else { '' })) }
+if (-not $Uninstall -and $keepYears.Count) { Write-Host ("Kept    : {0} - not selected, plug-in unchanged" -f ($keepYears -join ', ')) }
 if ($verified.Count) { Write-Host ("Verified: {0} match the package" -f ($verified -join ', ')) }
 if (-not $Uninstall) {
     if ($serverCommand) { Write-Host ("Server  : {0} (check: {1})" -f $serverCommand, $serverCheck) }
@@ -2562,7 +2620,7 @@ if ($script:bwResult) {
         Set-BwResultField 'mcp_entry' ([ordered]@{ command = $exe; args = @() })
         if (-not $WhatIfPreference -and $script:managedBefore.Count) { Add-BwNextStep 'RESTART_HOST' 'Restart AutoCAD so it stops loading dwg-mcp.' }
     } else {
-        Add-DwgPluginResults $Years $refreshYears $dropYears $script:managedBefore @()
+        Add-DwgPluginResults $Years $refreshYears $dropYears $script:managedBefore @() $keepYears
         Set-BwResultField 'server' ([ordered]@{ path = $exe
             action = $(if (-not $serverCommand) { 'skipped' } elseif ($script:serverExistedBefore) { 'updated' } else { 'installed' })
             smoke_test = $(if ($serverCheck -eq 'OK') { 'pass' } else { 'not_run' }); running = (Test-BwExecutableRunning $exe)

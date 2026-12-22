@@ -2,12 +2,14 @@
 
 ## Unreleased
 
+- `install.ps1 -Years` and the Windows Setup now change only the AutoCAD versions you choose, as in rvt-mcp. Until now every version that already had dwg-mcp was updated as well. A version you leave out keeps its plug-in and is reported as `unchanged`, with the warning `MANAGED_YEAR_KEPT` when it does not match the new server. Without `-Years`, all of them are updated as before.
 - The activity toast does less work on AutoCAD's UI thread, as in rvt-mcp 2.6.1. What it reports and its settings are unchanged.
   - A burst of tool results redraws the card at most about 16 times a second instead of once per result. The last result is always shown. Status cards, pause and on/off still show at once, or with a redraw that is already waiting (at most 60 ms).
   - The card no longer uses blur, shadow or mask effects, and opening and closing it resizes the window at most twice instead of on every frame. The shadow is drawn as two flat layers, and the light that followed the pointer is gone.
   - Captures are read and decoded off the UI thread. While the next capture loads, a click still opens the one on screen.
   - New results are added to the activity list without rebuilding the rows already there.
   - Motion is off in a Remote Desktop session, as it already was when Windows animations are off.
+- Fix the activity toast opening and closing late under the pointer when the computer is busy. The short hover delay waited until AutoCAD's UI thread was idle, which could take seconds; it now runs on time.
 - Fix `dwg_send_code` promising that a running script is cancelled after 30 seconds (issue #58). Only compilation stops at 30 seconds: a running script keeps AutoCAD's main thread until it returns, so a slow native call can leave AutoCAD busy or freeze it. The tool description and docs now say so.
 - Fix a script that throws `OperationCanceledException` being reported as "execution cancelled after 30s", as if it had not run. It is now a script error with `executed: true`; its changes may already be in the drawing.
 - Fix `dwg_capture_view_image` failing on paper-space layouts, also when AutoCAD is idle (issue #58). AutoCAD writes temporary views and dictionaries into the drawing while it renders a layout, and the capture took them for a user's edit.
