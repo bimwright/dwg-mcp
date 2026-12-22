@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Bimwright.Dwg.Server.Bake;
@@ -76,7 +77,7 @@ namespace Bimwright.Dwg.Server.Tools
                 "## Suggestion",
                 "- id: `" + suggestion.Id + "`",
                 "- source: `" + suggestion.Source + "`",
-                "- score: `" + suggestion.Score + "`",
+                "- score: `" + suggestion.Score.ToString(CultureInfo.InvariantCulture) + "`",
                 "",
                 "## Payload",
                 "```json",

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using Bimwright.Dwg.Plugin.Drawing;
 using Xunit;
 
@@ -68,6 +69,100 @@ namespace Bimwright.Dwg.Tests
             Assert.False(success);
             Assert.Null(coerced);
             Assert.Contains("cannot be coerced", error);
+        }
+
+        [Theory]
+        [InlineData("en-US")]
+        [InlineData("vi-VN")]
+        [InlineData("ru-RU")]
+        [InlineData("es-ES")]
+        [InlineData("fr-FR")]
+        [InlineData("ar-SA")]
+        public void Coerce_ReadsDecimalPointTheSameUnderEveryRegionalFormat(string culture)
+        {
+            InCulture(culture, () =>
+            {
+                AssertCoerces("DIMSCALE", "2.5", 2.5d);
+                AssertCoerces("TEXTSIZE", "0.5", 0.5d);
+                AssertCoerces("DIMSCALE", 2.5d, 2.5d);
+                AssertCoerces("DIMSCALE", 1L, 1d);
+            });
+        }
+
+        [Theory]
+        [InlineData("en-US")]
+        [InlineData("vi-VN")]
+        [InlineData("ru-RU")]
+        [InlineData("es-ES")]
+        [InlineData("fr-FR")]
+        [InlineData("ar-SA")]
+        public void Coerce_RefusesDecimalCommaUnderEveryRegionalFormat(string culture)
+        {
+            InCulture(culture, () => AssertRefuses("DIMSCALE", "2,5", "value '2,5' cannot be coerced to variable type Double"));
+        }
+
+        [Theory]
+        [InlineData("en-US")]
+        [InlineData("vi-VN")]
+        [InlineData("ru-RU")]
+        [InlineData("es-ES")]
+        [InlineData("fr-FR")]
+        [InlineData("ar-SA")]
+        public void Coerce_IntegerVariablesNeverDropSeparatorsUnderAnyRegionalFormat(string culture)
+        {
+            InCulture(culture, () =>
+            {
+                AssertCoerces("OSMODE", "16384", 16384);
+                AssertRefuses("OSMODE", "16.384", "value '16.384' cannot be coerced to variable type Int");
+                AssertRefuses("OSMODE", "16,384", "value '16,384' cannot be coerced to variable type Int");
+            });
+        }
+
+        [Theory]
+        [InlineData("en-US")]
+        [InlineData("vi-VN")]
+        [InlineData("ru-RU")]
+        [InlineData("es-ES")]
+        [InlineData("fr-FR")]
+        [InlineData("ar-SA")]
+        public void Coerce_WritesNumbersAsTextWithDecimalPointUnderEveryRegionalFormat(string culture)
+        {
+            InCulture(culture, () =>
+            {
+                AssertCoerces("CLAYER", 2.5d, "2.5");
+                AssertRefuses("OSMODE", 3000000000.5d, "value '3000000000.5' cannot be coerced to variable type Int");
+            });
+        }
+
+        private static void AssertCoerces(string name, object input, object expected)
+        {
+            var success = SystemVariableCatalog.TryCoerceValue(name, input, out var coerced, out var error);
+
+            Assert.True(success, error);
+            Assert.Equal(expected, coerced);
+        }
+
+        private static void AssertRefuses(string name, object input, string expectedError)
+        {
+            var success = SystemVariableCatalog.TryCoerceValue(name, input, out var coerced, out var error);
+
+            Assert.False(success, $"{name} accepted '{input}' as {coerced}");
+            Assert.Null(coerced);
+            Assert.Equal(expectedError, error);
+        }
+
+        private static void InCulture(string name, Action action)
+        {
+            var previous = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(name);
+                action();
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = previous;
+            }
         }
     }
 }
