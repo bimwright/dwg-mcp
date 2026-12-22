@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
 using Bimwright.Dwg.Server;
@@ -255,6 +256,45 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(new[] { "list_layers", "update_texts" }, payload["sequence"].Values<string>());
             Assert.Equal("string", payload["sample"]?["parameter_kinds"]?.Value<string>("layer"));
             Assert.Equal("bool", payload["sample"]?["parameter_kinds"]?.Value<string>("apply_unicode_style"));
+        }
+
+        [Theory]
+        [InlineData("en-US")]
+        [InlineData("vi-VN")]
+        [InlineData("ru-RU")]
+        [InlineData("es-ES")]
+        [InlineData("fr-FR")]
+        [InlineData("ar-SA")]
+        public async Task CreateBakeIssueDraft_WritesScoreWithDecimalPointUnderEveryRegionalFormat(string culture)
+        {
+            using var scope = new FixtureScope();
+            scope.Db.UpsertSuggestion(new BakeSuggestionRecord
+            {
+                Id = "sug-score-1",
+                ClusterKey = "cluster-score-1",
+                Source = "preset",
+                Title = "Bake repeated dwg_update_texts",
+                Description = "Repeated DWG workflow detected.",
+                State = BakeSuggestionStates.Open,
+                Score = 4.5,
+                CreatedAt = DateTimeOffset.UtcNow.ToString("o"),
+                UpdatedAt = DateTimeOffset.UtcNow.ToString("o"),
+                PayloadJson = "{}"
+            });
+
+            var previous = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+                var response = JObject.Parse(await ToolBakerTools.CreateBakeIssueDraft("sug-score-1"));
+
+                Assert.True(response.Value<bool>("ok"));
+                Assert.Contains("- score: `4.5`", response["issue"]?.Value<string>("body") ?? string.Empty, StringComparison.Ordinal);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = previous;
+            }
         }
 
         [Fact]
