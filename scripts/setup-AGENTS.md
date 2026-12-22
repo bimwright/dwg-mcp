@@ -55,9 +55,12 @@ local MCP server for the current Windows user. No administrator rights.
 ## Updates and removal
 
 - Running `install.ps1` again updates in place: the server path stays the same
-  and user data is kept. Every AutoCAD year already installed is updated with
-  it; a year this package no longer ships is removed and reported as
-  `MANAGED_YEAR_DROPPED`.
+  and user data is kept. With `-Years` only those AutoCAD years change: another
+  year that already has dwg-mcp keeps its plug-in (`unchanged`), with the warning
+  `MANAGED_YEAR_KEPT` when it does not match the new server; tell the user that
+  some tools may not work there. Without `-Years` every AutoCAD year already
+  installed is updated, and one this package no longer ships is removed and
+  reported as `MANAGED_YEAR_DROPPED`.
 - These scripts also update and remove an installation made with the Windows
   Setup (`.exe`).
 - `install.ps1 -Uninstall [-Years <years>]` removes the plug-in and keeps the

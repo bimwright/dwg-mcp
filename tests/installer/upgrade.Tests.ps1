@@ -280,8 +280,8 @@ try {
         Assert ((@((Read-BundleManifest $script:bundleTargetRoot).Years) -join ',') -eq '2024') 'Bundle XML still lists a year the package lacks'
         Assert (-not (Test-Path -LiteralPath (Join-Path $script:bundleTargetRoot 'Contents/2027'))) 'Kept a plug-in from another release'
     }
-    Test 'Unselected bundle year the package ships is replaced from the package and verified' {
-        New-Fixture; Add-FixturePackageYear2027
+    Test 'IC-YRS-02 Without -Years: unselected bundle year the package ships is replaced from the package and verified' {
+        New-Fixture; Add-FixturePackageYear2027; $script:Years=@()
         $out=Invoke-FixtureInstall 3>&1 6>&1 | Out-String
         Assert ((Tree (Join-Path $script:bundleTargetRoot 'Contents/2027')) -ceq (Tree (Join-Path $script:bundleSourceDir 'Contents/2027'))) '2027 payload differs from the package'
         Assert ((Tree (Join-Path $script:bundleTargetRoot 'Contents/2024')) -ceq (Tree (Join-Path $script:bundleSourceDir 'Contents/2024'))) '2024 payload differs from the package'
@@ -291,8 +291,8 @@ try {
         Assert ($out -notmatch 'WARNING|not in this package') "Unexpected removal warning: $out"
         Assert ((Get-RollbackLeftovers).Count -eq 0) 'Rollback backups left in the bundle'
     }
-    Test 'Unselected bundle year the package lacks is removed with a warning naming the year' {
-        New-Fixture; Add-FixtureBundleYear2026; Add-FixturePackageYear2027
+    Test 'IC-YRS-02 Without -Years: unselected bundle year the package lacks is removed with a warning naming the year' {
+        New-Fixture; Add-FixtureBundleYear2026; Add-FixturePackageYear2027; $script:Years=@()
         $out=Invoke-FixtureInstall 3>&1 6>&1 | Out-String
         Assert (-not (Test-Path -LiteralPath (Join-Path $script:bundleTargetRoot 'Contents/2026'))) 'Kept the 2026 plug-in from another release'
         Assert ((@((Read-BundleManifest $script:bundleTargetRoot).Years) -join ',') -eq '2024,2027') 'Bundle XML still lists 2026'
@@ -301,8 +301,8 @@ try {
         Assert ($out -match 'Verified: Acad2024, Acad2027 match the package') "Verification did not cover every bundle year: $out"
         Assert ((Get-RollbackLeftovers).Count -eq 0) 'Rollback backups left in the bundle'
     }
-    Test 'WhatIf previews stale-year replace and remove and leaves the bundle byte-identical' {
-        New-Fixture; Add-FixtureBundleYear2026; Add-FixturePackageYear2027
+    Test 'IC-YRS-02 Without -Years: whatIf previews stale-year replace and remove and leaves the bundle byte-identical' {
+        New-Fixture; Add-FixtureBundleYear2026; Add-FixturePackageYear2027; $script:Years=@()
         $before=Tree $script:caseRoot
         $bundleBefore=Tree $script:bundleTargetRoot
         $out=Invoke-FixtureInstall -WhatIf 3>&1 6>&1 | Out-String
@@ -311,6 +311,50 @@ try {
         Assert ($out -match 'preview replace AutoCAD 2027') "Missing replace preview: $out"
         Assert ($out -match 'preview remove AutoCAD 2026') "Missing remove preview: $out"
         Assert ($out -match 'AutoCAD 2026: .* would remove') "Missing removal warning: $out"
+    }
+    Test 'IC-YRS-02 -Years changes only those years, warns about the others, and -Inspect and -WhatIf say the same' {
+        New-Fixture; Add-FixtureBundleYear2026; Add-FixturePackageYear2027
+        # The installed 2027 entry differs from the package's, and the old 2024 one names another file.
+        $xmlPath=Join-Path $script:bundleTargetRoot 'PackageContents.xml'
+        Put $xmlPath ([IO.File]::ReadAllText($xmlPath).Replace('SeriesMax="R26.0"','SeriesMax="R26.9"').Replace('./Contents/2024/Bimwright.Dwg.Plugin.Acad24.dll','./Contents/2024/OldName.dll'))
+        $kept=@('2026','2027' | ForEach-Object { Tree (Join-Path $script:bundleTargetRoot "Contents/$_") }) -join '|'
+        try {
+            foreach ($mode in 'inspect','whatif','install') {
+                $script:Years=@(2024); $script:Inspect=$mode -eq 'inspect'
+                $script:bwResult=New-BwInstallResult 'dwg-mcp' $mode
+                $out=Invoke-FixtureInstall -WhatIf:($mode -eq 'whatif') 3>&1 6>&1 | Out-String
+                $actions=@($script:bwResult.plugins | ForEach-Object { '{0} {1}' -f $_.year,$_.action }) -join ', '
+                Assert ($actions -eq '2024 updated, 2026 unchanged, 2027 unchanged') "${mode}: $actions"
+                Assert ((@($script:bwResult.warnings | ForEach-Object { $_.code }) -join ',') -eq 'MANAGED_YEAR_KEPT,MANAGED_YEAR_KEPT') "${mode}: $($script:bwResult.warnings | ConvertTo-Json -Compress)"
+            }
+        } finally { $script:bwResult=$null; $script:Inspect=$false }
+        Assert ((@('2026','2027' | ForEach-Object { Tree (Join-Path $script:bundleTargetRoot "Contents/$_") }) -join '|') -ceq $kept) 'A year that was not selected changed'
+        Assert ((Tree (Join-Path $script:bundleTargetRoot 'Contents/2024')) -ceq (Tree (Join-Path $script:bundleSourceDir 'Contents/2024'))) '2024 payload differs from the package'
+        [xml]$xml=[IO.File]::ReadAllText($xmlPath)
+        $entries=@($xml.ApplicationPackage.Components | ForEach-Object { '{0} {1}' -f $_.ComponentEntry.ModuleName,$_.RuntimeRequirements.SeriesMax } | Sort-Object) -join '; '
+        Assert ($entries -eq './Contents/2024/Bimwright.Dwg.Plugin.Acad24.dll R24.3; ./Contents/2026/Bimwright.Dwg.Plugin.Acad26.dll R25.1; ./Contents/2027/Bimwright.Dwg.Plugin.Acad27.dll R26.9') "Bundle XML: $entries"
+        Assert ($out -match 'Kept    : 2026, 2027' -and $out -match 'Verified: Acad2024 match the package') "Summary: $out"
+        Assert ((Get-RollbackLeftovers).Count -eq 0) 'Rollback backups left in the bundle'
+    }
+    Test 'IC-YRS-02 A kept year that already matches the package gets no warning' {
+        New-Fixture; Add-FixturePackageYear2027
+        $script:manifest | Add-Member -NotePropertyName commit -NotePropertyValue 'abc'
+        function Get-DwgPluginVersion([int]$Year) { '99.0.0+abc' }
+        try {
+            $script:Inspect=$true; $script:bwResult=New-BwInstallResult 'dwg-mcp' 'inspect'; Invoke-FixtureInstall 3>&1 6>&1 | Out-Null
+            Assert (@($script:bwResult.plugins | Where-Object { $_.year -eq 2027 -and $_.action -eq 'unchanged' }).Count -eq 1) '2027 not kept'
+            Assert (@($script:bwResult.warnings | Where-Object { $_.code -eq 'MANAGED_YEAR_KEPT' }).Count -eq 0) 'Warned about a matching plug-in'
+        } finally { $script:bwResult=$null; $script:Inspect=$false }
+    }
+    Test 'IC-YRS-02 IC-LAY-03 A year whose plug-in uses the old data folder is updated with the move' {
+        New-Fixture $true; Add-FixturePackageYear2027; Invoke-FixtureInstall 3>&1 6>&1 | Out-Null
+        Assert ((Tree (Join-Path $script:bundleTargetRoot 'Contents/2027')) -ceq (Tree (Join-Path $script:bundleSourceDir 'Contents/2027'))) '2027 was left on the old data folder'
+    }
+    Test 'IC-YRS-02 Caught failure while keeping other years restores the old bundle exactly' {
+        New-Fixture; Add-FixtureBundleYear2026; Add-FixturePackageYear2027; $script:FailAt='final-verify'
+        $before=Tree (Join-Path $script:caseRoot 'profile')
+        $null=Throws {Invoke-FixtureInstall} 'injected'
+        Assert ((Tree (Join-Path $script:caseRoot 'profile')) -ceq $before) 'Rollback did not restore exact bundle bytes/inventory'
     }
     Test 'Caught failure after replacing and removing stale years restores the old bundle exactly' {
         New-Fixture $true; Add-FixtureBundleYear2026; Add-FixturePackageYear2027; $script:FailAt='final-verify'
