@@ -31,7 +31,8 @@ namespace Bimwright.Dwg.Server.Tools
             "usage_context=project|test labels real work versus testing in the gateway call log only. " +
             "Enhanced calls require a matching plugin and must be direct calls, outside batch/baked tools; unsupported plugins are refused before code is sent. " +
             "modules names saved helpers (dwg_list_code_modules); they and their requires compile with the script, also with compile_only. " +
-            "Execution has cooperative 30s cancellation. " +
+            "Compilation stops after 30s; a running script cannot be cancelled. It holds AutoCAD's main thread until it returns, " +
+            "so a slow native call (for example Hatch.EvaluateHatch on a dense pattern) can outlast the 30s wait, leave AutoCAD busy or freeze it. " +
             "A loaded DLL whose metadata cannot be read is left out of the compile and listed in skipped_references. " +
             "An active drawing is required: when none is open, use dwg_list_recent_drawings and dwg_open_drawing first; the host refuses before executing code. " +
             "doc, db and ed are supplied from that active drawing. When modifying existing entities, call dwg_survey_change_impact first and read back after. " +

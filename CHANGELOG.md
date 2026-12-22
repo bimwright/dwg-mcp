@@ -8,6 +8,8 @@
   - Captures are read and decoded off the UI thread. While the next capture loads, a click still opens the one on screen.
   - New results are added to the activity list without rebuilding the rows already there.
   - Motion is off in a Remote Desktop session, as it already was when Windows animations are off.
+- Fix `dwg_send_code` promising that a running script is cancelled after 30 seconds (issue #58). Only compilation stops at 30 seconds: a running script keeps AutoCAD's main thread until it returns, so a slow native call can leave AutoCAD busy or freeze it. The tool description and docs now say so.
+- Fix a script that throws `OperationCanceledException` being reported as "execution cancelled after 30s", as if it had not run. It is now a script error with `executed: true`; its changes may already be in the drawing.
 
 ## 2.6.1 — 2026-12-19
 
