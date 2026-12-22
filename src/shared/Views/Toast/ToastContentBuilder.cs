@@ -42,12 +42,12 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
 
             var content = success
                 ? BuildSuccessContent(toolName, resultJson)
-                : BuildFailureContent(toolName, errorMessage, toolDescription);
+                : BuildFailureContent(toolName, errorMessage, L.ToolLabel(toolName, toolDescription));
 
             return new McpToastViewModel
             {
                 CommandName = toolName,
-                Title = ToolNameFormatter.Format(toolName),
+                Title = L.ToolLabel(toolName, ToolNameFormatter.Format(toolName)),
                 Summary = content.Summary,
                 Detail = content.Detail,
                 ThumbnailPath = content.ThumbnailPath,

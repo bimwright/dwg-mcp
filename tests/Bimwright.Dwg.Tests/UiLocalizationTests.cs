@@ -22,6 +22,8 @@ public class UiLocalizationTests
     [InlineData("zh-TW", "en")]
     [InlineData(" vi ", "vi")]
     [InlineData("ZH-cn", "zh-CN")]
+    [InlineData("ru", "ru")]
+    [InlineData(" RU-ru ", "ru")]
     public void ResolverKeepsTheShippedLocaleSet(string raw, string expected)
         => Assert.Equal(expected, LocaleResolver.Resolve(raw));
 
@@ -33,6 +35,7 @@ public class UiLocalizationTests
     [InlineData("en", "BIMwright Settings", "1,234")]
     [InlineData("vi", "Cài đặt BIMwright", "1.234")]
     [InlineData("zh-CN", "BIMwright 设置", "1,234")]
+    [InlineData("ru", "Настройки BIMwright", "1\u00a0234")]
     public void EmbeddedCatalogsHaveIdenticalKeysAndPlaceholderTokens(string locale, string title, string count)
     {
         var english = EmbeddedCatalog.Load("en");
@@ -45,6 +48,19 @@ public class UiLocalizationTests
         var table = StringTable.Load(locale, EmbeddedCatalog.Load, null);
         Assert.Equal(title, table.Text("settings.title"));
         Assert.Contains(count, table.Text("toast.generic.results", ("count", 1234)));
+    }
+
+    [Fact]
+    public void RussianLabelsAreOptionalAndUseTheRussianCulture()
+    {
+        var ru = StringTable.Load("ru", EmbeddedCatalog.Load, null);
+        Assert.Equal("ru-RU", ru.Culture.Name);
+        Assert.Equal("Русский", LocaleResolver.NativeName("ru"));
+        Assert.Equal("Проверка подключения и версий", ru.Label("dwg_health", "original"));
+        Assert.Equal("original", ru.Label("dwg_unknown", "original"));
+        Assert.Equal("Встроенный", ru.Label("source.built-in", "built-in"));
+        var en = StringTable.Load("en", EmbeddedCatalog.Load, null);
+        Assert.Equal("original", en.Label("dwg_health", "original"));
     }
 
     [Fact]
@@ -87,6 +103,8 @@ public class UiLocalizationTests
             Assert.Equal("en", PluginSettings.LoadUiLanguage());
             Assert.True(PluginSettings.SaveUiLanguage(" ZH-cn "));
             Assert.Equal("zh-CN", PluginSettings.LoadUiLanguage());
+            Assert.True(PluginSettings.SaveUiLanguage("ru-RU"));
+            Assert.Equal("ru", PluginSettings.LoadUiLanguage());
             Assert.Equal(30, JObject.Parse(File.ReadAllText(path)).Value<int>("toastIdleSeconds"));
             Assert.Equal("en", L.Locale);
             File.WriteAllText(path, "{broken");

@@ -1,6 +1,6 @@
 <Project>
   <ItemGroup>
-    <EmbeddedResource Include="$(MSBuildThisFileDirectory)strings.*.json" WithCulture="false">
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)strings.*.json;$(MSBuildThisFileDirectory)tools.*.json" WithCulture="false">
       <LogicalName>Bimwright.Dwg.Localization.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
   </ItemGroup>

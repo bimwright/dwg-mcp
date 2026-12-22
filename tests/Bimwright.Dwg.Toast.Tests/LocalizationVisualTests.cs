@@ -11,6 +11,7 @@ using Bimwright.Dwg.Plugin.Localization;
 using Bimwright.Dwg.Plugin.Reports.Model;
 using Bimwright.Dwg.Plugin.Reports.Presentation;
 using Bimwright.Dwg.Plugin.Reports.Views;
+using Bimwright.Dwg.Plugin.ToolCatalog;
 using Bimwright.Dwg.Plugin.Views;
 using Bimwright.Dwg.Plugin.Views.Settings;
 using Bimwright.Dwg.Plugin.Views.Toast;
@@ -33,7 +34,8 @@ internal static class LocalizationVisualTests
                 {
                     Measure(settings);
                     var combo = LogicalChildren(settings).OfType<ComboBox>().Single(c => AutomationProperties.GetName(c) == L.T("settings.language.label"));
-                    Check(combo.Items.Cast<ComboBoxItem>().Select(i => (string)i.Content).SequenceEqual(new[] { "English", "Tiếng Việt", "简体中文" }), "Language choices");
+                    Check(combo.Items.Cast<ComboBoxItem>().Select(i => (string)i.Content).SequenceEqual(new[] { "English", "Tiếng Việt", "简体中文", "Русский" }), "Language choices");
+                    if (locale == "ru") CheckRussianToolSearch(settings);
                     var next = locale == "vi" ? "zh-CN" : "vi";
                     combo.SelectedValue = next;
                     Check(PluginSettings.LoadUiLanguage() == next && L.Locale == locale, "Locale must change only at startup");
@@ -80,6 +82,34 @@ internal static class LocalizationVisualTests
             }
         }
         finally { L.Initialize("en"); PluginSettings.FilePathOverride = original; File.Delete(path); }
+    }
+
+    private static void CheckRussianToolSearch(SettingsWindow settings)
+    {
+        var store = new Newtonsoft.Json.Linq.JObject
+        {
+            ["tools"] = new Newtonsoft.Json.Linq.JArray(
+                new Newtonsoft.Json.Linq.JObject { ["name"] = "dwg_health", ["description"] = "Original description", ["source"] = "built-in" },
+                new Newtonsoft.Json.Linq.JObject { ["name"] = "dwg_custom", ["description"] = "Custom label", ["source"] = "baked" })
+        };
+        try
+        {
+            Check(ToolCatalogStore.AcceptJson(store) == null, "Tool fixture");
+            Check(L.ToolLabel("health", null) == "Проверка подключения и версий", "Wire name");
+            Check(L.SourceLabel("settings.json") == "settings.json", "Settings source");
+            var search = LogicalChildren(settings).OfType<TextBox>().Single();
+            var list = LogicalChildren(settings).OfType<ListView>().Single();
+            foreach (var query in new[] { "проверка", "dwg_health", "original" })
+            {
+                search.Text = query;
+                var row = list.Items.Cast<ToolCatalogEntry>().Single();
+                Check(row.Name == "dwg_health" && row.Description == "Проверка подключения и версий", "Tool lookup: " + query);
+            }
+            search.Text = "custom";
+            Check(list.Items.Cast<ToolCatalogEntry>().Single().Description == "Custom label", "Custom tool");
+            Check(ToolCatalogStore.FindTool("health").Description == "Original description", "Original catalog");
+        }
+        finally { ToolCatalogStore.Clear(); }
     }
 
     private static IEnumerable<DependencyObject> LogicalChildren(DependencyObject parent)
