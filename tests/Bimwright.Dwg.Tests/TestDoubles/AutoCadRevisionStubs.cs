@@ -6,6 +6,7 @@ namespace Autodesk.AutoCAD.DatabaseServices
     public partial class DBObject { }
     public class Viewport : DBObject { }
     public class ViewportTableRecord : DBObject { }
+    public class AssocNetwork : DBObject { }
     public class ObjectEventArgs : EventArgs { public DBObject DBObject { get; set; } }
     public class ObjectErasedEventArgs : ObjectEventArgs { }
     public delegate void ObjectEventHandler(object sender, ObjectEventArgs args);

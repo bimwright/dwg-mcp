@@ -193,7 +193,10 @@ namespace Bimwright.Dwg.Plugin.Handlers
                     foreach (var skip in skipped)
                         skip["reason"] = ErrorSanitizer.Sanitize((string)skip["reason"]);
             }
-            catch (OperationCanceledException) { return CommandResult.Fail("execution cancelled after 30s"); }
+            // Only compilation has a time limit. An OperationCanceledException from a running
+            // script is a script error: its changes may already be in the drawing.
+            catch (OperationCanceledException) when (!(payload != null && payload.TryGetValue("executed", out var ran) && ran is bool started && started))
+            { return CommandResult.Fail("compilation cancelled after 30s; the script did not run"); }
             catch (Exception ex)
             {
                 payload = payload ?? new System.Collections.Generic.Dictionary<string, object>();

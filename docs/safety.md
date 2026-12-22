@@ -69,7 +69,7 @@ mcp__dwg-mcp__dwg_zoom_window
 
 - **`compile_only=true`:** Compiles without executing statements or emitting stdout, returning up to 20 compiler diagnostics (`line`, `column`, `code`, `message`, `severity`).
 - **`result_contract="task_v1"`:** Scripts return `McpTaskResult.Pass(value)` or `McpTaskResult.Fail(code, message, details)`. Inspect `ok` and `_task.status`.
-- **Constraints:** `async`/`await` and `#load` are rejected before execution; keep AutoCAD API calls on the calling thread; return JSON-safe DTOs (AutoCAD/COM objects are rejected). Cooperative 30-second cancellation applies. Input `data` values are omitted from call logs and shown only as length/hash metadata in session History.
+- **Constraints:** `async`/`await` and `#load` are rejected before execution; keep AutoCAD API calls on the calling thread; return JSON-safe DTOs (AutoCAD/COM objects are rejected). Compilation stops after 30 seconds, but a running script cannot be cancelled: it keeps AutoCAD's main thread until it returns, so a slow native call (for example `Hatch.EvaluateHatch` on a dense pattern) can leave AutoCAD busy or freeze it. Input `data` values are omitted from call logs and shown only as length/hash metadata in session History.
 
 ### Code Modules
 
@@ -95,7 +95,7 @@ Reusable C# helpers are saved with `dwg_save_code_module`, listed with `dwg_list
 
 - **Legacy LISP risk:** Third-party and team-shared `.lsp` scripts circulating in CAD environments have a long history of unreviewed side effects, security risks (including AutoLISP malware and hidden command side effects), and reliance on weakening AutoCAD's `SECURELOAD` / `TRUSTEDPATHS` protections.
 - **Execution boundary:** Running AutoLISP from an external gateway relies on asynchronous command-line injection (`SendStringToExecute`), which cannot be wrapped in a single atomic transaction, can hang on hidden prompts or modal dialogs, and lacks cooperative cancellation.
-- **Deliberate re-implementation over blind execution:** Rather than running legacy LISP as-is, `dwg-mcp` blocks `dwg_run_lisp` outright, provides `dwg_inspect_lisp` so an agent can inspect legacy `.lsp` logic without executing it, and lets the agent intentionally rebuild the needed workflow with typed MCP tools or controlled, reviewable synchronous C# via `dwg_send_code` (single `Document.LockDocument()` transaction, 30-second cooperative cancellation, JSON DTO return, call logging, and explicit `--disable-send-code` / `MCPDISABLECODE` off switches).
+- **Deliberate re-implementation over blind execution:** Rather than running legacy LISP as-is, `dwg-mcp` blocks `dwg_run_lisp` outright, provides `dwg_inspect_lisp` so an agent can inspect legacy `.lsp` logic without executing it, and lets the agent intentionally rebuild the needed workflow with typed MCP tools or controlled, reviewable synchronous C# via `dwg_send_code` (single `Document.LockDocument()` transaction, JSON DTO return, call logging, and explicit `--disable-send-code` / `MCPDISABLECODE` off switches).
 
 ## Runtime Health and Update Checks (`dwg_health`)
 

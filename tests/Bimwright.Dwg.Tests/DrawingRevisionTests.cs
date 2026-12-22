@@ -53,6 +53,50 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(0, state.Revision);
         }
 
+        // Issue #58: AutoCAD 2024 modifies the drawing's associative network around every
+        // gateway command, so each one made the previous capture, cursor and snapshot stale.
+        [Fact]
+        public void Associative_network_bookkeeping_between_commands_does_not_invalidate_history()
+        {
+            var doc = new Document();
+            var state = DrawingRevision.For(doc);
+            var model = state.Snapshot("model");
+            var all = state.Snapshot("all");
+            doc.Database.Raise("modified", new AssocNetwork());
+            Assert.Equal(model, state.Snapshot("model"));
+            Assert.Equal(all, state.Snapshot("all"));
+        }
+
+        // Issue #58: rendering a layout preview writes temporary views and dictionaries.
+        [Fact]
+        public void Changes_AutoCAD_makes_while_rendering_a_preview_do_not_invalidate_history()
+        {
+            var doc = new Document();
+            var state = DrawingRevision.For(doc);
+            var result = state.WithoutCounting(() =>
+            {
+                doc.Database.Raise("appended", new DBObject());
+                doc.Database.Raise("modified", new Viewport());
+                doc.Database.Raise("erased", new DBObject());
+                return "image";
+            });
+            Assert.Equal("image", result);
+            Assert.Equal(0, state.Revision);
+            Assert.Equal(0, state.ProfileRevision);
+        }
+
+        [Fact]
+        public void Counting_resumes_after_a_preview_also_when_it_fails()
+        {
+            var doc = new Document();
+            var state = DrawingRevision.For(doc);
+            Assert.Throws<InvalidOperationException>(() =>
+                state.WithoutCounting<object>(() => throw new InvalidOperationException("no image")));
+            doc.Database.Raise("modified", new DBObject());
+            Assert.Equal(1, state.Revision);
+            Assert.Equal(1, state.ProfileRevision);
+        }
+
         [Fact]
         public void Documents_have_independent_sessions_and_revisions()
         {

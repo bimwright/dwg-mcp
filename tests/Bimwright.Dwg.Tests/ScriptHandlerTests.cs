@@ -79,6 +79,25 @@ namespace Bimwright.Dwg.Tests
             Assert.Equal(0, doc.NativeGetterReads);
         }
 
+        // Issue #58: execution has no timeout, so a cancellation thrown by the script is a
+        // script error after its changes ran, not a 30s cancellation before them.
+        [Fact]
+        public async Task Script_throwing_OperationCanceledException_is_reported_as_executed_not_as_a_timeout()
+        {
+            var doc = new Document();
+            var result = await Task.Run(() => new SendCodeHandler().Execute(doc, JObject.FromObject(new
+            {
+                code = "doc.MutationCount++; throw new System.OperationCanceledException(\"stopped by script\");"
+            })));
+            Assert.True(result.Ok, result.Error);
+            var payload = JObject.FromObject(result.Result);
+            Assert.False(payload.Value<bool>("ok"));
+            Assert.True(payload.Value<bool>("executed"));
+            Assert.Contains("stopped by script", payload.Value<string>("error"));
+            Assert.DoesNotContain("30s", payload.Value<string>("error"));
+            Assert.Equal(1, doc.MutationCount);
+        }
+
         [Fact]
         public async Task Synchronous_dto_result_and_stdout_are_preserved()
         {

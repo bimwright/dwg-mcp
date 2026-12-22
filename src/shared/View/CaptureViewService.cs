@@ -30,7 +30,7 @@ namespace Bimwright.Dwg.Plugin.View
                 (int)before["viewport"]["screen_width"], (int)before["viewport"]["screen_height"], pixelSize);
             var capturedAt = DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture);
 
-            using (var bitmap = doc.CapturePreviewImage((uint)width, (uint)height))
+            using (var bitmap = DrawingRevision.For(doc).WithoutCounting(() => doc.CapturePreviewImage((uint)width, (uint)height)))
             {
                 if (bitmap == null || bitmap.Width <= 0 || bitmap.Height <= 0)
                     throw new InvalidOperationException("AutoCAD returned an empty capture image");

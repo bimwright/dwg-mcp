@@ -192,6 +192,16 @@ namespace Bimwright.Dwg.Tests
             Assert.Contains("kept at least 36 hours and at most 7 days", desc, StringComparison.Ordinal);
         }
 
+        // Issue #58: only compilation has a time limit; agents must not expect a running script to be cancelled.
+        [Fact]
+        public void Send_code_description_says_a_running_script_cannot_be_cancelled()
+        {
+            var desc = typeof(CodeTools).GetMethod(nameof(CodeTools.SendCode))
+                .GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description ?? "";
+            Assert.Contains("a running script cannot be cancelled", desc, StringComparison.Ordinal);
+            Assert.DoesNotContain("cooperative", desc, StringComparison.OrdinalIgnoreCase);
+        }
+
         [Fact]
         public void CreateLinearDimensionWrapperForwardsRotationParameter()
         {

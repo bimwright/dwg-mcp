@@ -50,6 +50,23 @@ namespace Bimwright.Dwg.Tests
             Assert.Throws<InvalidOperationException>(() => CaptureViewContract.EnsureUnchanged(before, after));
         }
 
+        // Issue #58: a refused capture names the fields that changed, never their values.
+        [Theory]
+        [InlineData("document", "observed_revision", 8, "document.observed_revision")]
+        [InlineData("document", "layout", "Secret layout", "document.layout")]
+        [InlineData("viewport", "number", 3, "viewport.number")]
+        [InlineData("camera", "height", 23000, "camera.height")]
+        public void Refused_capture_names_the_changed_fields_without_values(string section, string field, object value, string expected)
+        {
+            var before = Context();
+            var after = (JObject)before.DeepClone();
+            after[section][field] = JToken.FromObject(value);
+            var error = Assert.Throws<InvalidOperationException>(() => CaptureViewContract.EnsureUnchanged(before, after));
+            Assert.Contains("changed: " + expected + ")", error.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(value.ToString(), error.Message, StringComparison.Ordinal);
+            Assert.Contains("retry after the view settles", error.Message, StringComparison.Ordinal);
+        }
+
         [Fact]
         public void Panning_is_detected_even_when_size_is_unchanged()
         {

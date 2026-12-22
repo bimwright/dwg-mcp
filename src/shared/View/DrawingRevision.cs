@@ -20,6 +20,7 @@ namespace Bimwright.Dwg.Plugin.View
         private Database database;
         private long revision;
         private long profileRevision;
+        private int paused;
         internal string SessionId { get; } = Guid.NewGuid().ToString("N");
         internal long Revision => Interlocked.Read(ref revision);
         // Layout/all-space reads include viewport entities and track all changes.
@@ -97,11 +98,23 @@ namespace Bimwright.Dwg.Plugin.View
             database = null;
         }
 
+        // Rendering a layout preview makes AutoCAD write temporary views and dictionaries.
+        // Use only around native calls that hold the main thread: no user edit can happen then.
+        internal T WithoutCounting<T>(Func<T> action)
+        {
+            paused++;
+            try { return action(); }
+            finally { paused--; }
+        }
+
         private void OnObjectChanged(object sender, ObjectEventArgs args) => Changed(args.DBObject);
         private void OnObjectErased(object sender, ObjectErasedEventArgs args) => Changed(args.DBObject);
 
         private void Changed(DBObject value)
         {
+            // AutoCAD 2024 modifies the associative network around every gateway command, reads
+            // included. An edit that goes through it also modifies the entities themselves.
+            if (paused > 0 || value is AssocNetwork) return;
             Interlocked.Increment(ref profileRevision);
             // Navigation itself updates view state; its full metadata is checked
             // independently. All other observed database-object changes invalidate history.
