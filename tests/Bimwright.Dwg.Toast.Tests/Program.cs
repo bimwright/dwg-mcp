@@ -104,6 +104,11 @@ internal static class Program
                 PositionVisualTests.Run(includeNativeDrag: false);
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--ready-card")
+            {
+                ReadyCardChecks.Run();
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--manager")
             {
                 PositionSettingsVisualTests.Run();
@@ -130,6 +135,7 @@ internal static class Program
             CheckNaNSafePlacement();
             CheckBrandingFollowsPreference();
             CheckIdentityRow();
+            ReadyCardChecks.Run();
             CheckThumbnailRow();
             CheckStationaryPointerFiltering();
             HoverRegressionTests.Run();

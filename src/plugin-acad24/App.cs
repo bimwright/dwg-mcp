@@ -406,8 +406,8 @@ namespace Bimwright.Dwg.Plugin
 
         /// <summary>
         /// Runs on the AutoCAD main thread: flushes toasts held while the frame was
-        /// minimized/modal, and toasts when an agent becomes present (first attach
-        /// or return after a ClientPresenceGap of silence).
+        /// minimized/modal, greets once a day, and toasts when an agent becomes present
+        /// (first attach or return after a ClientPresenceGap of silence).
         /// </summary>
         private static void OnIdleToast(object sender, System.EventArgs args)
         {
@@ -419,6 +419,7 @@ namespace Bimwright.Dwg.Plugin
 
             notifier.SetInstanceInfo(ToastTitle);
             notifier.FlushPendingIfUsable();
+            notifier.ShowReadyOncePerDay(ToastTitle, ListenerRunning);
 
             var now = System.DateTime.UtcNow;
             var active = _server != null && _server.IsRunning

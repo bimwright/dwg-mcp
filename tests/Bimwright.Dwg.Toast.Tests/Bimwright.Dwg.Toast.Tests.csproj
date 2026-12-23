@@ -18,6 +18,7 @@
     <Compile Include="../../src/shared/Views/Toast/ToastScrollBarStyles.cs" Link="ToastScrollBarStyles.cs" />
     <Compile Include="../../src/shared/Views/Toast/ToastRimLight.cs" Link="ToastRimLight.cs" />
     <Compile Include="../../src/shared/Views/Toast/ToastStatusMark.cs" Link="ToastStatusMark.cs" />
+    <Compile Include="../../src/shared/Views/Toast/DailyReadyNotice.cs" Link="DailyReadyNotice.cs" />
 
     <Compile Include="../../src/shared/Views/Toast/ActivityAggregator.cs" Link="ActivityAggregator.cs" />
     <Compile Include="../../src/shared/Views/Toast/AgentDisplayName.cs" Link="AgentDisplayName.cs" />

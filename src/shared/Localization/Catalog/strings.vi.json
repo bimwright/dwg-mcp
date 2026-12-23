@@ -1,6 +1,6 @@
 {
   "toast.connected.title": "Đã kết nối tác nhân",
-  "toast.connected.summary": "dwg-mcp đã sẵn sàng",
+  "toast.connected.summary": "dwg-mcp sẵn sàng",
   "toast.failed.default": "Gọi công cụ thất bại",
   "toast.capture.saved": "Đã lưu {fileName}",
   "toast.capture.savedSize": "Đã lưu {fileName} · {width}×{height} {format}",

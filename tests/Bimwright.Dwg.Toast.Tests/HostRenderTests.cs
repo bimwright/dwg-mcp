@@ -417,7 +417,7 @@ internal static class HostRenderTests
     }
 
     /// <summary>A real host on this dispatcher whose settings and state live in a temporary folder.</summary>
-    private static void WithHost(Action<McpToastHost> check)
+    internal static void WithHost(Action<McpToastHost> check)
     {
         var previousPath = PluginSettings.FilePathOverride;
         var sandbox = Path.Combine(Path.GetTempPath(), "dwg-toast-host-" + Guid.NewGuid().ToString("N"));

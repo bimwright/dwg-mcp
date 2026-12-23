@@ -19,6 +19,7 @@
   - The rounded corners at the header stay as they are when the card opens. All four used to become smaller.
   - A new card slides in from above and leaves the same way, or from below when it opens upward. It used to slide in from the side.
   - A thin streak of light runs once around the card in the last 10 seconds before it closes. A new result takes it away, because the card then stays longer. It is hidden while the pointer is on the card, and off when Windows animations are off or in a Remote Desktop session.
+- Show **dwg-mcp is ready** as a toast in the first AutoCAD session of each day, on the computer's own clock. It names the AutoCAD year and closes after 20 seconds. It does not appear while MCP is off, or when toasts are off or paused.
 - Hold AutoCAD's UI thread for less time when the activity toast shows a large `dwg_send_code` result. The result was parsed twice to build one line of text; it is now parsed once.
 - Fix `dwg_send_code` promising that a running script is cancelled after 30 seconds (issue #58). Only compilation stops at 30 seconds: a running script keeps AutoCAD's main thread until it returns, so a slow native call can leave AutoCAD busy or freeze it. The tool description and docs now say so.
 - Fix a script that throws `OperationCanceledException` being reported as "execution cancelled after 30s", as if it had not run. It is now a script error with `executed: true`; its changes may already be in the drawing.
