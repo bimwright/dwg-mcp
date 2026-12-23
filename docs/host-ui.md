@@ -6,7 +6,10 @@ The AutoCAD plugin provides modeless WPF panels inside AutoCAD so engineers can 
 
 Activity toasts are on by default and never steal keyboard focus:
 
-- Displays gateway name, AutoCAD year, active agent name (for example `dwg-mcp 2027 - Claude`; hovering reveals the AutoCAD PID), latest tool name, and odometer-style Success, Failed, and Capture counters.
+- Names the app, its year and the active agent (for example `AutoCAD 2027 - Claude`; hovering reveals the AutoCAD PID), so cards from several Autodesk apps are told apart. Below that it shows the latest tool name and odometer-style Success, Failed, Capture and Report counters.
+- The mark on the left tells the latest result: a green tick for a success, a blue tick for a capture, a violet tick for an agent report and a red cross for anything that failed.
+- The card opens downward. When the full card, with a capture, does not fit below it and there is more space above, it opens upward as a mirror image. The header stays under the pointer either way, and the direction is checked again after each drag. A new card slides in from above, or from below when it opens upward, and leaves the same way.
+- A thin streak of light runs once around the card in the last 10 seconds before it closes. A new result takes it away, because the card then stays longer; it is hidden while the pointer is on the card.
 - Allowlisted view captures appear as a centered thumbnail for at least 5 seconds; click the thumbnail to open the image and close the card.
 - Hovering expands the recent-results list with a **Pause for today** button (silences all `dwg-mcp` activity cards on the machine until local midnight, with immediate **Resume**). In the expanded card, click a report row to open that report, a counter to show only those results (click again to show all), or the gear to open Settings on its Toast tab.
 - Clicking anywhere else on the card opens nothing. Session history is on `MCPHISTORY` and in `MCPSETTINGS`.

@@ -24,24 +24,20 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             if (string.IsNullOrEmpty(toolName))
                 toolName = "unknown";
 
+            // Parse once and share it: this runs on AutoCAD's UI thread and a result can be hundreds of KB.
+            JToken result = null;
+            try { if (success && !string.IsNullOrEmpty(resultJson)) result = JToken.Parse(resultJson); } catch { }
+
             // Older plugins report script failures inside an outer successful
             // transport envelope. Normalize that outcome before counting/displaying it.
-            if (success && toolName == "send_code")
+            if (toolName == "send_code" && ReadBool(result as JObject, "ok") == false)
             {
-                try
-                {
-                    var script = string.IsNullOrWhiteSpace(resultJson) ? null : JObject.Parse(resultJson);
-                    if (ReadBool(script, "ok") == false)
-                    {
-                        success = false;
-                        errorMessage = ReadString(script, "error");
-                    }
-                }
-                catch { }
+                success = false;
+                errorMessage = ReadString(result as JObject, "error");
             }
 
             var content = success
-                ? BuildSuccessContent(toolName, resultJson)
+                ? BuildSuccessContent(toolName, result)
                 : BuildFailureContent(toolName, errorMessage, L.ToolLabel(toolName, toolDescription));
 
             return new McpToastViewModel
@@ -57,11 +53,8 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             };
         }
 
-        private static ToastContent BuildSuccessContent(string toolName, string resultJson)
+        private static ToastContent BuildSuccessContent(string toolName, JToken result)
         {
-            JToken result = null;
-            try { if (!string.IsNullOrEmpty(resultJson)) result = JToken.Parse(resultJson); } catch { }
-
             var resultObj = result as JObject;
 
             try

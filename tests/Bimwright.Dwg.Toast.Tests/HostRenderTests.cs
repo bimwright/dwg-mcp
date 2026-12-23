@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Bimwright.Dwg.Plugin;
@@ -29,6 +30,7 @@ internal static class HostRenderTests
         CheckDisplayChangeReachesTheToastThread();
         CheckDisposeReleasesTheManager();
         CheckCardFollowsOwnerAndWorkArea();
+        CheckCardNamesTheApp();
         CheckLateDrawFailureIsContained();
         CheckFlushDrawsAtOnce();
         CheckLiveResults(dedicatedThread: false);
@@ -211,21 +213,44 @@ internal static class HostRenderTests
         Console.WriteLine("PASS: LW-08 held results are drawn at once when the dialog closes, also during a drag");
     }
 
-    /// <summary>The last redraw of a burst runs from a timer: a failure there is logged and never reaches AutoCAD's dispatcher.</summary>
-    private static void CheckLateDrawFailureIsContained()
+    /// <summary>TF-01: the card names the app and the agent of the latest call, also before the host knows its year.</summary>
+    private static void CheckCardNamesTheApp()
     {
-        var activity = new ActivityAggregator(() => 60);
+        WithHost(host =>
+        {
+            var notifier = new McpToastNotifier(host, () => true);
+            string Title()
+            {
+                Complete(notifier, "list_layers", true);
+                Wait(host, 120);
+                return Program.PlainText(Field<TextBlock>(Read(host, window => window), "_titleText"));
+            }
+            notifier.SetAgent("claude-code");
+            Expect(Title() == "AutoCAD · Claude", "without a year the card must still name the app and agent: " + Title());
+            notifier.SetInstanceInfo("AutoCAD 2027");
+            Expect(Title() == "AutoCAD 2027 · Claude", "the card must name the app, year and agent: " + Title());
+            notifier.SetAgent(null);
+            Expect(Title() == "AutoCAD 2027", "a gateway that names no agent must clear the last one: " + Title());
+        });
+        Console.WriteLine("PASS: TF-01 the card names the app, its year and the agent of the latest call");
+    }
+
+    /// <summary>The last redraw of a burst runs from a timer: a failure there is logged and never reaches AutoCAD's dispatcher.</summary>
+    private static void CheckLateDrawFailureIsContained() => WithHost(host =>
+    {
+        var activity = host.Aggregator;
         var marker = "fixture draw failure " + Guid.NewGuid().ToString("N");
         var fail = false;
         var failures = 0;
         Exception escaped = null;
-        var manager = new McpToastManager(Dispatcher.CurrentDispatcher, activity, motionEnabled: () => false,
-            instanceIdentity: () =>
-            {
-                if (!fail) return null;
-                failures++;
-                throw new InvalidOperationException(marker);
-            });
+        host.EnsureStarted();
+        var manager = Field<McpToastManager>(host, "_manager");
+        SetField(manager, "_instanceIdentity", new Func<string>(() =>
+        {
+            if (!fail) return null;
+            failures++;
+            throw new InvalidOperationException(marker);
+        }));
         void Add(string title)
         {
             if (activity.RecordResult(title, "Done", true, null, true)) manager.ScheduleRender();
@@ -252,11 +277,9 @@ internal static class HostRenderTests
         {
             fail = false;
             Dispatcher.CurrentDispatcher.UnhandledException -= onUnhandled;
-            manager.DismissAllImmediate();
-            manager.Dispose();
         }
         Console.WriteLine("PASS: a failed redraw at the end of a burst is logged, does not reach the dispatcher and the next result draws");
-    }
+    });
 
     /// <summary>LW-11: the card follows the owner window, and a work area that changes without a display event.</summary>
     private static void CheckCardFollowsOwnerAndWorkArea()
@@ -391,6 +414,24 @@ internal static class HostRenderTests
             GC.WaitForPendingFinalizers();
         }
         return reference.IsAlive;
+    }
+
+    /// <summary>A real host on this dispatcher whose settings and state live in a temporary folder.</summary>
+    private static void WithHost(Action<McpToastHost> check)
+    {
+        var previousPath = PluginSettings.FilePathOverride;
+        var sandbox = Path.Combine(Path.GetTempPath(), "dwg-toast-host-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(sandbox);
+        PluginSettings.FilePathOverride = Path.Combine(sandbox, "settings.json");
+        var host = new McpToastHost();
+        host.SetHostDispatcher(Dispatcher.CurrentDispatcher);
+        try { check(host); }
+        finally
+        {
+            host.Shutdown();
+            PluginSettings.FilePathOverride = previousPath;
+            Directory.Delete(sandbox, recursive: true);
+        }
     }
 
     private static void Complete(McpToastNotifier notifier, string tool, bool success) =>

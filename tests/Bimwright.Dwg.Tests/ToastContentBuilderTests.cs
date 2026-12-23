@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Bimwright.Dwg.Plugin;
 using Bimwright.Dwg.Plugin.Views.Toast;
 using Xunit;
@@ -145,6 +146,31 @@ namespace Bimwright.Dwg.Tests
 
             Assert.True(vm.Success);
             Assert.Equal("Completed successfully", vm.Summary);
+        }
+
+        [Theory]
+        [InlineData("query_entities", "Results: 4,000")]
+        [InlineData("send_code", "Script finished")]
+        public void BuildCompleted_parses_a_large_result_only_once(string tool, string summary)
+        {
+            // The card is built on AutoCAD's UI thread. Allocation stands in for time: it does not depend on the machine's load.
+            var json = "{\"ok\":true,\"total\":4000,\"result\":[" + string.Join(",", Enumerable.Range(0, 4000)
+                .Select(i => "{\"handle\":\"" + i + "\",\"layer\":\"Layer " + i + "\"}")) + "]}";
+            long Allocated(Action action)
+            {
+                action(); // first call: JIT and static setup
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                action();
+                return GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+
+            McpToastViewModel vm = null;
+            var oneParse = Allocated(() => Newtonsoft.Json.Linq.JObject.Parse(json));
+            var card = Allocated(() => vm = ToastContentBuilder.BuildCompleted(tool, json, true, null, null));
+
+            Assert.True(vm.Success);
+            Assert.Equal(summary, vm.Summary);
+            Assert.True(card < oneParse * 1.5, $"The card allocated {card} bytes; one parse of the result allocates {oneParse}.");
         }
 
         [Fact]

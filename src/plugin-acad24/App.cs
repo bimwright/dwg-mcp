@@ -31,8 +31,10 @@ namespace Bimwright.Dwg.Plugin
         private static HistoryWindow _history;
         private static System.Windows.Threading.Dispatcher _uiDispatcher;
 
-        // Card title ("dwg-mcp 2024"): tells cards from parallel gateways and AutoCAD years apart.
-        private const string ToastTitle = Views.BrandAssets.ProductName + " " + PluginTarget.AutoCadYear;
+        // Card title ("AutoCAD 2024"): tells cards from other hosts and AutoCAD years apart.
+        private const string ToastTitle = Views.BrandAssets.HostName + " " + PluginTarget.AutoCadYear;
+        // The history window belongs to the gateway ("dwg-mcp 2024").
+        private const string HistoryTitle = Views.BrandAssets.ProductName + " " + PluginTarget.AutoCadYear;
 
         /// <summary>Set at startup; CommandDispatcher fires completion toasts through it.</summary>
         public static McpToastNotifier ToastNotifier { get; private set; }
@@ -215,7 +217,7 @@ namespace Bimwright.Dwg.Plugin
                 _history.Activate();
                 return;
             }
-            var window = new HistoryWindow(ToastNotifier.History, ToastTitle);
+            var window = new HistoryWindow(ToastNotifier.History, HistoryTitle);
             window.Closed += (_, __) =>
             {
                 if (ReferenceEquals(_history, window))

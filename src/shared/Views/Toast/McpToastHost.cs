@@ -134,7 +134,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         private bool ResolveDarkTheme() => PreferenceValues.ResolveToastDark(_toastTheme);
 
         /// <summary>
-        /// Card title naming this instance, such as "dwg-mcp 2024". Read when each card is created.
+        /// Card title naming this instance, such as "AutoCAD 2024". Read when each card is created.
         /// </summary>
         public void SetInstanceIdentity(string identity)
         {
@@ -150,13 +150,13 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             _agentName = string.IsNullOrWhiteSpace(agent) ? null : agent;
         }
 
-        /// <summary>"dwg-mcp 2027 · Claude"; null leaves the card's own product-name fallback.</summary>
+        /// <summary>"AutoCAD 2027 · Claude"; null leaves the card's own app-name fallback.</summary>
         private string IdentityTitle()
         {
             var identity = _instanceIdentity;
             var agent = _agentName;
             if (agent == null) return identity;
-            return (identity ?? Views.BrandAssets.ProductName) + " · " + agent;
+            return (identity ?? Views.BrandAssets.HostName) + " · " + agent;
         }
 
         internal void SetPauseHandlers(Func<bool> isPaused, Func<bool, bool> setPaused)
@@ -393,7 +393,8 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 setPaused: _setPaused != null ? (Func<bool, bool>)(paused => _setPaused?.Invoke(paused) ?? false) : null,
                 glassOpacity: () => _glassOpacity,
                 darkTheme: ResolveDarkTheme,
-                onOpenSettings: () => _openSettings?.Invoke());
+                onOpenSettings: () => _openSettings?.Invoke(),
+                log: PluginLog.Debug);
         }
 
         private void PostToManager(Action<McpToastManager> action)

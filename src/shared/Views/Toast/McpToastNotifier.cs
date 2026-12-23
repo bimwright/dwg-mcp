@@ -136,7 +136,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
 
         public void SetIdleSeconds(int seconds) => _host.SetIdleSeconds(seconds);
 
-        /// <summary>Card title, for example "dwg-mcp 2024". Applies to the next card.</summary>
+        /// <summary>Card title, for example "AutoCAD 2024". Applies to the next card.</summary>
         public void SetInstanceInfo(string info) => _host.SetInstanceIdentity(info);
 
         /// <summary>

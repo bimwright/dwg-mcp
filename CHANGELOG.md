@@ -11,6 +11,15 @@
   - New results are added to the activity list without rebuilding the rows already there.
   - Motion is off in a Remote Desktop session, as it already was when Windows animations are off.
 - Fix the activity toast opening and closing late under the pointer when the computer is busy. The short hover delay waited until AutoCAD's UI thread was idle, which could take seconds; it now runs on time.
+- Always name the app and the agent on the activity toast (`AutoCAD 2027 · Claude`), above the tool name. Until now a resting card showed `dwg-mcp 2027` for about a second and then only the tool, so toasts from several Autodesk apps were easy to mix up. The tool name now shows at once. The session history window keeps the name `dwg-mcp 2027`.
+- The activity toast looks and moves as in rvt-mcp.
+  - The mark has the colour of the latest result, like its row in the list: a green tick for a success, blue for a capture and violet for a report. Anything that failed, also a capture or a report, is a red cross. It is written stroke by stroke once the card has faded in; results that come fast show the finished mark at once.
+  - The card opens downward unless the full card, with a capture, does not fit between the resting card and the bottom of the screen; only then, and if there is more space above, does it open upward. The place of the card decides, not the corner set in Settings, and it is checked again after each drag.
+  - A card that opens upward is the mirror image of one that opens downward: the header stays under the pointer and the rest opens above it. Its window no longer moves or changes size while it opens and closes.
+  - The rounded corners at the header stay as they are when the card opens. All four used to become smaller.
+  - A new card slides in from above and leaves the same way, or from below when it opens upward. It used to slide in from the side.
+  - A thin streak of light runs once around the card in the last 10 seconds before it closes. A new result takes it away, because the card then stays longer. It is hidden while the pointer is on the card, and off when Windows animations are off or in a Remote Desktop session.
+- Hold AutoCAD's UI thread for less time when the activity toast shows a large `dwg_send_code` result. The result was parsed twice to build one line of text; it is now parsed once.
 - Fix `dwg_send_code` promising that a running script is cancelled after 30 seconds (issue #58). Only compilation stops at 30 seconds: a running script keeps AutoCAD's main thread until it returns, so a slow native call can leave AutoCAD busy or freeze it. The tool description and docs now say so.
 - Fix a script that throws `OperationCanceledException` being reported as "execution cancelled after 30s", as if it had not run. It is now a script error with `executed: true`; its changes may already be in the drawing.
 - Fix `dwg_capture_view_image` failing on paper-space layouts, also when AutoCAD is idle (issue #58). AutoCAD writes temporary views and dictionaries into the drawing while it renders a layout, and the capture took them for a user's edit.
