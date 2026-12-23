@@ -109,6 +109,11 @@ internal static class Program
                 ReadyCardChecks.Run();
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--update-notice")
+            {
+                UpdateNoticeChecks.Run();
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--manager")
             {
                 PositionSettingsVisualTests.Run();
@@ -150,6 +155,7 @@ internal static class Program
             ReportsThemeVisualTests.Run();
             ReportShareVisualTests.Run();
             LocalizationVisualTests.Run();
+            UpdateNoticeChecks.Run();
             CheckSingleActivityCard();
             CheckStatusAndClickLifecycle();
             CheckPauseKeepsTheCard();

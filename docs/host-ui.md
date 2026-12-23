@@ -47,4 +47,4 @@ Set `BIMWRIGHT_DWG_ENABLE_CHANGE_HISTORY=true` (or `"enableChangeHistory": true`
 ## UI Language and Background Release Checks
 
 - **UI Language:** In `MCPSETTINGS`, choose English, Vietnamese, Simplified Chinese, or Russian (Русский) and restart AutoCAD to apply. In Russian, the Tools tab also searches localized descriptions. MCP tool names and the original server descriptions stay unchanged.
-- **Release Check:** The plugin checks `api.github.com` for new stable releases at most once every 24 hours by default. Turn off **Check for new dwg-mcp releases** in `MCPSETTINGS` to disable it.
+- **Release Check:** The plugin checks `api.github.com` for new stable releases at most once every 24 hours by default, or every 30 minutes when you open `MCPHISTORY` or `MCPREPORTS`, and only while MCP is running: with MCP off it neither checks nor shows the update card. The card links to the release page (**What's new**) and offers a short prompt for your AI agent. Turn off **Check for new dwg-mcp releases** in `MCPSETTINGS` to disable it.

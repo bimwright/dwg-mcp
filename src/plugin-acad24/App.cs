@@ -61,7 +61,10 @@ namespace Bimwright.Dwg.Plugin
             LoadStartupPreference();
             try
             {
-                _releaseNotice = new ReleaseNoticeCoordinator();
+                // AutoCAD must not restore a saved size: the notice fits its own text and picks its own corner.
+                _releaseNotice = new ReleaseNoticeCoordinator(
+                    () => Application.MainWindow != null && Application.MainWindow.Handle != System.IntPtr.Zero,
+                    window => Application.ShowModelessWindow(Application.MainWindow.Handle, window, false));
                 _releaseNotice.SetEnabled(PluginSettings.LoadReleaseNotifications());
             }
             catch (System.Exception ex) { PluginLog.Debug("Release check could not start: " + ex.GetType().Name); }
@@ -170,14 +173,14 @@ namespace Bimwright.Dwg.Plugin
         [CommandMethod("MCPHISTORY", CommandFlags.Session)]
         public static void McpHistory()
         {
-            _releaseNotice?.TriggerFromUi();
+            _releaseNotice?.TriggerFromUi(ListenerRunning);
             ShowOrFocusHistory();
         }
 
         [CommandMethod("MCPREPORTS", CommandFlags.Session)]
         public static void McpReports()
         {
-            _releaseNotice?.TriggerFromUi();
+            _releaseNotice?.TriggerFromUi(ListenerRunning);
             ShowReports(null);
         }
 
@@ -411,7 +414,7 @@ namespace Bimwright.Dwg.Plugin
         /// </summary>
         private static void OnIdleToast(object sender, System.EventArgs args)
         {
-            try { _releaseNotice?.OnIdle(); } catch (System.Exception ex) { PluginLog.Debug("Release notice idle failed: " + ex.GetType().Name); }
+            try { _releaseNotice?.OnIdle(ListenerRunning); } catch (System.Exception ex) { PluginLog.Debug("Release notice idle failed: " + ex.GetType().Name); }
             try { Reports.Acad.ReportsModule.OnIdle(); } catch (System.Exception ex) { PluginLog.Debug("Reports idle refresh failed: " + ex.Message); }
             var notifier = ToastNotifier;
             if (notifier == null)

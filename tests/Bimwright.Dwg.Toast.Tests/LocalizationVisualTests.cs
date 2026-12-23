@@ -79,7 +79,8 @@ internal static class LocalizationVisualTests
                 try
                 {
                     Measure(update);
-                    Check(update.Title == L.T("releaseNotice.title") && LogicalChildren(update).OfType<TextBlock>().Any(t => t.Text.Contains("9.9.0")), "Release notice");
+                    Check(update.Title == L.T("releaseNotice.title") && LogicalChildren(update).OfType<TextBlock>().Any(t => t.Text.Contains("9.9.0"))
+                        && LogicalChildren(update).OfType<Button>().Any(b => (string)b.Content == L.T("releaseNotice.whatsNew") + " ↗"), "Release notice");
                 }
                 finally { update.Close(); }
                 Console.WriteLine("PASS: WPF locale " + locale + " (Settings, toast, History, Reports wide/compact and release notice)");

@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -9,6 +8,10 @@ using Bimwright.Dwg.Plugin.Localization;
 
 namespace Bimwright.Dwg.Plugin.Views.Update;
 
+/// <summary>
+/// Small modeless "update available" card in the bottom-right corner of the work area. Never modal, never steals focus.
+/// What is new is read on the release page.
+/// </summary>
 internal sealed class ReleaseNoticeWindow : Window
 {
     private readonly string _prompt;
@@ -16,18 +19,17 @@ internal sealed class ReleaseNoticeWindow : Window
 
     internal ReleaseNoticeWindow(string current, StableRelease release, string skipPath = null)
     {
-        _prompt = BuildAgentPrompt(current, release);
+        _prompt = ReleaseNoticeCheck.BuildAgentPrompt(current, release);
 
         Title = L.T("releaseNotice.title");
-        Width = 480;
-        SizeToContent = SizeToContent.Height;
+        SizeToContent = SizeToContent.WidthAndHeight;
         ResizeMode = ResizeMode.NoResize;
         WindowStyle = WindowStyle.ToolWindow;
         WindowStartupLocation = WindowStartupLocation.Manual;
         ShowActivated = false;
         ShowInTaskbar = false;
         FontFamily = new FontFamily("Segoe UI");
-        FontSize = 13;
+        FontSize = 12;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
 
@@ -42,22 +44,18 @@ internal sealed class ReleaseNoticeWindow : Window
 
         Background = bg;
         Foreground = text;
-        ScrollBarFadeBehavior.SetIsEnabled(this, true);
 
-        var root = new StackPanel { Margin = new Thickness(16, 14, 16, 12) };
+        var root = new StackPanel { Margin = new Thickness(14, 12, 14, 12) };
 
-        // Header: version badge on left, Open release page link on right.
+        // Header: version badge on left, What's new link on right.
         var header = new Grid { Margin = new Thickness(0, 0, 0, 8) };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var currentTag = (current ?? "").StartsWith("v", StringComparison.OrdinalIgnoreCase) ? current : "v" + current;
-        var latestTag = release.Tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? release.Tag : "v" + release.VersionText;
-
         var pillText = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        pillText.Children.Add(new TextBlock { Text = currentTag, Foreground = secondary, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        pillText.Children.Add(new TextBlock { Text = ReleaseNoticeCheck.DisplayVersion(current), Foreground = secondary, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
         pillText.Children.Add(new TextBlock { Text = " → ", Foreground = secondary, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-        pillText.Children.Add(new TextBlock { Text = latestTag, Foreground = blue, FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        pillText.Children.Add(new TextBlock { Text = ReleaseNoticeCheck.DisplayVersion(release.Tag), Foreground = blue, FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         var versionPill = new Border
         {
             Background = pillBg,
@@ -72,7 +70,7 @@ internal sealed class ReleaseNoticeWindow : Window
         Grid.SetColumn(versionPill, 0);
         header.Children.Add(versionPill);
 
-        var openLink = CreateLinkButton(L.T("releaseNotice.open") + " ↗", blue, FontWeights.SemiBold);
+        var openLink = CreateLinkButton(L.T("releaseNotice.whatsNew") + " ↗", blue, FontWeights.SemiBold);
         openLink.Click += (_, __) =>
         {
             try { Process.Start(new ProcessStartInfo(release.Url) { UseShellExecute = true }); }
@@ -87,43 +85,10 @@ internal sealed class ReleaseNoticeWindow : Window
             Text = L.T("releaseNotice.available", ("version", release.VersionText)),
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 10),
+            Margin = new Thickness(0, 0, 0, 8),
         });
 
-        if (!string.IsNullOrWhiteSpace(release.ReleaseNotes))
-        {
-            root.Children.Add(new TextBlock
-            {
-                Text = L.T("releaseNotice.whatsNew"),
-                Foreground = secondary,
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 4),
-            });
-            root.Children.Add(new Border
-            {
-                Background = surface,
-                BorderBrush = line,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                Margin = new Thickness(0, 0, 0, 10),
-                Child = new TextBox
-                {
-                    Text = release.ReleaseNotes,
-                    IsReadOnly = true,
-                    TextWrapping = TextWrapping.Wrap,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    MaxHeight = 160,
-                    BorderThickness = new Thickness(0),
-                    Background = Brushes.Transparent,
-                    Foreground = text,
-                    FontSize = 12,
-                    Padding = new Thickness(10, 8, 10, 8),
-                },
-            });
-        }
-
-        var promptExpanded = string.IsNullOrWhiteSpace(release.ReleaseNotes);
+        var promptExpanded = false;
         var promptLabel = L.T("releaseNotice.previewPrompt");
         var promptBox = new Border
         {
@@ -131,15 +96,13 @@ internal sealed class ReleaseNoticeWindow : Window
             BorderBrush = line,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
-            Margin = new Thickness(0, 4, 0, 12),
-            Visibility = promptExpanded ? Visibility.Visible : Visibility.Collapsed,
+            Margin = new Thickness(0, 4, 0, 10),
+            Visibility = Visibility.Collapsed,
             Child = new TextBox
             {
                 Text = _prompt,
                 IsReadOnly = true,
                 TextWrapping = TextWrapping.Wrap,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                MaxHeight = 130,
                 BorderThickness = new Thickness(0),
                 Background = Brushes.Transparent,
                 Foreground = text,
@@ -148,9 +111,9 @@ internal sealed class ReleaseNoticeWindow : Window
                 Padding = new Thickness(8, 6, 8, 6),
             },
         };
-        var promptToggle = CreateLinkButton((promptExpanded ? "▾ " : "▸ ") + promptLabel, secondary, FontWeights.Normal);
+        var promptToggle = CreateLinkButton("▸ " + promptLabel, secondary, FontWeights.Normal);
         promptToggle.HorizontalAlignment = HorizontalAlignment.Left;
-        promptToggle.Margin = new Thickness(0, 0, 0, promptExpanded ? 0 : 8);
+        promptToggle.Margin = new Thickness(0, 0, 0, 8);
         promptToggle.Click += (_, __) =>
         {
             promptExpanded = !promptExpanded;
@@ -174,15 +137,16 @@ internal sealed class ReleaseNoticeWindow : Window
 
         var skip = CreateLinkButton(L.T("releaseNotice.skip"), secondary, FontWeights.Normal);
         skip.HorizontalAlignment = HorizontalAlignment.Left;
+        skip.Margin = new Thickness(0, 0, 14, 0);
         skip.Click += (_, __) => { ReleaseNoticeCheck.SkipVersion(skipPath, release.VersionText); Close(); };
         Grid.SetColumn(skip, 0);
         footer.Children.Add(skip);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        _copy = CreateRoundedButton(L.T("releaseNotice.copyPrompt"), blue, Brushes.White, blue, blueHover, 104);
+        _copy = CreateRoundedButton(L.T("releaseNotice.copyPrompt"), blue, Brushes.White, blue, blueHover, 92);
         _copy.Margin = new Thickness(0, 0, 8, 0);
         _copy.Click += (_, __) => CopyPrompt();
-        var close = CreateRoundedButton(L.T("settings.close"), surface, text, Brush("#CBD5E1"), surface, 72);
+        var close = CreateRoundedButton(L.T("settings.close"), surface, text, Brush("#CBD5E1"), surface, 64);
         close.IsCancel = true;
         close.Click += (_, __) => Close();
         actions.Children.Add(_copy);
@@ -194,27 +158,12 @@ internal sealed class ReleaseNoticeWindow : Window
         root.Children.Add(footerDivider);
         Content = root;
 
-        Loaded += (_, __) => PlaceBottomRight();
-        SizeChanged += (_, __) => ClampInsideWorkArea();
-    }
+        // Longer languages get as much more width as their button row needs.
+        footer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        root.Width = Math.Max(336, footer.DesiredSize.Width);
 
-    internal static string BuildAgentPrompt(string current, StableRelease release)
-    {
-        var currentTag = (current ?? "").StartsWith("v", StringComparison.OrdinalIgnoreCase) ? current : "v" + current;
-        var latestTag = release.Tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? release.Tag : "v" + release.VersionText;
-        var sb = new StringBuilder();
-        sb.AppendLine("Please help me update dwg-mcp (the AutoCAD MCP server and plugin by bimwright).");
-        sb.AppendLine("Installed version: " + currentTag);
-        sb.AppendLine("Latest version: " + latestTag);
-        sb.AppendLine("Release page: " + release.Url);
-        sb.AppendLine();
-        sb.AppendLine("Steps:");
-        sb.AppendLine("1. Open the release page and read the release notes and install instructions (also AGENTS.md in the repository).");
-        sb.AppendLine("2. Download the DwgMcp.Setup-v" + release.VersionText + "-win-x64.zip asset and verify it against its .sha256 file.");
-        sb.AppendLine("3. Tell me to save my work and close every running AutoCAD before installing, then guide me through running the installer step by step.");
-        sb.AppendLine("4. After installing, help me restart AutoCAD and my MCP client, and confirm dwg_health reports " + latestTag + ".");
-        sb.Append("Ask me before running any command on my computer.");
-        return sb.ToString();
+        Loaded += (_, __) => PlaceBottomRight();
+        SizeChanged += (_, e) => KeepBottomRight(e);
     }
 
     private void CopyPrompt()
@@ -238,16 +187,12 @@ internal sealed class ReleaseNoticeWindow : Window
         catch { }
     }
 
-    private void ClampInsideWorkArea()
+    /// <summary>The prompt changes the size: the corner the card sits in stays where it is.</summary>
+    private void KeepBottomRight(SizeChangedEventArgs e)
     {
         if (!IsLoaded) return;
-        try
-        {
-            var area = SystemParameters.WorkArea;
-            if (Top + ActualHeight > area.Bottom - 16)
-                Top = Math.Max(area.Top + 16, area.Bottom - ActualHeight - 16);
-        }
-        catch { }
+        Left += e.PreviousSize.Width - e.NewSize.Width;
+        Top += e.PreviousSize.Height - e.NewSize.Height;
     }
 
     private static SolidColorBrush Brush(string hex)
@@ -305,7 +250,7 @@ internal sealed class ReleaseNoticeWindow : Window
         {
             Content = label,
             Foreground = foreground,
-            FontSize = 13,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             MinHeight = 28,
             MinWidth = minWidth,
