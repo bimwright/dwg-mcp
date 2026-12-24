@@ -6,7 +6,11 @@ The AutoCAD plugin provides modeless WPF panels inside AutoCAD so engineers can 
 
 Activity toasts are on by default and never steal keyboard focus:
 
-- Displays gateway name, AutoCAD year, active agent name (for example `dwg-mcp 2027 - Claude`; hovering reveals the AutoCAD PID), latest tool name, and odometer-style Success, Failed, and Capture counters.
+- Names the app, its year and the active agent (for example `AutoCAD 2027 - Claude`; hovering reveals the AutoCAD PID), so cards from several Autodesk apps are told apart. Below that it shows the latest tool name and odometer-style Success, Failed, Capture and Report counters.
+- The mark on the left tells the latest result: a green tick for a success, a blue tick for a capture, a violet tick for an agent report and a red cross for anything that failed.
+- The card opens downward. When the full card, with a capture, does not fit below it and there is more space above, it opens upward as a mirror image. The header stays under the pointer either way, and the direction is checked again after each drag. A new card slides in from above, or from below when it opens upward, and leaves the same way.
+- A thin streak of light runs once around the card in the last 10 seconds before it closes. A new result takes it away, because the card then stays longer; it is hidden while the pointer is on the card.
+- The first AutoCAD session of each day shows `dwg-mcp is ready` for 20 seconds: once per computer, whatever the AutoCAD year, and only while MCP is on. A session with toasts off or paused stays silent and leaves it to the next one. The date is kept in `%LOCALAPPDATA%\Bimwright\dwg-mcp\ready-shown.txt`.
 - Allowlisted view captures appear as a centered thumbnail for at least 5 seconds; click the thumbnail to open the image and close the card.
 - Hovering expands the recent-results list with a **Pause for today** button (silences all `dwg-mcp` activity cards on the machine until local midnight, with immediate **Resume**). In the expanded card, click a report row to open that report, a counter to show only those results (click again to show all), or the gear to open Settings on its Toast tab.
 - Clicking anywhere else on the card opens nothing. Session history is on `MCPHISTORY` and in `MCPSETTINGS`.
@@ -43,4 +47,4 @@ Set `BIMWRIGHT_DWG_ENABLE_CHANGE_HISTORY=true` (or `"enableChangeHistory": true`
 ## UI Language and Background Release Checks
 
 - **UI Language:** In `MCPSETTINGS`, choose English, Vietnamese, Simplified Chinese, or Russian (Русский) and restart AutoCAD to apply. In Russian, the Tools tab also searches localized descriptions. MCP tool names and the original server descriptions stay unchanged.
-- **Release Check:** The plugin checks `api.github.com` for new stable releases at most once every 24 hours by default. Turn off **Check for new dwg-mcp releases** in `MCPSETTINGS` to disable it.
+- **Release Check:** The plugin checks `api.github.com` for new stable releases at most once every 24 hours by default, or every 30 minutes when you open `MCPHISTORY` or `MCPREPORTS`, and only while MCP is running: with MCP off it neither checks nor shows the update card. The card links to the release page (**What's new**) and offers a short prompt for your AI agent. Turn off **Check for new dwg-mcp releases** in `MCPSETTINGS` to disable it.

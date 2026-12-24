@@ -1,6 +1,6 @@
 {
   "toast.connected.title": "Đã kết nối tác nhân",
-  "toast.connected.summary": "dwg-mcp đã sẵn sàng",
+  "toast.connected.summary": "dwg-mcp sẵn sàng",
   "toast.failed.default": "Gọi công cụ thất bại",
   "toast.capture.saved": "Đã lưu {fileName}",
   "toast.capture.savedSize": "Đã lưu {fileName} · {width}×{height} {format}",
@@ -85,7 +85,6 @@
   "releaseNotice.title": "Có bản cập nhật dwg-mcp",
   "releaseNotice.available": "Đã có dwg-mcp {version}.",
   "releaseNotice.running": "Phiên bản plugin đang chạy: {version}",
-  "releaseNotice.open": "Mở trang phát hành",
   "settings.toast.enabled": "Hiện thông báo hoạt động",
   "settings.toast.enabled.help": "Có hiệu lực ngay.",
   "settings.toast.brand": "Hiện thương hiệu",

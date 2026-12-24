@@ -85,7 +85,6 @@
   "releaseNotice.title": "dwg-mcp update available",
   "releaseNotice.available": "dwg-mcp {version} is available.",
   "releaseNotice.running": "Running plugin version {version}",
-  "releaseNotice.open": "Open release page",
   "settings.toast.enabled": "Show activity notifications",
   "settings.toast.enabled.help": "Takes effect immediately.",
   "settings.toast.brand": "Show branding",

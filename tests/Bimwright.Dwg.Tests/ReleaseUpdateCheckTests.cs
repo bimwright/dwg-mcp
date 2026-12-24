@@ -143,6 +143,42 @@ public sealed class ReleaseUpdateCheckTests
     }
 
     [Fact]
+    public async Task Release_notes_saved_by_an_older_version_are_ignored_and_dropped_at_the_next_check()
+    {
+        var path = Path.GetTempFileName();
+        var calls = 0;
+        Task<StableRelease> Fetch(CancellationToken _) { calls++; return Task.FromResult(StableRelease.FromTag("v0.2.3")!); }
+        try
+        {
+            string Saved(DateTimeOffset checkedAt) => checkedAt.ToString("O") + "\nv0.2.2\nFixed\n\u2022 v9.9.9 is mentioned here\n";
+            File.WriteAllText(path, Saved(DateTimeOffset.UtcNow));
+            Assert.Equal("v0.2.2", (await ReleaseNoticeCheck.CheckAsync(path, Fetch, CancellationToken.None))?.Tag);
+            Assert.Equal(0, calls);
+
+            File.WriteAllText(path, Saved(DateTimeOffset.UtcNow.AddDays(-2)));
+            Assert.Equal("v0.2.3", (await ReleaseNoticeCheck.CheckAsync(path, Fetch, CancellationToken.None))?.Tag);
+            Assert.Equal(1, calls);
+            Assert.Equal(new[] { "v0.2.3", "" }, File.ReadAllText(path).Split('\n')[1..]);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData("2.6.1", "v2.6.2")]
+    [InlineData("v2.6.1", "v2.6.2")]
+    public void Agent_prompt_is_four_lines_with_the_versions_and_the_release_page(string current, string latestTag)
+    {
+        var prompt = ReleaseNoticeCheck.BuildAgentPrompt(current, StableRelease.FromTag(latestTag)!);
+        Assert.Equal(new[]
+        {
+            "Please help me update dwg-mcp (the AutoCAD MCP server and plugin by bimwright).",
+            "Installed version: v2.6.1",
+            "Latest version: v2.6.2",
+            "Release page: https://github.com/bimwright/dwg-mcp/releases/tag/v2.6.2"
+        }, prompt.Replace("\r\n", "\n").Split('\n'));
+    }
+
+    [Fact]
     public async Task Network_failure_does_not_turn_into_a_no_update_result()
     {
         using var client = new HttpClient(new Handler { BeforeResponse = _ => throw new HttpRequestException("offline") });

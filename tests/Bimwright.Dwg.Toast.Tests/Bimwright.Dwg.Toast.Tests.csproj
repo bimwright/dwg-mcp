@@ -16,6 +16,9 @@
     <Compile Include="../../src/shared/Security/SecretMasker.cs" Link="SecretMasker.cs" />
     <Compile Include="../../src/shared/Views/Toast/ToastActivityPanel.cs" Link="ToastActivityPanel.cs" />
     <Compile Include="../../src/shared/Views/Toast/ToastScrollBarStyles.cs" Link="ToastScrollBarStyles.cs" />
+    <Compile Include="../../src/shared/Views/Toast/ToastRimLight.cs" Link="ToastRimLight.cs" />
+    <Compile Include="../../src/shared/Views/Toast/ToastStatusMark.cs" Link="ToastStatusMark.cs" />
+    <Compile Include="../../src/shared/Views/Toast/DailyReadyNotice.cs" Link="DailyReadyNotice.cs" />
 
     <Compile Include="../../src/shared/Views/Toast/ActivityAggregator.cs" Link="ActivityAggregator.cs" />
     <Compile Include="../../src/shared/Views/Toast/AgentDisplayName.cs" Link="AgentDisplayName.cs" />
@@ -64,6 +67,7 @@
     <Compile Include="../../src/shared/Infrastructure/ReleaseMetadataClient.cs" Link="ReleaseMetadataClient.cs" />
     <Compile Include="../../src/shared/Infrastructure/ReleaseNoticeCheck.cs" Link="ReleaseNoticeCheck.cs" />
     <Compile Include="../../src/shared/Views/Update/ReleaseNoticeWindow.cs" Link="ReleaseNoticeWindow.cs" />
+    <Compile Include="../../src/shared/Views/Update/ReleaseNoticeCoordinator.cs" Link="ReleaseNoticeCoordinator.cs" />
     <Compile Include="../../src/shared/Localization/*.cs" LinkBase="Shared\Localization" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>

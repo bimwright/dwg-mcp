@@ -31,8 +31,10 @@ namespace Bimwright.Dwg.Plugin
         private static HistoryWindow _history;
         private static System.Windows.Threading.Dispatcher _uiDispatcher;
 
-        // Card title ("dwg-mcp 2024"): tells cards from parallel gateways and AutoCAD years apart.
-        private const string ToastTitle = Views.BrandAssets.ProductName + " " + PluginTarget.AutoCadYear;
+        // Card title ("AutoCAD 2024"): tells cards from other hosts and AutoCAD years apart.
+        private const string ToastTitle = Views.BrandAssets.HostName + " " + PluginTarget.AutoCadYear;
+        // The history window belongs to the gateway ("dwg-mcp 2024").
+        private const string HistoryTitle = Views.BrandAssets.ProductName + " " + PluginTarget.AutoCadYear;
 
         /// <summary>Set at startup; CommandDispatcher fires completion toasts through it.</summary>
         public static McpToastNotifier ToastNotifier { get; private set; }
@@ -59,7 +61,10 @@ namespace Bimwright.Dwg.Plugin
             LoadStartupPreference();
             try
             {
-                _releaseNotice = new ReleaseNoticeCoordinator();
+                // AutoCAD must not restore a saved size: the notice fits its own text and picks its own corner.
+                _releaseNotice = new ReleaseNoticeCoordinator(
+                    () => Application.MainWindow != null && Application.MainWindow.Handle != System.IntPtr.Zero,
+                    window => Application.ShowModelessWindow(Application.MainWindow.Handle, window, false));
                 _releaseNotice.SetEnabled(PluginSettings.LoadReleaseNotifications());
             }
             catch (System.Exception ex) { PluginLog.Debug("Release check could not start: " + ex.GetType().Name); }
@@ -168,14 +173,14 @@ namespace Bimwright.Dwg.Plugin
         [CommandMethod("MCPHISTORY", CommandFlags.Session)]
         public static void McpHistory()
         {
-            _releaseNotice?.TriggerFromUi();
+            _releaseNotice?.TriggerFromUi(ListenerRunning);
             ShowOrFocusHistory();
         }
 
         [CommandMethod("MCPREPORTS", CommandFlags.Session)]
         public static void McpReports()
         {
-            _releaseNotice?.TriggerFromUi();
+            _releaseNotice?.TriggerFromUi(ListenerRunning);
             ShowReports(null);
         }
 
@@ -215,7 +220,7 @@ namespace Bimwright.Dwg.Plugin
                 _history.Activate();
                 return;
             }
-            var window = new HistoryWindow(ToastNotifier.History, ToastTitle);
+            var window = new HistoryWindow(ToastNotifier.History, HistoryTitle);
             window.Closed += (_, __) =>
             {
                 if (ReferenceEquals(_history, window))
@@ -404,12 +409,12 @@ namespace Bimwright.Dwg.Plugin
 
         /// <summary>
         /// Runs on the AutoCAD main thread: flushes toasts held while the frame was
-        /// minimized/modal, and toasts when an agent becomes present (first attach
-        /// or return after a ClientPresenceGap of silence).
+        /// minimized/modal, greets once a day, and toasts when an agent becomes present
+        /// (first attach or return after a ClientPresenceGap of silence).
         /// </summary>
         private static void OnIdleToast(object sender, System.EventArgs args)
         {
-            try { _releaseNotice?.OnIdle(); } catch (System.Exception ex) { PluginLog.Debug("Release notice idle failed: " + ex.GetType().Name); }
+            try { _releaseNotice?.OnIdle(ListenerRunning); } catch (System.Exception ex) { PluginLog.Debug("Release notice idle failed: " + ex.GetType().Name); }
             try { Reports.Acad.ReportsModule.OnIdle(); } catch (System.Exception ex) { PluginLog.Debug("Reports idle refresh failed: " + ex.Message); }
             var notifier = ToastNotifier;
             if (notifier == null)
@@ -417,6 +422,7 @@ namespace Bimwright.Dwg.Plugin
 
             notifier.SetInstanceInfo(ToastTitle);
             notifier.FlushPendingIfUsable();
+            notifier.ShowReadyOncePerDay(ToastTitle, ListenerRunning);
 
             var now = System.DateTime.UtcNow;
             var active = _server != null && _server.IsRunning

@@ -29,12 +29,8 @@ internal static class ReleaseNoticeCheck
         if (lines.Length >= 2 && DateTimeOffset.TryParseExact(lines[0], "O", CultureInfo.InvariantCulture,
             DateTimeStyles.None, out var attempted) && now - attempted < effectiveInterval)
         {
-            var tag = lines[1].Trim();
-            if (tag.Length == 0) return null;
-            string notes = null;
-            if (lines.Length > 2)
-                notes = string.Join("\n", lines, 2, lines.Length - 2).Trim();
-            return StableRelease.FromTag(tag, notes);
+            // Older versions also saved the release notes below the tag; only these two lines count.
+            return StableRelease.FromTag(lines[1].Trim());
         }
 
         ct.ThrowIfCancellationRequested();
@@ -47,10 +43,18 @@ internal static class ReleaseNoticeCheck
         var release = await fetch(timeout.Token).ConfigureAwait(false);
         // Append only after success so a partial cache write cannot erase the reservation.
         Append(state, release.Tag);
-        if (!string.IsNullOrWhiteSpace(release.ReleaseNotes))
-            Append(state, release.ReleaseNotes);
         return release;
     }
+
+    /// <summary>What the user pastes to their agent. English in every language, and only the facts: the release page holds the steps.</summary>
+    internal static string BuildAgentPrompt(string current, StableRelease release) => string.Join(Environment.NewLine,
+        "Please help me update dwg-mcp (the AutoCAD MCP server and plugin by bimwright).",
+        "Installed version: " + DisplayVersion(current),
+        "Latest version: " + DisplayVersion(release.Tag),
+        "Release page: " + release.Url);
+
+    internal static string DisplayVersion(string version) =>
+        (version ?? string.Empty).StartsWith("v", StringComparison.OrdinalIgnoreCase) ? version : "v" + version;
 
     internal static bool IsSkipped(string skipPath, string versionText)
     {

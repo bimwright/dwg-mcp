@@ -1,6 +1,6 @@
 {
   "toast.connected.title": "Агент подключён",
-  "toast.connected.summary": "dwg-mcp готов к работе",
+  "toast.connected.summary": "dwg-mcp готов",
   "toast.failed.default": "Не удалось выполнить команду",
   "toast.capture.saved": "Сохранено в {fileName}",
   "toast.capture.savedSize": "Сохранено в {fileName} · {width}×{height} {format}",
@@ -85,7 +85,6 @@
   "releaseNotice.title": "Доступно обновление dwg-mcp",
   "releaseNotice.available": "Доступна версия dwg-mcp {version}.",
   "releaseNotice.running": "Текущая версия плагина — {version}",
-  "releaseNotice.open": "Открыть страницу выпуска",
   "settings.toast.enabled": "Показывать уведомления о действиях",
   "settings.toast.enabled.help": "Изменение применяется сразу.",
   "settings.toast.brand": "Показывать логотип",

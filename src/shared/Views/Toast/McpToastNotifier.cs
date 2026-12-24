@@ -14,10 +14,17 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         private readonly McpToastHost _host;
         private readonly ActivityAggregator _activity;
         private readonly Func<bool> _isEnabled;
+        private readonly DailyReadyNotice _ready;
         private IntPtr _ownerHwnd;
 
-        public McpToastNotifier(McpToastHost host, Func<bool> isEnabled)
+        public McpToastNotifier(McpToastHost host, Func<bool> isEnabled) : this(host, isEnabled, null)
         {
+        }
+
+        /// <param name="ready">Which day the ready card was shown; null keeps it in the user's profile.</param>
+        internal McpToastNotifier(McpToastHost host, Func<bool> isEnabled, DailyReadyNotice ready)
+        {
+            _ready = ready ?? new DailyReadyNotice();
             _host = host ?? throw new ArgumentNullException(nameof(host));
             _activity = host.Aggregator;
             if (isEnabled == null) throw new ArgumentNullException(nameof(isEnabled));
@@ -136,7 +143,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
 
         public void SetIdleSeconds(int seconds) => _host.SetIdleSeconds(seconds);
 
-        /// <summary>Card title, for example "dwg-mcp 2024". Applies to the next card.</summary>
+        /// <summary>Card title, for example "AutoCAD 2024". Applies to the next card.</summary>
         public void SetInstanceInfo(string info) => _host.SetInstanceIdentity(info);
 
         /// <summary>
@@ -207,6 +214,17 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             // A report keeps its id for its row; a click on that row (expanded card only) opens it.
             Record(vm.Title, vm.Body, vm.Success, vm.Success && (vm.CommandName == "capture_view_image" || imagePath != null), imagePath, vm.DurationMs,
                 ToastReportRoute.ReportIdFrom(toolName, success, resultJson));
+        }
+
+        /// <summary>"dwg-mcp is ready" in the first AutoCAD session of the day; see <see cref="DailyReadyNotice"/>.</summary>
+        public void ShowReadyOncePerDay(string host, bool mcpRunning)
+        {
+            if (!_ready.ShouldShow(mcpRunning, IsOwnerFrameUsable(), _isEnabled))
+                return;
+
+            Func<ActivityStatusText> localize = () => new ActivityStatusText(L.T("toast.connected.summary"), host);
+            var initial = localize();
+            ShowStatus(initial.Title, initial.Body, DailyReadyNotice.Seconds, statusTextProvider: localize);
         }
 
         /// <summary>One-shot connection confirmation. Does not cover an open activity card.</summary>

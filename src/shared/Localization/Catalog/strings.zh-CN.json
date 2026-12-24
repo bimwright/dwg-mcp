@@ -85,7 +85,6 @@
   "releaseNotice.title": "dwg-mcp 有可用更新",
   "releaseNotice.available": "dwg-mcp {version} 已发布。",
   "releaseNotice.running": "当前插件版本：{version}",
-  "releaseNotice.open": "打开发布页面",
   "settings.toast.enabled": "显示活动通知",
   "settings.toast.enabled.help": "立即生效。",
   "settings.toast.brand": "显示品牌",

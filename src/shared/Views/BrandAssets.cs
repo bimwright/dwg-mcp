@@ -30,7 +30,12 @@ namespace Bimwright.Dwg.Plugin.Views
         public const string Wordmark = "BIMwright";
         /// <summary>Lowercase product tag used in tooltips.</summary>
         public const string ProductTag = "bimwright dwg-mcp";
-        /// <summary>Gateway name in the toast title, followed by the AutoCAD year.</summary>
+        /// <summary>Gateway name in the title of the session history window, followed by the AutoCAD year.</summary>
         public const string ProductName = "dwg-mcp";
+        /// <summary>
+        /// App name in the toast title, followed by the AutoCAD year. Several hosts can show toasts at once, so the card
+        /// names the app, not the gateway.
+        /// </summary>
+        public const string HostName = "AutoCAD";
     }
 }

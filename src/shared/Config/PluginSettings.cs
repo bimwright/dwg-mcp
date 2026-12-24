@@ -30,7 +30,7 @@ namespace Bimwright.Dwg.Plugin
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Bimwright", "dwg-mcp", "settings.json");
 
-        private static string FilePath =>
+        internal static string FilePath =>
             string.IsNullOrWhiteSpace(FilePathOverride) ? DefaultFilePath : FilePathOverride;
 
         internal static string LoadUiLanguage()
