@@ -10,6 +10,7 @@
   - Captures are read and decoded off the UI thread. While the next capture loads, a click still opens the one on screen.
   - New results are added to the activity list without rebuilding the rows already there.
   - Motion is off in a Remote Desktop session, as it already was when Windows animations are off.
+- Fix the activity toast freezing, and its transparent part turning into a black box, while AutoCAD is busy, for example while it opens or regenerates a drawing or runs a script. The toast now has its own thread: it keeps its animations, opens under the pointer and closes on time. The gear and report rows still need AutoCAD's own thread, so their window opens when AutoCAD is free again.
 - Fix the activity toast opening and closing late under the pointer when the computer is busy. The short hover delay waited until AutoCAD's UI thread was idle, which could take seconds; it now runs on time.
 - Always name the app and the agent on the activity toast (`AutoCAD 2027 · Claude`), above the tool name. Until now a resting card showed `dwg-mcp 2027` for about a second and then only the tool, so toasts from several Autodesk apps were easy to mix up. The tool name now shows at once. The session history window keeps the name `dwg-mcp 2027`.
 - The activity toast looks and moves as in rvt-mcp.

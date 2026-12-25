@@ -163,7 +163,7 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     name: toast-wpf
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -171,6 +171,10 @@ jobs:
           dotnet-version: 10.0.404
       - name: WPF behavior on .NET 10
         run: dotnet run --project tests/Bimwright.Dwg.Toast.Tests -c Release -f net10.0-windows
+
+      # AutoCAD 2022-2024 run on .NET Framework, where the toast thread has a trap of its own (SystemEvents).
+      - name: Own-thread checks on .NET Framework 4.8
+        run: dotnet run --project tests/Bimwright.Dwg.Toast.Tests -c Release -p:HarnessFramework=net48 -- --own-thread
 
   # Builds the real package, so a packaging error shows before a release, and installs and removes the Windows Setup in a
   # disposable profile. No Autodesk software is needed: the plug-ins compile against NuGet reference assemblies.

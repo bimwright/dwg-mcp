@@ -33,22 +33,17 @@ internal static class HostRenderTests
         CheckCardNamesTheApp();
         CheckLateDrawFailureIsContained();
         CheckFlushDrawsAtOnce();
-        CheckLiveResults(dedicatedThread: false);
-        // Last in the process: ending the toast's own thread also ends the AppDomain's only WPF Application, and no
-        // window created after that becomes visible.
-        CheckLiveResults(dedicatedThread: true);
+        CheckLiveResults();
     }
 
-    /// <summary>LW-08, on AutoCAD's dispatcher and on the fallback toast thread.</summary>
-    private static void CheckLiveResults(bool dedicatedThread)
+    /// <summary>LW-08, through the real notifier and host.</summary>
+    private static void CheckLiveResults()
     {
-        var mode = dedicatedThread ? "own thread" : "host dispatcher";
         var previousPath = PluginSettings.FilePathOverride;
         var sandbox = Path.Combine(Path.GetTempPath(), "dwg-toast-host-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(sandbox);
         PluginSettings.FilePathOverride = Path.Combine(sandbox, "settings.json");
         var host = new McpToastHost();
-        if (!dedicatedThread) host.SetHostDispatcher(Dispatcher.CurrentDispatcher);
         try
         {
             var notifier = new McpToastNotifier(host, () => true);
@@ -61,22 +56,21 @@ internal static class HostRenderTests
             Drain(host);
             var status = Read(host, window => Card(window));
             Expect(status != null && status.IsStatus && status.Title == L.T("toast.connected.title") && status.Body.EndsWith("second"),
-                mode + ": a new status card must be drawn at once");
+                "a new status card must be drawn at once");
             JustDrawn(host);
             notifier.SetGlassOpacity(76, showPreview: true);
             Drain(host);
             Expect(status.Title == L.T("settings.toast.opacity") && status.Body == "76%",
-                mode + ": the opacity preview must be drawn at once");
+                "the opacity preview must be drawn at once");
             JustDrawn(host);
             notifier.SetToastTheme("dark", showPreview: true);
             Drain(host);
             Expect(status.Title == L.T("settings.toast.theme") && status.Body == L.T("settings.toast.theme.dark"),
-                mode + ": the appearance preview must be drawn at once");
-            Expect(Field<bool>(host, "_usesDedicatedThread") == dedicatedThread, mode + ": the host chose another thread");
+                "the appearance preview must be drawn at once");
 
             // The first live result opens the activity card.
             Complete(notifier, "list_layers", true);
-            WaitUntil(host, () => Read(host, window => window != null && !Card(window).IsStatus), mode + ": the activity card never opened");
+            WaitUntil(host, () => Read(host, window => window != null && !Card(window).IsStatus), "the activity card never opened");
             var card = Read(host, window => Card(window));
             Wait(host, 120);
 
@@ -89,13 +83,13 @@ internal static class HostRenderTests
                 Complete(notifier, i == Results ? "save_drawing" : "list_layers", i % 10 != 0);
                 Drain(host);
             }
-            WaitUntil(host, () => card.Succeeded + card.Failed == Results, mode + ": the last result never reached the card");
+            WaitUntil(host, () => card.Succeeded + card.Failed == Results, "the last result never reached the card");
             // One repaint per 60 ms, plus the first and the last one; 50 ms leaves room for timer rounding.
             var allowed = 2 + (int)(clock.ElapsedMilliseconds / 50);
-            Expect(repaints <= allowed, $"{mode}: {Results - 1} results repainted {repaints} times in {clock.ElapsedMilliseconds} ms, expected at most {allowed}");
+            Expect(repaints <= allowed, $"{Results - 1} results repainted {repaints} times in {clock.ElapsedMilliseconds} ms, expected at most {allowed}");
             Expect(card.Succeeded == 45 && card.Failed == 5 && card.RecentEntries.Count == Results
                 && card.Title == ToolNameFormatter.Format("save_drawing") && !card.LatestSuccess,
-                $"{mode}: the burst lost its final state ({card.Succeeded}/{card.Failed}, {card.RecentEntries.Count} rows, '{card.Title}')");
+                $"the burst lost its final state ({card.Succeeded}/{card.Failed}, {card.RecentEntries.Count} rows, '{card.Title}')");
 
             // Turning toasts off, and pausing them, is drawn at once even when a result was drawn a moment ago.
             Wait(host, 120);
@@ -106,15 +100,15 @@ internal static class HostRenderTests
             Drain(host);
             var off = Read(host, window => Card(window));
             Expect(off != null && off.IsStatus && off.Title == L.T("toast.status.disabled"),
-                mode + ": turning toasts off must replace the activity card at once");
+                "turning toasts off must replace the activity card at once");
             Wait(host, 120);
             Complete(notifier, "list_layers", true);
             Drain(host);
-            Expect(Read(host, window => window != null && !Card(window).IsStatus), mode + ": the result before the pause was not drawn");
+            Expect(Read(host, window => window != null && !Card(window).IsStatus), "the result before the pause was not drawn");
             JustDrawn(host);
             notifier.PauseForToday();
             Drain(host);
-            Expect(Read(host, window => window == null), mode + ": pausing must close the card at once");
+            Expect(Read(host, window => window == null), "pausing must close the card at once");
             notifier.ResumeFromPause();
 
             // Posted work keeps its order, so a dismiss posted after live results wins over them.
@@ -127,18 +121,18 @@ internal static class HostRenderTests
             for (var i = 0; i < 3; i++) Complete(notifier, "list_layers", true);
             notifier.DismissAll();
             Drain(host);
-            Expect(order.SequenceEqual(Enumerable.Range(0, 20)), mode + ": posted work ran out of order");
-            ExpectNoCard(host, mode + ": dismiss");
+            Expect(order.SequenceEqual(Enumerable.Range(0, 20)), "posted work ran out of order");
+            ExpectNoCard(host, "dismiss");
 
             // The same with a repaint still waiting for the burst interval.
             Complete(notifier, "list_layers", true);
             Drain(host);
-            Expect(Read(host, window => window != null), mode + ": a result after a dismiss must open a card");
+            Expect(Read(host, window => window != null), "a result after a dismiss must open a card");
             Complete(notifier, "list_layers", true);
             Drain(host);
             notifier.DismissAll();
             Drain(host);
-            ExpectNoCard(host, mode + ": dismiss during a burst");
+            ExpectNoCard(host, "dismiss during a burst");
 
             // Shutdown overtakes the queued renders and does not wait for them.
             Complete(notifier, "list_layers", true);
@@ -146,13 +140,10 @@ internal static class HostRenderTests
             Complete(notifier, "list_layers", true);
             clock.Restart();
             notifier.Shutdown();
-            Expect(clock.ElapsedMilliseconds < 1500, $"{mode}: shutdown took {clock.ElapsedMilliseconds} ms");
+            Expect(clock.ElapsedMilliseconds < 1500, $"shutdown took {clock.ElapsedMilliseconds} ms");
             var manager = Field<McpToastManager>(host, "_manager");
-            if (dedicatedThread)
-                Expect(!Field<Thread>(host, "_thread").IsAlive, mode + ": shutdown left the toast thread running");
-            else
-                Wait(host, 150);
-            Expect(Field<McpToastWindow>(manager, "_window") == null, mode + ": a queued render reopened the card after shutdown");
+            Expect(!Field<Thread>(host, "_thread").IsAlive, "shutdown left the toast thread running");
+            Expect(Field<McpToastWindow>(manager, "_window") == null, "a queued render reopened the card after shutdown");
         }
         finally
         {
@@ -160,7 +151,7 @@ internal static class HostRenderTests
             PluginSettings.FilePathOverride = previousPath;
             Directory.Delete(sandbox, recursive: true);
         }
-        Console.WriteLine("PASS: LW-08 live results through the notifier are coalesced; status, reset, dismiss and shutdown act at once (" + mode + ")");
+        Console.WriteLine("PASS: LW-08 live results through the notifier are coalesced; status, reset, dismiss and shutdown act at once");
     }
 
     /// <summary>LW-08: results held back while a modal dialog covers AutoCAD are drawn at once when it closes.</summary>
@@ -171,7 +162,6 @@ internal static class HostRenderTests
         Directory.CreateDirectory(sandbox);
         PluginSettings.FilePathOverride = Path.Combine(sandbox, "settings.json");
         var host = new McpToastHost();
-        host.SetHostDispatcher(Dispatcher.CurrentDispatcher);
         var owner = OwnerWindow();
         McpToastWindow card = null;
         try
@@ -188,23 +178,28 @@ internal static class HostRenderTests
             notifier.FlushPendingIfUsable();
             Drain(host);
             card = Read(host, window => window);
-            Expect(card != null && Card(card).Succeeded == 1, "the held result must open its card at once");
+            Expect(card != null && Read(host, window => Card(window).Succeeded) == 1, "the held result must open its card at once");
 
             // Only a drag keeps the card open while its results are held back, so only then could a flush wait.
-            card.BeginHeaderDrag(new Point(100, 100));
+            On(host, _ =>
+            {
+                Program.IgnoreRealPointerOnThisThread();
+                card.BeginHeaderDrag(new Point(100, 100));
+                return true;
+            });
             EnableWindow(handle, false);
             Complete(notifier, "list_layers", true);
             Wait(host, 250);
-            Expect(card.IsDragging && Card(card).Succeeded == 1, "a result must be held back while the card is dragged over a modal dialog");
+            Expect(Read(host, window => window.IsDragging && Card(window).Succeeded == 1), "a result must be held back while the card is dragged over a modal dialog");
             EnableWindow(handle, true);
             JustDrawn(host);
             notifier.FlushPendingIfUsable();
             Drain(host);
-            Expect(Card(card).Succeeded == 2, "a flush during a drag must be drawn at once");
+            Expect(Read(host, window => Card(window).Succeeded) == 2, "a flush during a drag must be drawn at once");
         }
         finally
         {
-            card?.CancelHeaderDrag();
+            if (card != null) On(host, _ => { card.CancelHeaderDrag(); return true; });
             host.Shutdown();
             owner.Close();
             PluginSettings.FilePathOverride = previousPath;
@@ -223,7 +218,7 @@ internal static class HostRenderTests
             {
                 Complete(notifier, "list_layers", true);
                 Wait(host, 120);
-                return Program.PlainText(Field<TextBlock>(Read(host, window => window), "_titleText"));
+                return Read(host, window => Program.PlainText(Field<TextBlock>(window, "_titleText")));
             }
             notifier.SetAgent("claude-code");
             Expect(Title() == "AutoCAD · Claude", "without a year the card must still name the app and agent: " + Title());
@@ -235,7 +230,7 @@ internal static class HostRenderTests
         Console.WriteLine("PASS: TF-01 the card names the app, its year and the agent of the latest call");
     }
 
-    /// <summary>The last redraw of a burst runs from a timer: a failure there is logged and never reaches AutoCAD's dispatcher.</summary>
+    /// <summary>The last redraw of a burst runs from a timer: a failure there is logged and never reaches the dispatcher.</summary>
     private static void CheckLateDrawFailureIsContained() => WithHost(host =>
     {
         var activity = host.Aggregator;
@@ -251,23 +246,25 @@ internal static class HostRenderTests
             failures++;
             throw new InvalidOperationException(marker);
         }));
-        void Add(string title)
+        // The flag changes on the toast thread, so the burst timer cannot run between the result and the flag.
+        void Add(string title, bool thenFail) => On(host, m =>
         {
-            if (activity.RecordResult(title, "Done", true, null, true)) manager.ScheduleRender();
-        }
+            if (activity.RecordResult(title, "Done", true, null, true)) m.ScheduleRender();
+            return fail = thenFail;
+        });
         DispatcherUnhandledExceptionEventHandler onUnhandled = (_, e) => { escaped = e.Exception; e.Handled = true; };
-        Dispatcher.CurrentDispatcher.UnhandledException += onUnhandled;
+        var dispatcher = Field<Dispatcher>(host, "_dispatcher");
+        dispatcher.UnhandledException += onUnhandled;
         try
         {
-            Add("List Layers");
+            Add("List Layers", thenFail: false);
             JustDrawn(manager);
-            Add("List Blocks");
-            fail = true;
-            WaitUntil(Pump, () => failures > 0, "the last redraw of a burst never ran");
+            Add("List Blocks", thenFail: true);
+            WaitUntil(host, () => Volatile.Read(ref failures) > 0, "the last redraw of a burst never ran");
+            On(host, _ => fail = false); // runs after the failed redraw has ended
             Expect(escaped == null, "a failed redraw reached the dispatcher: " + escaped?.Message);
-            fail = false;
-            Add("Save Drawing");
-            WaitUntil(Pump, () => Card(Field<McpToastWindow>(manager, "_window"))?.Title == "Save Drawing",
+            Add("Save Drawing", thenFail: false);
+            WaitUntil(host, () => Read(host, window => Card(window)?.Title) == "Save Drawing",
                 "the card stopped drawing after a failed redraw");
             DiagnosticLog.Flush(5000);
             var log = Path.Combine(DiagnosticLog.LocalAppDataOverride, "Bimwright", "dwg-mcp", "dwg-mcp.log");
@@ -276,7 +273,7 @@ internal static class HostRenderTests
         finally
         {
             fail = false;
-            Dispatcher.CurrentDispatcher.UnhandledException -= onUnhandled;
+            dispatcher.UnhandledException -= onUnhandled;
         }
         Console.WriteLine("PASS: a failed redraw at the end of a burst is logged, does not reach the dispatcher and the next result draws");
     });
@@ -398,7 +395,6 @@ internal static class HostRenderTests
     private static WeakReference StoppedHostManager()
     {
         var host = new McpToastHost();
-        host.SetHostDispatcher(Dispatcher.CurrentDispatcher);
         host.EnsureStarted();
         var manager = new WeakReference(Field<McpToastManager>(host, "_manager"));
         host.Shutdown();
@@ -416,7 +412,7 @@ internal static class HostRenderTests
         return reference.IsAlive;
     }
 
-    /// <summary>A real host on this dispatcher whose settings and state live in a temporary folder.</summary>
+    /// <summary>A real host whose settings and state live in a temporary folder.</summary>
     internal static void WithHost(Action<McpToastHost> check)
     {
         var previousPath = PluginSettings.FilePathOverride;
@@ -424,7 +420,6 @@ internal static class HostRenderTests
         Directory.CreateDirectory(sandbox);
         PluginSettings.FilePathOverride = Path.Combine(sandbox, "settings.json");
         var host = new McpToastHost();
-        host.SetHostDispatcher(Dispatcher.CurrentDispatcher);
         try { check(host); }
         finally
         {
@@ -449,9 +444,17 @@ internal static class HostRenderTests
     /// <summary>Runs everything already posted to the toast dispatcher (the host posts at Background).</summary>
     private static void Drain(McpToastHost host) => Read(host, _ => true);
 
-    private static T Read<T>(McpToastHost host, Func<McpToastWindow, T> read) =>
-        Field<Dispatcher>(host, "_dispatcher").Invoke(
-            () => read(Field<McpToastWindow>(Field<McpToastManager>(host, "_manager"), "_window")), DispatcherPriority.ContextIdle);
+    /// <summary>The card belongs to the toast thread, so it is read there. A host that never drew has no thread.</summary>
+    internal static T Read<T>(McpToastHost host, Func<McpToastWindow, T> read)
+    {
+        var dispatcher = Field<Dispatcher>(host, "_dispatcher");
+        return dispatcher == null
+            ? read(null)
+            : dispatcher.Invoke(() => read(Field<McpToastWindow>(Field<McpToastManager>(host, "_manager"), "_window")), DispatcherPriority.ContextIdle);
+    }
+
+    private static T On<T>(McpToastHost host, Func<McpToastManager, T> act) =>
+        Field<Dispatcher>(host, "_dispatcher").Invoke(() => act(Field<McpToastManager>(host, "_manager")));
 
     /// <summary>
     /// Tells the manager it drew a moment ago, however slow this machine is: a change that went through the burst path
@@ -475,11 +478,7 @@ internal static class HostRenderTests
         }
     }
 
-    private static void Wait(McpToastHost host, int milliseconds)
-    {
-        if (Field<Dispatcher>(host, "_dispatcher").CheckAccess()) Pump(milliseconds);
-        else Thread.Sleep(milliseconds);
-    }
+    private static void Wait(McpToastHost host, int milliseconds) => Thread.Sleep(milliseconds);
 
     private static void Pump(int milliseconds)
     {

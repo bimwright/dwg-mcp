@@ -15,6 +15,7 @@ Activity toasts are on by default and never steal keyboard focus:
 - Hovering expands the recent-results list with a **Pause for today** button (silences all `dwg-mcp` activity cards on the machine until local midnight, with immediate **Resume**). In the expanded card, click a report row to open that report, a counter to show only those results (click again to show all), or the gear to open Settings on its Toast tab.
 - Clicking anywhere else on the card opens nothing. Session history is on `MCPHISTORY` and in `MCPSETTINGS`.
 - The card does not animate when Windows animations are off or AutoCAD runs in a Remote Desktop session.
+- The card has its own thread, so it does not freeze while AutoCAD opens or regenerates a drawing or runs a script. The gear and report rows open their window as soon as AutoCAD is free.
 - While AutoCAD is minimized or showing a modal dialog, counts continue tracking and the card renders once the frame is usable again.
 - Commands: `MCPTOAST` toggles toasts; `MCPSETTINGS` opens Settings (idle timeout 10/20/30/60s, default 20s, toast corner, branding toggle, UI language, and update check toggle).
 - Stored in `%LOCALAPPDATA%\Bimwright\dwg-mcp\settings.json`; `BIMWRIGHT_DWG_ENABLE_TOAST=0` overrides at launch.

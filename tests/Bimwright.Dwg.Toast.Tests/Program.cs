@@ -19,8 +19,14 @@ internal static class Program
     /// </summary>
     private static void IgnoreRealPointer()
     {
-        const int wmMouseFirst = 0x0200, wmMouseLast = 0x020E;
         UIElement.IsHitTestVisibleProperty.OverrideMetadata(typeof(McpToastWindow), new UIPropertyMetadata(false));
+        IgnoreRealPointerOnThisThread();
+    }
+
+    /// <summary>A card that captures the mouse still gets the real pointer's messages, on the thread it runs on.</summary>
+    internal static void IgnoreRealPointerOnThisThread()
+    {
+        const int wmMouseFirst = 0x0200, wmMouseLast = 0x020E;
         ComponentDispatcher.ThreadFilterMessage += (ref MSG message, ref bool handled) =>
             handled |= message.message >= wmMouseFirst && message.message <= wmMouseLast;
     }
@@ -47,6 +53,11 @@ internal static class Program
             if (args.Length == 1 && args[0] == "--host")
             {
                 HostRenderTests.Run();
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--own-thread")
+            {
+                ToastOwnThreadTests.Run();
                 return 0;
             }
             if (args.Length == 1 && args[0] == "--localization")
@@ -177,7 +188,9 @@ internal static class Program
             CheckPauseKeepsTheCard();
             CheckSettingsKeepsTheCard();
             Console.WriteLine("PASS: single-card activity manager and WPF guards");
-            HostRenderTests.Run(); // keep last: it ends the process's WPF Application
+            HostRenderTests.Run();
+            // Last: it needs a process without a WPF Application, and then creates one.
+            ToastOwnThreadTests.Run();
             return 0;
         }
         catch (Exception ex)
@@ -266,7 +279,7 @@ internal static class Program
                 var miniPill = (Border)typeof(McpToastWindow).GetField("_miniPill", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
                 var miniStatusPill = (Border)typeof(McpToastWindow).GetField("_miniStatusPill", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
                 var counterRow = (Viewbox)typeof(McpToastWindow).GetField("_counterRow", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
-                if (PlainText(titleBlock) != "AutoCAD" || (string)titleBlock.ToolTip != "AutoCAD · PID " + Environment.ProcessId)
+                if (PlainText(titleBlock) != "AutoCAD" || (string)titleBlock.ToolTip != "AutoCAD · PID " + System.Diagnostics.Process.GetCurrentProcess().Id)
                     throw new Exception("The resting card must name the app, with the owning process PID in the tooltip: " + PlainText(titleBlock));
                 if (toolBlock.Text != "List Rooms")
                     throw new Exception("The primary line must name the latest tool.");
@@ -798,7 +811,8 @@ internal static class Program
 
     private static void AssertPosition(McpToastWindow window, double top, double left)
     {
-        if (!double.IsFinite(window.Top) || !double.IsFinite(window.Left)
+        if (double.IsNaN(window.Top) || double.IsInfinity(window.Top)
+            || double.IsNaN(window.Left) || double.IsInfinity(window.Left)
             || Math.Abs(window.Top - top) > 1 || Math.Abs(window.Left - left) > 1)
             throw new Exception($"Expected ({top}, {left}); got ({window.Top}, {window.Left}).");
     }

@@ -1,7 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- AutoCAD 2022-2024 run on .NET Framework: pass -p:HarnessFramework=net48 to run the checks there. -->
+    <HarnessFramework Condition="'$(HarnessFramework)' == ''">net10.0-windows</HarnessFramework>
+    <TargetFramework>$(HarnessFramework)</TargetFramework>
+    <LangVersion>latest</LangVersion>
     <UseWPF>true</UseWPF>
   </PropertyGroup>
   <!-- Real WPF windows on an STA dispatcher, independent of AutoCAD. -->
@@ -70,6 +73,7 @@
     <Compile Include="../../src/shared/Views/Update/ReleaseNoticeCoordinator.cs" Link="ReleaseNoticeCoordinator.cs" />
     <Compile Include="../../src/shared/Localization/*.cs" LinkBase="Shared\Localization" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <Reference Include="System.Net.Http" Condition="'$(TargetFramework)' == 'net48'" />
   </ItemGroup>
   <Import Project="..\..\src\shared\Localization\Catalog\Catalog.props" />
 </Project>

@@ -37,7 +37,6 @@ internal static class SettingsAppearanceVisualTests
         PluginSettings.FilePathOverride = path;
         App.SetToastEnabled(true);
         var host = new McpToastHost();
-        host.SetHostDispatcher(Dispatcher.CurrentDispatcher);
         App.ToastNotifier = new McpToastNotifier(host, () => App.ToastEnabled);
         var window = new SettingsWindow();
         try
@@ -113,7 +112,6 @@ internal static class SettingsAppearanceVisualTests
         File.WriteAllText(path, "{\"unrelated\":true}");
         PluginSettings.FilePathOverride = path;
         var host = new McpToastHost();
-        host.SetHostDispatcher(Dispatcher.CurrentDispatcher);
         App.ToastNotifier = new McpToastNotifier(host, () => true);
         var window = new SettingsWindow();
         try
