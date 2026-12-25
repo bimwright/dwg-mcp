@@ -59,15 +59,18 @@ jobs:
         shell: pwsh
         run: ./scripts/check-readme-contract.ps1
 
+  # Two suites side by side, each under both PowerShell editions. They share no state, and together they
+  # took twice as long as any other job.
   installer:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    name: installer-${{ matrix.shell }}
+    name: installer-${{ matrix.suite }}-${{ matrix.shell }}
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        suite: [scripts, packaging]
         shell: [powershell, pwsh]
     defaults:
       run:
@@ -75,34 +78,42 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # scripts: install.ps1 and uninstall-all.ps1
+      - name: Run installer regression tests
+        if: matrix.suite == 'scripts'
+        run: ./tests/installer/relocate.Tests.ps1 -ResultPath installer-tests.json
+
+      - name: Run installer upgrade and rollback tests
+        if: matrix.suite == 'scripts'
+        run: ./tests/installer/upgrade.Tests.ps1 -ResultPath upgrade-tests.json
+
+      - name: Run installer contract tests (BW-INSTALL-001)
+        if: matrix.suite == 'scripts'
+        run: ./tests/installer/InstallerContract.Tests.ps1 -ResultPath installer-contract-tests.json
+
+      # packaging: the plugin payload and the Windows Setup .exe
       - name: Setup .NET SDKs for plugin dependency tests
+        if: matrix.suite == 'packaging'
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
             8.0.x
             10.0.404
 
-      - name: Run installer regression tests
-        run: ./tests/installer/relocate.Tests.ps1 -ResultPath installer-tests.json
-
       - name: Check plugin dependencies without AutoCAD
+        if: matrix.suite == 'packaging'
         run: ./tests/installer/plugin-payload.Tests.ps1 -ResultPath plugin-payload-tests.json
-
-      - name: Run installer upgrade and rollback tests
-        run: ./tests/installer/upgrade.Tests.ps1 -ResultPath upgrade-tests.json
-
-      - name: Run installer contract tests (BW-INSTALL-001)
-        run: ./tests/installer/InstallerContract.Tests.ps1 -ResultPath installer-contract-tests.json
 
       # Inno Setup 6 is part of the windows-latest image.
       - name: Run Windows Setup tests
+        if: matrix.suite == 'packaging'
         run: ./tests/installer/WindowsSetup.Tests.ps1 -ResultPath windows-setup-tests.json
 
       - name: Upload installer test results
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: installer-tests-${{ matrix.shell }}
+          name: installer-tests-${{ matrix.suite }}-${{ matrix.shell }}
           path: |
             installer-tests.json
             installer-contract-tests.json
@@ -161,56 +172,10 @@ jobs:
       - name: WPF behavior on .NET 10
         run: dotnet run --project tests/Bimwright.Dwg.Toast.Tests -c Release -f net10.0-windows
 
-  plugins:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    name: plugin-acad${{ matrix.acad }}
-    runs-on: windows-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - acad: "22"
-            targetFramework: net48
-          - acad: "23"
-            targetFramework: net48
-          - acad: "24"
-            targetFramework: net48
-          - acad: "25"
-            targetFramework: net8.0-windows
-          - acad: "26"
-            targetFramework: net8.0-windows
-          - acad: "27"
-            targetFramework: net10.0-windows
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup .NET SDKs
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: |
-            8.0.x
-            10.0.404
-
-      # AutoCAD references come from Autodesk's AutoCAD.NET NuGet packages, so every year builds here.
-      - name: Build plugin
-        run: dotnet build src/plugin-acad${{ matrix.acad }}/Bimwright.Dwg.Plugin.Acad${{ matrix.acad }}.csproj -c Release
-
-      - name: Verify complete plugin payload
-        shell: pwsh
-        run: |
-          . ./scripts/plugin-payload.ps1
-          Assert-PluginPayload "src/plugin-acad${{ matrix.acad }}/bin/Release/${{ matrix.targetFramework }}" (2000 + [int]'${{ matrix.acad }}')
-
-      - name: Upload plugin artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: plugin-acad${{ matrix.acad }}
-          path: src/plugin-acad${{ matrix.acad }}/bin/Release/${{ matrix.targetFramework }}/
-
   # Builds the real package, so a packaging error shows before a release, and installs and removes the Windows Setup in a
   # disposable profile. No Autodesk software is needed: the plug-ins compile against NuGet reference assemblies.
+  # This is the only job that builds the plug-ins: package-client-setup.ps1 builds AutoCAD 2022-2027, checks each payload
+  # and fails on the first year that does not build or is incomplete.
   client-setup:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -243,7 +208,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, public-tree, installer, server, toast-wpf, plugins, client-setup]
+    needs: [changes, public-tree, installer, server, toast-wpf, client-setup]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
