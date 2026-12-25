@@ -141,9 +141,6 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         private bool _glassSwapRunning;
         private long _glassSwapLastRequest;
         private string _lastRenderedTitle;
-        // Never shown: the counts are in the open card. LightweightContractTests (LW-03) reads the last counts of a burst here.
-        private readonly TextBlock _miniSuccessText = new TextBlock();
-        private readonly TextBlock _miniFailText = new TextBlock();
         private readonly Border _miniStatusPill;
         private readonly TextBlock _bodyText;
         private readonly Border _dockExpandRow;
@@ -2651,9 +2648,6 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             }
             else
             {
-                _miniSuccessText.Text = _card.Succeeded.ToString();
-                _miniFailText.Text = _card.Failed.ToString();
-
                 if (!_hasRenderedSnapshot)
                     _eventDockColumn = _card.Failed > 0 ? 1 : _card.Reports > 0 ? ReportDockColumn
                         : (_card.Images > 0 && _card.Succeeded == 0 ? 2 : 0);
