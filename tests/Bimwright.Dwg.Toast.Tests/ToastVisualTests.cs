@@ -1734,6 +1734,9 @@ internal static class ToastVisualTests
                     foreach (var (field, count) in new[] { ("_successCount", 128), ("_failedCount", 12), ("_captureCount", 24), ("_reportCount", 13) })
                         if (!Field<RollingToastNumber>(window, field).IsVisible || Field<RollingToastNumber>(window, field).Value != count)
                             throw new Exception($"{locale}: the open card must show {count} in {field}.");
+                    // It opened under the pointer, over the counters. The newest row below has the same text.
+                    if (Field<TextBlock>(window, "_toolText").ToolTip != null)
+                        throw new Exception($"{locale}: the tool name must have no tooltip: it covers the counters of the open card.");
                     var dock = Field<Border>(window, "_counterDock");
                     var size = fullSize * dock.TransformToAncestor(window).TransformBounds(new Rect(0, 0, 100, 10)).Width / 100;
                     if (size < 10)

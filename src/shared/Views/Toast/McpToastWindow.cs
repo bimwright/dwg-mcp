@@ -2628,8 +2628,10 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             var reportsIncreased = isLiveUpdate && _card.Reports > _lastReports;
             var titleChanged = isLiveUpdate && !string.Equals(_card.Title, _lastRenderedTitle, StringComparison.Ordinal);
 
-            if (!ReferenceEquals(_toolText.ToolTip, _card.ToolTip))
-                _toolText.ToolTip = _card.ToolTip;
+            // On an activity card it would cover the counters below, and the newest row has the same text.
+            var toolTip = _card.IsStatus ? _card.ToolTip : null;
+            if (!ReferenceEquals(_toolText.ToolTip, toolTip))
+                _toolText.ToolTip = toolTip;
 
             if (_card.IsStatus)
             {
