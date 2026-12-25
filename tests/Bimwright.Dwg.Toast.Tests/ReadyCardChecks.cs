@@ -144,13 +144,9 @@ internal static class ReadyCardChecks
         return Card(host);
     }
 
-    private static ToastCardViewModel Card(McpToastHost host)
-    {
-        // The host posts at Background, so everything it was asked to draw is drawn after this.
-        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
-        var manager = Field<McpToastManager>(host, "_manager");
-        return manager == null ? null : (ToastCardViewModel)Field<McpToastWindow>(manager, "_window")?.DataContext;
-    }
+    /// <summary>The host posts at Background, so everything it was asked to draw is drawn before this read.</summary>
+    private static ToastCardViewModel Card(McpToastHost host) =>
+        HostRenderTests.Read(host, window => (ToastCardViewModel)window?.DataContext);
 
     /// <summary>One computer: AutoCAD sessions that share the saved day.</summary>
     private sealed class Day

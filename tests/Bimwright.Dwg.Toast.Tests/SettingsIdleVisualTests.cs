@@ -76,9 +76,6 @@ internal static class SettingsIdleVisualTests
         PluginSettings.FilePathOverride = path;
         App.SetToastEnabled(true);
         var host = new McpToastHost();
-        // Reuse this thread's dispatcher: a dedicated toast thread would create (and on Shutdown end) the AppDomain's
-        // WPF Application, after which no later window in this process becomes visible.
-        host.SetHostDispatcher(System.Windows.Threading.Dispatcher.CurrentDispatcher);
         App.ToastNotifier = new McpToastNotifier(host, () => App.ToastEnabled);
         var window = new SettingsWindow();
         try

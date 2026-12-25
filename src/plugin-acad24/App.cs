@@ -382,8 +382,8 @@ namespace Bimwright.Dwg.Plugin
             ToastNotifier.SetReportOpenHandler(ShowReports);
             ToastNotifier.SetSettingsOpenHandler(() => ShowOrFocusSettings(toastTab: true));
 
-            // Anchor toasts to the AutoCAD window and reuse the host WPF dispatcher
-            // when AutoCAD already runs one (its ribbon is WPF).
+            // The card follows the AutoCAD window but is drawn on its own thread. AutoCAD's dispatcher is
+            // for what a click on the card opens.
             try
             {
                 var hwnd = Application.MainWindow != null ? Application.MainWindow.Handle : System.IntPtr.Zero;
@@ -393,10 +393,8 @@ namespace Bimwright.Dwg.Plugin
             catch { }
             try
             {
-                var dispatcher = System.Windows.Application.Current?.Dispatcher
+                _uiDispatcher = System.Windows.Application.Current?.Dispatcher
                     ?? System.Windows.Threading.Dispatcher.CurrentDispatcher;
-                _uiDispatcher = dispatcher;
-                ToastNotifier.SetHostDispatcher(dispatcher);
             }
             catch { }
 

@@ -1,11 +1,15 @@
 using System;
 using System.Threading;
-using System.Windows;
 using System.Windows.Threading;
 using Bimwright.Dwg.Plugin;
 
 namespace Bimwright.Dwg.Plugin.Views.Toast
 {
+    /// <summary>
+    /// Runs the activity card on its own STA thread. AutoCAD's UI thread stops for as long as AutoCAD opens or
+    /// regenerates a drawing or runs a script, and a card drawn there freezes with it and turns black. For the same
+    /// reason the card has no owner window: Windows joins the input queues of an owner and its window, also across threads.
+    /// </summary>
     public sealed class McpToastHost
     {
         private readonly object _lock = new object();
@@ -14,15 +18,17 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         private Thread _thread;
         private volatile Dispatcher _dispatcher;
         private volatile McpToastManager _manager;
-        private volatile Dispatcher _hostDispatcher;
         private IntPtr _ownerHandle;
-        private bool _shutdownRequested;
-        private bool _usesDedicatedThread;
+        private bool _startFailed;
+        private volatile bool _shutdownRequested;
         private volatile bool _showBranding;
         private volatile int _glassOpacity;
         private volatile string _toastTheme;
         private volatile ToastPositionOptions _position = PluginSettings.LoadToastPosition();
         public ToastPositionOptions Position => _position;
+
+        /// <summary>Test hook: runs on the toast thread before it can draw. An exception stands for a failed start.</summary>
+        internal Action Starting { get; set; }
 
         /// <summary>Raised on the toast thread after a drag release was saved; the argument is the save result.</summary>
         public event Action<bool> PositionSaved;
@@ -85,7 +91,6 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         private volatile Func<bool> _isPaused;
         private volatile Func<bool, bool> _setPaused;
         private Func<bool> _frameUsable = () => true;
-        private Application _toastApplication;
 
         public ActivityAggregator Aggregator { get; }
         public ActivityHistory History { get; } = new ActivityHistory();
@@ -181,13 +186,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             _openSettings = handler;
         }
 
-        public void SetHostDispatcher(Dispatcher dispatcher)
-        {
-            if (dispatcher == null)
-                return;
-            _hostDispatcher = dispatcher;
-        }
-
+        /// <summary>AutoCAD's main window: the card follows its place and state, but is not owned by it.</summary>
         public void SetOwnerHandle(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero)
@@ -196,92 +195,73 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             PostToManager(manager => manager.SetOwnerHandle(hwnd));
         }
 
+        /// <summary>
+        /// Starts the toast thread before the first card. A thread that cannot start turns toasts off for the
+        /// session: another try could hold AutoCAD's UI thread again, and drawing there is what freezes the card.
+        /// </summary>
         public void EnsureStarted()
         {
             lock (_lock)
             {
-                if (_dispatcher != null || _shutdownRequested)
+                if (_dispatcher != null || _startFailed || _shutdownRequested)
                     return;
 
-                // AutoCAD (and most WPF hosts) already own Application.Current in this
-                // AppDomain. Creating Window on a second STA thread in that case is
-                // unstable — use the host dispatcher.
-                var hostDispatcher = _hostDispatcher ?? Application.Current?.Dispatcher;
-                if (hostDispatcher != null)
-                {
-                    _dispatcher = hostDispatcher;
-                    _manager = CreateManager(_dispatcher);
-                    if (_ownerHandle != IntPtr.Zero)
-                        _manager.SetOwnerHandle(_ownerHandle);
-                    _usesDedicatedThread = false;
-                    PluginLog.Debug("McpToastHost: using host WPF dispatcher");
-                    return;
-                }
-
-                var started = new ManualResetEventSlim(false);
-                Exception startupError = null;
-
-                _thread = new Thread(() =>
+                const int starting = 0, running = 1, abandoned = 2;
+                var state = starting;
+                Dispatcher dispatcher = null;
+                McpToastManager manager = null;
+                Exception error = null;
+                // Not disposed: a thread that starts too late still sets it.
+                var ready = new ManualResetEventSlim(false);
+                var thread = new Thread(() =>
                 {
                     try
                     {
-                        if (Application.Current == null)
+                        dispatcher = Dispatcher.CurrentDispatcher;
+                        // An error that leaves this thread would end AutoCAD.
+                        dispatcher.UnhandledException += (_, e) =>
                         {
-                            _toastApplication = new Application
-                            {
-                                ShutdownMode = ShutdownMode.OnExplicitShutdown
-                            };
-                        }
-
-                        _dispatcher = Dispatcher.CurrentDispatcher;
-                        _manager = CreateManager(_dispatcher);
-                        if (_ownerHandle != IntPtr.Zero)
-                            _manager.SetOwnerHandle(_ownerHandle);
+                            PluginLog.Debug("McpToastHost toast thread error: " + e.Exception);
+                            e.Handled = true;
+                        };
+                        Starting?.Invoke();
+                        manager = CreateManager(dispatcher);
                     }
                     catch (Exception ex)
                     {
-                        startupError = ex;
-                        _manager?.Dispose();
-                        _manager = null;
-                        PluginLog.Debug("McpToastHost dedicated-thread startup failed: " + ex.Message);
-                    }
-                    finally
-                    {
-                        started.Set();
-                    }
-
-                    if (startupError != null)
+                        error = ex;
+                        ready.Set();
                         return;
+                    }
 
                     try
                     {
+                        if (Interlocked.CompareExchange(ref state, running, starting) != starting)
+                            return;
+                        ready.Set();
                         Dispatcher.Run();
                     }
-                    finally
-                    {
-                        // Also covers a dispatcher that ends without Shutdown: the manager holds a static event.
-                        _manager?.Dispose();
-                        if (_toastApplication != null)
-                        {
-                            try { _toastApplication.Shutdown(); }
-                            catch { }
-                            _toastApplication = null;
-                        }
-                    }
+                    finally { manager.Dispose(); }
                 })
                 {
                     IsBackground = true,
                     Name = "Bimwright.Dwg.Toast"
                 };
-                _thread.SetApartmentState(ApartmentState.STA);
-                _thread.Start();
-                started.Wait(TimeSpan.FromSeconds(5));
-                _usesDedicatedThread = startupError == null && _dispatcher != null;
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Start();
 
-                if (startupError != null)
-                    _dispatcher = null;
-                else
-                    PluginLog.Debug("McpToastHost: using dedicated STA thread");
+                if (!ready.Wait(TimeSpan.FromSeconds(5)) && Interlocked.CompareExchange(ref state, abandoned, starting) == starting)
+                    error = new TimeoutException("the toast thread did not start in time");
+                if (error != null)
+                {
+                    _startFailed = true;
+                    PluginLog.Debug("McpToastHost: toasts are off for this session: " + error.Message);
+                    return;
+                }
+
+                _thread = thread;
+                _manager = manager;
+                _dispatcher = dispatcher;
             }
         }
 
@@ -308,8 +288,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         }
 
         /// <summary>
-        /// Dismiss all toasts. Prefer synchronous invoke during shutdown so Topmost
-        /// windows are closed before AutoCAD tears down the dispatcher.
+        /// Dismiss all toasts. Shutdown waits for it, so no topmost window is left behind.
         /// </summary>
         public void DismissAll(bool synchronous = false)
         {
@@ -346,41 +325,37 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             PostToManager(m => m.DismissAllImmediate());
         }
 
+        /// <summary>Closes the card and ends the toast thread. It holds the caller for at most about four seconds.</summary>
         public void Shutdown()
         {
-            // Close windows before flipping the shutdown flag so DismissAll can still run.
-            DismissAll(synchronous: true);
-            _manager?.Dispose();
-
             lock (_lock)
             {
+                if (_shutdownRequested)
+                    return;
                 _shutdownRequested = true;
             }
 
-            if (!_usesDedicatedThread)
-                return;
-
             var dispatcher = _dispatcher;
-            if (dispatcher == null || dispatcher.HasShutdownStarted)
+            if (dispatcher == null)
                 return;
 
+            DismissAll(synchronous: true);
             try
             {
-                dispatcher.InvokeShutdown();
+                // InvokeShutdown would wait for the toast thread without a limit.
+                dispatcher.BeginInvokeShutdown(DispatcherPriority.Send);
+                if (!_thread.Join(TimeSpan.FromSeconds(2)))
+                    PluginLog.Debug("McpToastHost: the toast thread did not end in time");
             }
-            catch
+            catch (Exception ex)
             {
-                // Best-effort shutdown during AutoCAD exit.
+                PluginLog.Debug("McpToastHost shutdown failed: " + ex.Message);
             }
-
-            var thread = _thread;
-            if (thread != null && thread.IsAlive)
-                thread.Join(TimeSpan.FromSeconds(2));
         }
 
         private McpToastManager CreateManager(Dispatcher dispatcher)
         {
-            return new McpToastManager(
+            var manager = new McpToastManager(
                 dispatcher,
                 Aggregator,
                 () => _frameUsable(),
@@ -395,6 +370,8 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 darkTheme: ResolveDarkTheme,
                 onOpenSettings: () => _openSettings?.Invoke(),
                 log: PluginLog.Debug);
+            manager.SetOwnerHandle(_ownerHandle);
+            return manager;
         }
 
         private void PostToManager(Action<McpToastManager> action)
@@ -406,6 +383,8 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
 
             dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
+                if (_shutdownRequested)
+                    return;
                 try
                 {
                     action(manager);

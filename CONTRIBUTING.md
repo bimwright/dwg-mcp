@@ -9,7 +9,7 @@ Contributions are welcome. This document covers the basics.
 3. Run tests: `dotnet test tests/Bimwright.Dwg.Tests/Bimwright.Dwg.Tests.csproj`
    Run the host-free rewrite executor regressions with `dotnet test tests/Bimwright.Dwg.Rewriting.Tests/Bimwright.Dwg.Rewriting.Tests.csproj`.
    Run `pwsh -NoProfile -File scripts/check-public-tree.ps1` before opening a PR.
-4. Toast window and animation changes: run the WPF harness on Windows, `dotnet run --project tests/Bimwright.Dwg.Toast.Tests`. It needs no AutoCAD.
+4. Toast window and animation changes: run the WPF harness on Windows, `dotnet run --project tests/Bimwright.Dwg.Toast.Tests`. It needs no AutoCAD. Add `-p:HarnessFramework=net48` to run it on .NET Framework 4.8, as AutoCAD 2022-2024 do, and `-- --own-thread` for only the checks of the toast's own thread.
 
 ## Plugin Development
 

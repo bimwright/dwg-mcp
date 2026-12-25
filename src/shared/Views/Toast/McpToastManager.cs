@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
-using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Bimwright.Dwg.Plugin.Localization;
@@ -132,9 +132,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 Interval = TimeSpan.FromMilliseconds(BurstRenderIntervalMs)
             };
             _burstTimer.Tick += OnBurstTimerTick;
-            // Best-effort: without this event the owner's work area and a drag still refresh the cached bounds.
-            try { SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged; }
-            catch (Exception ex) { _log("McpToastManager display subscription failed: " + ex.Message); }
+            SubscribeDisplaySettings();
         }
 
         public void SetOwnerHandle(IntPtr hwnd)
@@ -176,7 +174,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         }
 
         /// <summary>
-        /// Coalesces high-frequency live tool bursts to ~16 Hz (60 ms) so AutoCAD's UI thread never repaints
+        /// Coalesces high-frequency live tool bursts to ~16 Hz (60 ms) so the card never repaints
         /// 50+ times/second during batch agent calls. Idle or first calls render immediately with 0 ms delay,
         /// and every burst's final state is guaranteed to render on the trailing edge.
         /// </summary>
@@ -203,7 +201,7 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             try { Render(); }
             catch (Exception ex)
             {
-                // The host catches and logs a posted draw. This one runs from a timer, so AutoCAD's dispatcher would get it.
+                // The host catches and logs a posted draw. This one runs from a timer.
                 _log("McpToastManager burst render failed: " + ex);
             }
         }
@@ -312,6 +310,20 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
                 _timer.Stop();
                 _burstTimer.Stop();
             }
+        }
+
+        private void SubscribeDisplaySettings()
+        {
+            // .NET Framework makes the SystemEvents window of the whole process on the first subscriber's thread when
+            // that is STA. The toast thread ends with the plug-in, and those events would then stop for all of AutoCAD.
+            var subscriber = new Thread(() =>
+            {
+                // Best-effort: without this event the owner's work area and a drag still refresh the cached bounds.
+                try { SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged; }
+                catch (Exception ex) { _log("McpToastManager display subscription failed: " + ex.Message); }
+            }) { IsBackground = true };
+            subscriber.Start();
+            subscriber.Join();
         }
 
         /// <summary>
@@ -426,7 +438,6 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
             window.DragCompleted = point => SaveDrag(window, point);
             window.DragEnded = () => OnDragEnded(window);
             window.SizeChanged += OnWindowSizeChanged;
-            AttachOwner(window);
 
             // WPF initializes Window.Top/Left to NaN. Set finite coordinates before Show
             // so an early Loaded/close callback cannot animate from an invalid value.
@@ -565,22 +576,6 @@ namespace Bimwright.Dwg.Plugin.Views.Toast
         {
             if (_window == null)
                 _timer.Stop();
-        }
-
-        private void AttachOwner(McpToastWindow window)
-        {
-            var owner = GetValidOwnerHandle();
-            if (owner == IntPtr.Zero)
-                return;
-
-            try
-            {
-                new WindowInteropHelper(window).Owner = owner;
-            }
-            catch
-            {
-                // Best-effort — positioning still works without WPF ownership.
-            }
         }
 
         private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
