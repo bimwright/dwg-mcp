@@ -104,9 +104,9 @@ internal static class LightweightContractTests
             {
                 for (var i = 1; i <= 50; i++) card.Add("Burst tool " + i, i % 10 != 0);
                 WaitUntil(() => title.Text == "Burst tool 50", 1500, "the last result never reached the card");
-                var ok = Field<TextBlock>(card.Window, "_miniSuccessText").Text;
-                var failed = Field<TextBlock>(card.Window, "_miniFailText").Text;
-                if (ok != "46" || failed != "5")
+                var ok = Field<RollingToastNumber>(card.Window, "_successCount").Value;
+                var failed = Field<RollingToastNumber>(card.Window, "_failedCount").Value;
+                if (ok != 46 || failed != 5)
                     throw new Exception("final counters are " + ok + "/" + failed + ", expected 46/5");
                 if (repaints > 4)
                     throw new Exception("expected at most 4 repaints, got " + repaints);
