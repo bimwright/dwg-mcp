@@ -101,36 +101,6 @@ internal static class Program
                 ToastVisualTests.Run();
                 return 0;
             }
-            if (args.Length == 1 && args[0] == "--hover-regression")
-            {
-                HoverRegressionTests.Run();
-                return 0;
-            }
-            if (args.Length == 1 && args[0] == "--thumbnail-motion")
-            {
-                ToastVisualTests.CheckThumbnailMotion();
-                return 0;
-            }
-            if (args.Length == 1 && args[0] == "--live-motion")
-            {
-                for (var i = 0; i < 20; i++) LiveTailVisualTests.CheckIncomingDuringMotionAndClosedState();
-                return 0;
-            }
-            if (args.Length == 1 && args[0] == "--arrival")
-            {
-                ArrivalVisualTests.Run();
-                return 0;
-            }
-            if (args.Length == 1 && args[0] == "--position")
-            {
-                PositionVisualTests.Run();
-                return 0;
-            }
-            if (args.Length == 1 && args[0] == "--position-layout")
-            {
-                PositionVisualTests.Run(includeNativeDrag: false);
-                return 0;
-            }
             if (args.Length == 1 && args[0] == "--ready-card")
             {
                 ReadyCardChecks.Run();
@@ -152,12 +122,6 @@ internal static class Program
             }
             if (args.Length == 1 && args[0] == "--demo")
                 return ToastPreview.Run();
-            if (args.Length == 1 && args[0] == "--activity")
-            {
-                RecentActivityVisualTests.Run();
-                LiveTailVisualTests.Run();
-                return 0;
-            }
             CheckCompactBody();
             CheckCloseHover();
             CheckCompactLayout();
@@ -170,11 +134,6 @@ internal static class Program
             ReadyCardChecks.Run();
             CheckThumbnailRow();
             CheckStationaryPointerFiltering();
-            HoverRegressionTests.Run();
-            RecentActivityVisualTests.Run();
-            LiveTailVisualTests.Run();
-            PositionVisualTests.Run();
-            ArrivalVisualTests.Run();
             ToastHistoryTests.Run();
             PositionSettingsVisualTests.Run();
             SettingsIdleVisualTests.Run();

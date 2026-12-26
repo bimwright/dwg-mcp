@@ -158,6 +158,8 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # The card's shared motion/animation checks run in rvt-mcp; this harness keeps dwg-mcp's layout,
+  # compact-300, own-thread, lightweight contract, localization, ready/update, Settings and Reports checks.
   toast-wpf:
     needs: changes
     if: needs.changes.outputs.code == 'true'
