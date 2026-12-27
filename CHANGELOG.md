@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Align error and draft redaction across the bimwright family: `ErrorSanitizer` now also redacts forward-slash Windows paths, Unix paths and standalone/quoted `.dwg`/`.dxf`/`.dwt`/`.dws` file names (`<drawing>`) on wire errors, while both `ErrorSanitizer` and `BakeIssueDraftRedactor` preserve bare file-type extensions (`a .dwg drawing`, `(.dwg)`, `'.dxf'`, `` `.dwt` ``, `*.dws`, and JSON strings ending in a bare extension).
 - Add Russian (Русский) to the interface languages in `MCPSETTINGS`. It covers settings, notifications, session history, reports and update notices, and shows the built-in tools with Russian descriptions, which the Tools tab can search. Tool names and what the agent receives are unchanged. Thanks to @alexblack8black (#62).
 - `install.ps1 -Years` and the Windows Setup now change only the AutoCAD versions you choose, as in rvt-mcp. Until now every version that already had dwg-mcp was updated as well. A version you leave out keeps its plug-in and is reported as `unchanged`, with the warning `MANAGED_YEAR_KEPT` when it does not match the new server. Without `-Years`, all of them are updated as before.
 - The activity toast does less work on AutoCAD's UI thread, as in rvt-mcp 2.6.1. What it reports and its settings are unchanged.

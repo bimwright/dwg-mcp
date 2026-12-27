@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.RegularExpressions;
+using Bimwright.Dwg.Plugin;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -86,16 +87,14 @@ namespace Bimwright.Dwg.Server.Bake
             @"(?<![A-Za-z0-9_])[A-Za-z]:/(?!/)(?!\s)(?:" + ForwardSlashDirSeg + @"+" + PathFileName + @"?|" + PathFileName + @")",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+        // Require a real filename character immediately before the extension so bare file types
+        // ("Expected a .dwg", '.dxf', `.dwg`) are never mistaken for filenames (BW-REDACT-001 FC-RED-03).
         private static readonly Regex StandaloneCadFilename = new Regex(
-            @"^[^:\r\n""'<>|?*\\/]+\.(?:dwg|dxf|dwt|dws)(?:\.bak)?$",
+            @"^[^:\r\n""'<>|?*\\/]*[^\s(*/<\[{,;'\""`\\/:*?<>|\r\n]\.(?:dwg|dxf|dwt|dws)(?:\.bak)?$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         private static readonly Regex QuotedCadFilename = new Regex(
-            @"""[^""\r\n<>|?*:\\/]+\.(?:dwg|dxf|dwt|dws)(?:\.bak)?""|'[^'\r\n<>|?*:\\/]+\.(?:dwg|dxf|dwt|dws)(?:\.bak)?'|`[^`\r\n<>|?*:\\/]+\.(?:dwg|dxf|dwt|dws)(?:\.bak)?`",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
-
-        private static readonly Regex CadFilename = new Regex(
-            @"[^\s\\/""'<>|?*:;,()\[\]{}`]+\.(?:dwg|dxf|dwt|dws)(?:\.bak)?(?![A-Za-z0-9_]|\.[A-Za-z0-9_])",
+            @"""[^""\r\n<>|?*:\\/]*[^\s(*/<\[{,;'\""`\\/:*?<>|\r\n]\.(?:dwg|dxf|dwt|dws)(?:\.bak)?""|'[^'\r\n<>|?*:\\/]*[^\s(*/<\[{,;'\""`\\/:*?<>|\r\n]\.(?:dwg|dxf|dwt|dws)(?:\.bak)?'|`[^`\r\n<>|?*:\\/]*[^\s(*/<\[{,;'\""`\\/:*?<>|\r\n]\.(?:dwg|dxf|dwt|dws)(?:\.bak)?`",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         internal static string RedactText(string text)
@@ -119,7 +118,7 @@ namespace Bimwright.Dwg.Server.Bake
             result = WindowsBackslashPath.Replace(result, ReplacePath);
             result = WindowsForwardSlashPath.Replace(result, ReplacePath);
             result = QuotedCadFilename.Replace(result, match => match.Value[0] + "<drawing>" + match.Value[0]);
-            result = CadFilename.Replace(result, "<drawing>");
+            result = ErrorSanitizer.RedactCadFileNames(result);
             return result;
         }
 
