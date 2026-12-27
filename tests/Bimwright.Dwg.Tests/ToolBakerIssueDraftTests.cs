@@ -313,6 +313,35 @@ namespace Bimwright.Dwg.Tests
             Assert.DoesNotContain("plan.dwg", redacted, StringComparison.OrdinalIgnoreCase);
         }
 
+        // BW-REDACT-001 FC-RED-03 / FC-RED-05: quoted/JSON bare CAD extensions stay intact; near-miss completes quickly.
+        [Theory]
+        [InlineData(@"{""error"":""Expected a .dwg""}")]
+        [InlineData("Expected a .dwg drawing, '.dxf', or `.dwt`.")]
+        public void BakeIssueDraftRedactor_PreservesBareExtensionsInTextAndJson(string message)
+        {
+            Assert.Equal(message, BakeIssueDraftRedactor.RedactText(message));
+        }
+
+        [Fact]
+        public void BakeIssueDraftRedactor_PreservesBareExtensionInJsonPayload()
+        {
+            var payload = BakeIssueDraftRedactor.RedactPayloadJson(@"{""error"":""Expected a .dwg"",""file"":""Client Plan.dwg""}");
+            var parsed = JObject.Parse(payload);
+            Assert.Equal("Expected a .dwg", parsed.Value<string>("error"));
+            Assert.Equal("<drawing>", parsed.Value<string>("file"));
+        }
+
+        [Fact]
+        public void BakeIssueDraftRedactor_LargeNearMissCompletesQuickly()
+        {
+            var input = string.Join(" ", System.Linq.Enumerable.Repeat("Drawing", 25000)) + ".dwx";
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var redacted = BakeIssueDraftRedactor.RedactText(input);
+            sw.Stop();
+            Assert.Equal(input, redacted);
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(1), $"Redaction took {sw.Elapsed.TotalMilliseconds:N0} ms.");
+        }
+
         private static JObject ExtractPayloadObject(string body)
         {
             const string fenceStart = "```json\n";

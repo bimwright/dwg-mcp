@@ -70,5 +70,44 @@ namespace Bimwright.Dwg.Tests
             Assert.DoesNotContain("docs", sanitized);
             Assert.DoesNotContain(".dwg", sanitized);
         }
+
+        // BW-REDACT-001 FC-RED-01 / FC-RED-02: standalone/quoted CAD filenames and forward-slash paths are masked on wire.
+        [Theory]
+        [InlineData("Failed to save Tower East.dwg after edit.", "Tower East", "<drawing>")]
+        [InlineData("Block from 'Site Plan Rev2.dwg' is locked.", "Site Plan", "<drawing>")]
+        [InlineData("Exported detail_sheet.dxf failed.", "detail_sheet.dxf", "<drawing>")]
+        [InlineData("Cannot read D:/Projects/Client Acme/Floor 1.dwg from disk.", "Client Acme", "<path>")]
+        public void Sanitize_MasksStandaloneCadFilenamesAndForwardSlashPaths(string raw, string forbidden, string expectedMarker)
+        {
+            var sanitized = ErrorSanitizer.Sanitize(raw);
+
+            Assert.DoesNotContain(forbidden, sanitized, System.StringComparison.OrdinalIgnoreCase);
+            Assert.Contains(expectedMarker, sanitized);
+        }
+
+        // BW-REDACT-001 FC-RED-03: bare CAD extensions survive intact.
+        [Theory]
+        [InlineData("path must be an absolute drive or UNC path to a .dwg on the machine AutoCAD runs on.")]
+        [InlineData("Expected a .dwg drawing. Templates, DXF, URLs and cloud identifiers are not supported.")]
+        [InlineData("Output path extension must be .dxf or .dwg.")]
+        [InlineData("Filter using (.dwg), '.dxf', `.dwt`, or *.dws.")]
+        [InlineData(@"{""error"":""Expected a .dwg""}")]
+        public void Sanitize_PreservesBareCadExtensions(string message)
+        {
+            Assert.Equal(message, ErrorSanitizer.Sanitize(message));
+        }
+
+        // BW-REDACT-001 FC-RED-04: bare extension next to real filename.
+        [Fact]
+        public void Sanitize_KeepsBareExtensionNextToRealCadFilename()
+        {
+            var sanitized = ErrorSanitizer.Sanitize("No .dwg file named Tower East.dwg; give a .dxf path, not Site Export.dxf.");
+
+            Assert.DoesNotContain("Tower East", sanitized);
+            Assert.DoesNotContain("Site Export", sanitized);
+            Assert.StartsWith("No .dwg ", sanitized);
+            Assert.Contains("; give a .dxf path", sanitized);
+            Assert.Contains("<drawing>", sanitized);
+        }
     }
 }
