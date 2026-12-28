@@ -169,6 +169,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | [docs/tools.md](docs/tools.md) | 全 84 ツール仕様、空間ページング、出力パスポリシー |
 | [docs/configuration.md](docs/configuration.md) | CLI オプション、環境変数、レスポンス予算、出力アーティファクト、ログ |
 | [docs/safety.md](docs/safety.md) | ターゲット固定、読取専用許可リスト、権限、C# スクリプト、LISP 制限、ヘルス確認 |
+| [PRIVACY.md](PRIVACY.md) | テレメトリなし、GitHub 更新確認の無効化、ローカル保存データ一覧、AI クライアント境界 |
 | [docs/host-ui.md](docs/host-ui.md) | トースト通知、セッション履歴、レポート画面、図面別変更履歴 |
 | [docs/workflows.md](docs/workflows.md) | 大規模図面監査、安全編集、Unicode テキスト整形、スモークチェック |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | AutoCAD 2025 全 78 ツール公開ベンチマーク |

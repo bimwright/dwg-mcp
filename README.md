@@ -171,6 +171,7 @@ Complete tool catalog: [docs/tools.md](docs/tools.md). Benchmark: [docs/benchmar
 | [docs/tools.md](docs/tools.md) | Full reference for all 84 MCP tools, spatial paging, and path policies |
 | [docs/configuration.md](docs/configuration.md) | CLI flags, environment variables, response budgets, output artifacts, call logging |
 | [docs/safety.md](docs/safety.md) | Target pinning, read-only allowlist, permissions, C# scripting, LISP policy, health |
+| [PRIVACY.md](PRIVACY.md) | Zero-telemetry architecture, GitHub update-check opt-out, local data inventory, AI client boundary |
 | [docs/host-ui.md](docs/host-ui.md) | Activity toast, session history, Reports window, per-drawing change history |
 | [docs/workflows.md](docs/workflows.md) | Large drawing audit, safe edits, Unicode text rewriting, and smoke checklist |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | Public 78-tool benchmark on AutoCAD 2025 |

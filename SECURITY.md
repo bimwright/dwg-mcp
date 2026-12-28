@@ -24,6 +24,8 @@ another tool.
 Call logging is off by default. Opted-in logs redact code bodies and credentials
 before persistence. Read-only mode excludes drawing writes, code execution and
 image-file creation; permitted view navigation can still change transient UI state.
+See [PRIVACY.md](PRIVACY.md) for local storage inventory, GitHub update-check
+opt-out controls, and the third-party AI client boundary.
 
 ## Mitigations in place
 
@@ -73,10 +75,21 @@ image-file creation; permitted view navigation can still change transient UI sta
 
 - If `dwgmcp.config.json` exists but is unreadable, empty, malformed JSON, has
   trailing content, duplicate keys, non-object root, or non-boolean security flags,
-  the gateway starts **fail-closed**: read-only with `send_code`, ToolBaker, LAN bind
-  and change history locked off (overriding env/CLI attempts to re-enable them).
-  `dwg_health` reports `config.code = "CONFIG_CORRUPT"` and blocked tools include
+  the gateway starts **fail-closed**: read-only with `send_code`, ToolBaker, LAN bind,
+  change history, and update checks locked off (overriding env/CLI attempts to re-enable
+  them). `dwg_health` reports `config.code = "CONFIG_CORRUPT"` and blocked tools include
   `CONFIG_CORRUPT:` until the file is fixed or removed.
+
+### Secret masking and diagnostic redaction
+
+- `SecretMasker` redacts API keys (`sk-*`, `AKIA*`/`ASIA*`, `gh[pousr]_*`/`github_pat_*`),
+  Bearer tokens, `authorization:` headers, full multiline/JSON-escaped/truncated PEM
+  private key blocks, and JSON/escaped-JSON/unquoted credential fields (`password`,
+  `auth_token`, `token`, `access_token`, `refresh_token`, `secret`, `client_secret`,
+  `api_key`).
+- `ErrorSanitizer` strips Windows/UNC/Unix absolute paths and CAD drawing filenames from
+  wire errors and shared diagnostic logs (`dwg-mcp.log`). See [PRIVACY.md](PRIVACY.md)
+  for local storage and outbound update-check controls.
 
 ### Batch, ToolBaker and argument validation
 
