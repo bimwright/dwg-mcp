@@ -54,7 +54,10 @@ internal static class HealthRuntimeInfo
     {
         var notification = update["notification"] as JObject;
         var proposalAllowed = notification?.Value<bool?>("bundle_update_proposal_allowed") == true;
-        var mode = update.Value<string>("status") == "not_checked" ? "check_only"
+        var disabled = update.Value<string>("status") == "not_checked"
+            && update.Value<string>("reason") == "disabled_by_config";
+        var mode = disabled ? "disabled"
+            : update.Value<string>("status") == "not_checked" ? "check_only"
             : update.Value<string>("status") == "unknown" ? "retry_check"
             : proposalAllowed ? "prepare_update" : notification is not null ? "review" : "none";
         JArray steps;
@@ -64,6 +67,10 @@ internal static class HealthRuntimeInfo
                 "Preview install.ps1 -WhatIf with the reviewed -Years and explicit -Client scope and reuse those options for an authorized apply. Close AutoCAD and affected clients manually; never save, close documents or kill processes automatically to enable an update.",
                 "Back up the installed bundle, server and client configuration first. The candidate installer journals replacements and verifies rollback on caught errors, retaining recovery backups and reporting their paths if restoration is incomplete. Crash/power-loss recovery is outside this contract. Use install.ps1 -Client none to keep MCP configs untouched. Unsupported CLI recovery paths require separate reviewed wiring. Preserve both data roots; an unmarked dual-root conflict must be resolved without blind merging. Restart AutoCAD and reconnect/restart the MCP client; record a new initialize serverInfo and fresh tools/list on the same connection.",
                 "Call dwg_health on that connection and compare client_verification.expected_server_info/expected_runtime with the fresh handshake and catalog, including schema and annotations. Verify the loaded plugin; unavailable client evidence remains unverified.");
+        else if (mode == "disabled")
+            steps = new JArray(
+                "Release update checks are disabled by configuration (BIMWRIGHT_DISABLE_UPDATE_CHECK, --disable-update-check, or disableUpdateCheck). No network request was made.",
+                "Report the current runtime observations without claiming the release is current. Do not retry check_updates=true or propose an installation.");
         else if (mode == "check_only")
             steps = new JArray(
                 "The release check was not requested. Report the current runtime observations without claiming the release is current.",

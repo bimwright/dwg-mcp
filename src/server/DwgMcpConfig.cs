@@ -21,6 +21,7 @@ namespace Bimwright.Dwg.Server
         public const string EnvResponseBudgetBytes = "BIMWRIGHT_DWG_RESPONSE_BUDGET_BYTES";
         public const string EnvResponseWarnBytes = "BIMWRIGHT_DWG_RESPONSE_WARN_BYTES";
         public const string EnvResponseStrongWarnBytes = "BIMWRIGHT_DWG_RESPONSE_STRONG_WARN_BYTES";
+        public const string EnvDisableUpdateCheck = "BIMWRIGHT_DISABLE_UPDATE_CHECK";
         // Defaults for results with an inline image. Text results default to 1 MiB / 64 KiB / 256 KiB
         // (ResponseBudget.Limits); a configured value applies to both.
         public const int DefaultResponseBudgetBytes = 80 * 1024 * 1024;
@@ -40,6 +41,7 @@ namespace Bimwright.Dwg.Server
         public int? ResponseBudgetBytes { get; set; }
         public int? ResponseWarnBytes { get; set; }
         public int? ResponseStrongWarnBytes { get; set; }
+        public bool? DisableUpdateCheck { get; set; }
 
         /// <summary>
         /// Default config file the installer seeds and the server reads when no
@@ -58,6 +60,15 @@ namespace Bimwright.Dwg.Server
         [JsonIgnore] public bool EnableChangeHistoryOrDefault => EnableChangeHistory ?? false;
         [JsonIgnore] public bool EnableToolbakerOrDefault => EnableToolbaker ?? true;
         [JsonIgnore] public bool AllowLanBindOrDefault => AllowLanBind ?? false;
+        [JsonIgnore] public bool DisableUpdateCheckOrDefault => DisableUpdateCheck ?? false;
+
+        internal static bool IsUpdateCheckDisabled(DwgMcpConfig config, Func<string, string> envLookup = null)
+        {
+            if (config != null && config.DisableUpdateCheck.HasValue)
+                return config.DisableUpdateCheck.Value;
+            var lookup = envLookup ?? Environment.GetEnvironmentVariable;
+            return TryParseBool(lookup(EnvDisableUpdateCheck), out var disabled) && disabled;
+        }
         [JsonIgnore] public int ResponseBudgetBytesOrDefault => ResponseBudgetBytes ?? DefaultResponseBudgetBytes;
         [JsonIgnore] public int ResponseWarnBytesOrDefault => ResponseWarnBytes ?? Math.Min(DefaultResponseWarnBytes, ResponseBudgetBytesOrDefault);
         [JsonIgnore] public int ResponseStrongWarnBytesOrDefault => ResponseStrongWarnBytes ?? Math.Min(DefaultResponseStrongWarnBytes, ResponseBudgetBytesOrDefault);
@@ -106,7 +117,8 @@ namespace Bimwright.Dwg.Server
             "enableSendCode",
             "enableToolbaker",
             "allowLanBind",
-            "enableChangeHistory"
+            "enableChangeHistory",
+            "disableUpdateCheck"
         };
 
         internal static DwgMcpConfig CreateFailClosed(string error)
@@ -129,6 +141,7 @@ namespace Bimwright.Dwg.Server
             config.EnableToolbaker = false;
             config.AllowLanBind = false;
             config.EnableChangeHistory = false;
+            config.DisableUpdateCheck = true;
         }
 
         private static DwgMcpConfig LoadJson(string path)
@@ -289,6 +302,7 @@ namespace Bimwright.Dwg.Server
             ApplyBytes(envLookup(EnvResponseBudgetBytes), EnvResponseBudgetBytes, value => config.ResponseBudgetBytes = value);
             ApplyBytes(envLookup(EnvResponseWarnBytes), EnvResponseWarnBytes, value => config.ResponseWarnBytes = value);
             ApplyBytes(envLookup(EnvResponseStrongWarnBytes), EnvResponseStrongWarnBytes, value => config.ResponseStrongWarnBytes = value);
+            ApplyBool(envLookup(EnvDisableUpdateCheck), value => config.DisableUpdateCheck = value);
         }
 
         private static void ApplyCli(DwgMcpConfig config, string[] args)
@@ -307,6 +321,8 @@ namespace Bimwright.Dwg.Server
                 if (string.Equals(arg, "--disable-send-code", StringComparison.OrdinalIgnoreCase)) config.EnableSendCode = false;
                 if (string.Equals(arg, "--enable-call-log", StringComparison.OrdinalIgnoreCase)) config.EnableCallLog = true;
                 if (string.Equals(arg, "--disable-call-log", StringComparison.OrdinalIgnoreCase)) config.EnableCallLog = false;
+                if (string.Equals(arg, "--disable-update-check", StringComparison.OrdinalIgnoreCase)) config.DisableUpdateCheck = true;
+                if (string.Equals(arg, "--enable-update-check", StringComparison.OrdinalIgnoreCase)) config.DisableUpdateCheck = false;
             }
 
             if (HasFlag(args, "--read-only"))

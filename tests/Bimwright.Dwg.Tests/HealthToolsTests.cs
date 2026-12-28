@@ -3,6 +3,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using Bimwright.Dwg.Plugin;
 using Bimwright.Dwg.Server;
 using Bimwright.Dwg.Server.Tools;
 using ModelContextProtocol.Protocol;
@@ -12,8 +13,22 @@ using Xunit;
 namespace Bimwright.Dwg.Tests
 {
     [Collection("Script handlers")]
-    public class HealthToolsTests
+    public class HealthToolsTests : IDisposable
     {
+        private readonly DwgMcpConfig _originalConfig = ServerState.Config;
+        private readonly string _originalDisableEnv = Environment.GetEnvironmentVariable(DwgMcpConfig.EnvDisableUpdateCheck);
+
+        public HealthToolsTests()
+        {
+            ServerState.Config = new DwgMcpConfig { DisableUpdateCheck = false };
+            Environment.SetEnvironmentVariable(DwgMcpConfig.EnvDisableUpdateCheck, null);
+        }
+
+        public void Dispose()
+        {
+            ServerState.Config = _originalConfig;
+            Environment.SetEnvironmentVariable(DwgMcpConfig.EnvDisableUpdateCheck, _originalDisableEnv);
+        }
         private static JObject Gateway(string version = "2.1.0+development") => new JObject
         {
             ["assembly_informational_version"] = version,
@@ -221,6 +236,56 @@ namespace Bimwright.Dwg.Tests
             token.Cancel();
             var tools = new HealthTools(new PluginClient(() => throw new InvalidOperationException()), new ReleaseUpdateCheck(http), Gateway());
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tools.Health(true, token.Token));
+        }
+
+        [Fact]
+        public async Task Disabled_update_check_in_config_skips_http_even_when_check_updates_is_true()
+        {
+            ServerState.Config = new DwgMcpConfig { DisableUpdateCheck = true };
+            var handler = new ReleaseUpdateCheckTests.Handler();
+            using var http = new HttpClient(handler);
+            var tools = new HealthTools(new PluginClient(() => throw new InvalidOperationException("absent target")),
+                new ReleaseUpdateCheck(http), Gateway());
+
+            var health = Data(await tools.Health(check_updates: true));
+            Assert.Equal(0, handler.Calls);
+            Assert.Equal("not_checked", health["update"].Value<string>("status"));
+            Assert.Equal("disabled_by_config", health["update"].Value<string>("reason"));
+            Assert.Null(health["update"].Value<bool?>("update_available"));
+            Assert.Equal("disabled_by_config", health["update"]["components"]["server"].Value<string>("comparison_reason"));
+            Assert.Equal("disabled_by_config", health["update"]["components"]["plugin"].Value<string>("comparison_reason"));
+            Assert.Equal("disabled", health["update_guidance"].Value<string>("mode"));
+            Assert.False(health["update_guidance"].Value<bool>("requires_user_authorization"));
+        }
+
+        [Fact]
+        public async Task Disabled_update_check_env_var_skips_http_and_cli_enable_overrides_it()
+        {
+            Environment.SetEnvironmentVariable(DwgMcpConfig.EnvDisableUpdateCheck, "1");
+            ServerState.Config = new DwgMcpConfig();
+
+            var disabledHandler = new ReleaseUpdateCheckTests.Handler();
+            using (var http = new HttpClient(disabledHandler))
+            {
+                var tools = new HealthTools(new PluginClient(() => throw new InvalidOperationException("absent target")),
+                    new ReleaseUpdateCheck(http), Gateway("0.2.2+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+                var health = Data(await tools.Health(check_updates: true));
+                Assert.Equal(0, disabledHandler.Calls);
+                Assert.Equal("disabled_by_config", health["update"].Value<string>("reason"));
+                Assert.Equal("disabled", health["update_guidance"].Value<string>("mode"));
+            }
+
+            // Explicit --enable-update-check sets DisableUpdateCheck = false and overrides env
+            ServerState.Config = new DwgMcpConfig { DisableUpdateCheck = false };
+            var enabledHandler = new ReleaseUpdateCheckTests.Handler();
+            using (var http = new HttpClient(enabledHandler))
+            {
+                var tools = new HealthTools(new PluginClient(() => throw new InvalidOperationException("absent target")),
+                    new ReleaseUpdateCheck(http), Gateway("0.2.2+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+                var health = Data(await tools.Health(check_updates: true));
+                Assert.Equal(2, enabledHandler.Calls);
+                Assert.Equal("checked", health["update"].Value<string>("status"));
+            }
         }
     }
 }

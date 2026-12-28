@@ -49,6 +49,9 @@ internal sealed class ReleaseNoticeCoordinator
 
     internal void SetEnabled(bool enabled)
     {
+        if (enabled && PluginSettings.IsUpdateCheckDisabled())
+            enabled = false;
+
         if (enabled)
         {
             if (_timer.IsEnabled || _runCheck == null) return;
@@ -72,7 +75,7 @@ internal sealed class ReleaseNoticeCoordinator
     }
 
     /// <summary>
-    /// Triggered when the user opens History or Reports: refreshes with a 30-minute
+    /// Triggered when the user opens History or Reports: refreshes with a 4-hour
     /// cooldown if MCP runs, notifications are enabled and no notice is already shown.
     /// </summary>
     internal void TriggerFromUi(bool mcpRunning)
@@ -111,6 +114,11 @@ internal sealed class ReleaseNoticeCoordinator
     internal void OnIdle(bool mcpRunning)
     {
         if (!mcpRunning) return;
+        if (PluginSettings.IsUpdateCheckDisabled())
+        {
+            SetEnabled(false);
+            return;
+        }
         if (_check == null)
         {
             if (_due) StartCheck(ReleaseNoticeCheck.Interval);
