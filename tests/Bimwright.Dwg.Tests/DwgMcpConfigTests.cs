@@ -288,11 +288,83 @@ namespace Bimwright.Dwg.Tests
                 Assert.False(config.EnableToolbakerOrDefault);
                 Assert.False(config.AllowLanBindOrDefault);
                 Assert.False(config.EnableChangeHistoryOrDefault);
+                Assert.True(config.DisableUpdateCheckOrDefault);
                 Assert.DoesNotContain(path, config.ConfigLoadError, StringComparison.OrdinalIgnoreCase);
             }
             finally
             {
                 try { File.Delete(path); } catch { }
+            }
+        }
+
+        [Fact]
+        public void DisableUpdateCheck_follows_json_env_cli_precedence_and_fails_closed_on_invalid_type()
+        {
+            var path = Path.Combine(Path.GetTempPath(), "dwg-update-config-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                File.WriteAllText(path, "{\"disableUpdateCheck\": true}");
+
+                var fromJson = DwgMcpConfig.Load(new[] { "--config", path }, envLookup: _ => null);
+                Assert.True(fromJson.DisableUpdateCheck);
+                Assert.True(fromJson.DisableUpdateCheckOrDefault);
+
+                var fromEnv = DwgMcpConfig.Load(
+                    new[] { "--config", path },
+                    envLookup: name => name == DwgMcpConfig.EnvDisableUpdateCheck ? "0" : null);
+                Assert.False(fromEnv.DisableUpdateCheck);
+                Assert.False(fromEnv.DisableUpdateCheckOrDefault);
+
+                var fromCli = DwgMcpConfig.Load(
+                    new[] { "--config", path, "--enable-update-check", "--disable-update-check" },
+                    envLookup: name => name == DwgMcpConfig.EnvDisableUpdateCheck ? "0" : null);
+                Assert.True(fromCli.DisableUpdateCheck);
+
+                var fromCliEnable = DwgMcpConfig.Load(
+                    new[] { "--config", path, "--disable-update-check", "--enable-update-check" },
+                    envLookup: name => name == DwgMcpConfig.EnvDisableUpdateCheck ? "1" : null);
+                Assert.False(fromCliEnable.DisableUpdateCheck);
+
+                File.WriteAllText(path, "{\"disableUpdateCheck\": \"yes\"}");
+                var corrupt = DwgMcpConfig.Load(new[] { "--config", path, "--enable-update-check" }, envLookup: _ => null);
+                Assert.True(corrupt.IsConfigCorrupt);
+                Assert.True(corrupt.DisableUpdateCheckOrDefault);
+            }
+            finally
+            {
+                try { File.Delete(path); } catch { }
+            }
+        }
+
+        [Fact]
+        public void PluginSettings_IsUpdateCheckDisabled_honors_env_over_gateway_config_and_fails_closed_on_corrupt_json()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "dwg-plugin-update-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            var prevSettings = Bimwright.Dwg.Plugin.PluginSettings.FilePathOverride;
+            var prevGateway = Bimwright.Dwg.Plugin.PluginSettings.GatewayConfigFilePathOverride;
+            try
+            {
+                Bimwright.Dwg.Plugin.PluginSettings.FilePathOverride = Path.Combine(dir, "settings.json");
+                Bimwright.Dwg.Plugin.PluginSettings.GatewayConfigFilePathOverride = Path.Combine(dir, "dwgmcp.config.json");
+
+                Assert.False(Bimwright.Dwg.Plugin.PluginSettings.IsUpdateCheckDisabled(_ => null));
+                Assert.True(Bimwright.Dwg.Plugin.PluginSettings.IsUpdateCheckDisabled(
+                    name => name == Bimwright.Dwg.Plugin.PluginSettings.EnvDisableUpdateCheck ? "1" : null));
+
+                File.WriteAllText(Path.Combine(dir, "dwgmcp.config.json"), "{\"disableUpdateCheck\": true}");
+                Assert.True(Bimwright.Dwg.Plugin.PluginSettings.IsUpdateCheckDisabled(_ => null));
+                Assert.False(Bimwright.Dwg.Plugin.PluginSettings.IsUpdateCheckDisabled(
+                    name => name == Bimwright.Dwg.Plugin.PluginSettings.EnvDisableUpdateCheck ? "0" : null));
+
+                File.WriteAllText(Path.Combine(dir, "dwgmcp.config.json"), "{broken");
+                Assert.True(Bimwright.Dwg.Plugin.PluginSettings.IsUpdateCheckDisabled(_ => null));
+            }
+            finally
+            {
+                Bimwright.Dwg.Plugin.PluginSettings.FilePathOverride = prevSettings;
+                Bimwright.Dwg.Plugin.PluginSettings.GatewayConfigFilePathOverride = prevGateway;
+                try { Directory.Delete(dir, true); } catch { }
             }
         }
 

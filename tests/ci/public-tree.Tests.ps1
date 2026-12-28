@@ -8,6 +8,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Fixture git init failed' }
     $cases = @(
         @{ Path = 'README.md'; Allowed = $true },
+        @{ Path = 'PRIVACY.md'; Allowed = $true },
         @{ Path = 'SECURITY.md'; Allowed = $true },
         @{ Path = 'src/example.cs'; Allowed = $true },
         @{ Path = 'lib/acad24/README.md'; Allowed = $true },

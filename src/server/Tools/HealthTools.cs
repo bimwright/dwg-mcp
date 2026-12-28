@@ -96,9 +96,12 @@ namespace Bimwright.Dwg.Server.Tools
                     ["message"] = corruptConfig.ConfigLoadError
                 };
             var plugin = connected ? health["setup_plugin"] as JObject : null;
-            health["update"] = check_updates
-                ? await updates.CheckAsync(gateway, plugin, cancellationToken)
-                : ReleaseUpdateCheck.NotChecked(gateway, plugin);
+            var updateCheckDisabled = DwgMcpConfig.IsUpdateCheckDisabled(ServerState.Config);
+            health["update"] = updateCheckDisabled
+                ? ReleaseUpdateCheck.Disabled(gateway, plugin)
+                : check_updates
+                    ? await updates.CheckAsync(gateway, plugin, cancellationToken)
+                    : ReleaseUpdateCheck.NotChecked(gateway, plugin);
             health["update_guidance"] = HealthRuntimeInfo.UpdateGuidance((JObject)health["update"]);
             var reply = new CallToolResult { IsError = health.Value<bool?>("ok") != true };
             reply.Content.Add(new TextContentBlock { Text = health.ToString(Formatting.None) });

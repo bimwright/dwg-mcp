@@ -169,6 +169,7 @@ Danh mục đầy đủ 84 công cụ: [docs/tools.md](docs/tools.md). Benchmark
 | [docs/tools.md](docs/tools.md) | Danh mục đầy đủ 84 công cụ MCP, phân trang không gian và chính sách đường dẫn |
 | [docs/configuration.md](docs/configuration.md) | Cờ CLI, biến môi trường, ngân sách phản hồi, output artifact, nhật ký lời gọi |
 | [docs/safety.md](docs/safety.md) | Ghim target, danh sách allowlist chỉ đọc, phân quyền, C# scripting, LISP, health |
+| [PRIVACY.md](PRIVACY.md) | Không telemetry, cách tắt kiểm tra cập nhật GitHub, dữ liệu lưu cục bộ, ranh giới AI client |
 | [docs/host-ui.md](docs/host-ui.md) | Activity toast, lịch sử phiên, cửa sổ Reports, lịch sử thay đổi theo bản vẽ |
 | [docs/workflows.md](docs/workflows.md) | Quy trình rà soát bản vẽ lớn, chỉnh sửa an toàn, chuẩn hóa text Unicode và smoke test |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | Benchmark công khai đủ 78 công cụ trên AutoCAD 2025 |

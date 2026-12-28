@@ -16,6 +16,7 @@ Configuration resolves in order: code defaults < JSON file < environment variabl
 | Call logging | `--enable-call-log` / `--disable-call-log` | `enableCallLog` | `BIMWRIGHT_DWG_ENABLE_CALL_LOG` | `false` |
 | Change history | (env/JSON) | `enableChangeHistory` | `BIMWRIGHT_DWG_ENABLE_CHANGE_HISTORY` | `false` |
 | ToolBaker | (env/JSON) | `enableToolbaker` | `BIMWRIGHT_DWG_ENABLE_TOOLBAKER` | `true` |
+| Disable GitHub update checks (server and plugin) | `--disable-update-check` / `--enable-update-check` | `disableUpdateCheck` | `BIMWRIGHT_DISABLE_UPDATE_CHECK` | `false` |
 
 Note: passing a custom `--toolsets` list replaces the default set (for example `query,modify,meta,view,annotation`).
 
@@ -47,7 +48,7 @@ MCP response budgets measure the final serialized UTF-8 tool result (including t
 
 - Call logging is **off by default**. When enabled, `%LOCALAPPDATA%\Bimwright\dwg-mcp\dwg-mcp-calls.jsonl` records redacted parameters and timing/outcome metadata, never tool results.
 - Code fields (including nested batches) store only character length and UTF-8 SHA-256; code error text is omitted so source is not echoed.
-- Call-log segments rotate at 5 MiB (100 MiB total, 30 days retention). Diagnostics use a 10 MiB active file with 1 backup.
+- Call-log segments rotate at 5 MiB (100 MiB total, 30 days retention). Diagnostics (`%LOCALAPPDATA%\Bimwright\dwg-mcp\dwg-mcp.log`) use a 10 MiB active file with 1 backup; secrets and absolute paths/CAD filenames are redacted before writing. See [PRIVACY.md](../PRIVACY.md) for the full local data inventory and update-check opt-out details.
 - Set `BIMWRIGHT_KEEP_ALL_LOGS=1` (in both gateway and AutoCAD environments) on a development machine to disable automatic deletion of call logs, journals, diagnostic logs, reports, and generated captures (disk usage grows without bound).
 - Maintenance retries transient file-lock violations up to 3 times with 1-second backoff without blocking startup.
 

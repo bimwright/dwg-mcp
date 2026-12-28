@@ -10,7 +10,7 @@ namespace Bimwright.Dwg.Plugin;
 internal static class ReleaseNoticeCheck
 {
     internal static readonly TimeSpan Interval = TimeSpan.FromHours(24);
-    internal static readonly TimeSpan InteractiveInterval = TimeSpan.FromMinutes(30);
+    internal static readonly TimeSpan InteractiveInterval = TimeSpan.FromHours(4);
 
     internal static async Task<StableRelease> CheckAsync(
         string path,

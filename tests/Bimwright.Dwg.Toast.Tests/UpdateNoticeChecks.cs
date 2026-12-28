@@ -158,6 +158,7 @@ internal static class UpdateNoticeChecks
 
     private static void CheckSettingsSwitch()
     {
+        Expect(ReleaseNoticeCheck.InteractiveInterval == TimeSpan.FromHours(4), "interactive update check interval is 4 hours");
         WithSession(session =>
         {
             Expect(PluginSettings.SaveReleaseNotifications(false), "the fixture could not save the switch");
@@ -173,7 +174,35 @@ internal static class UpdateNoticeChecks
             session.Answer(Release); session.Idle(true, 5);
             Expect(session.Checks == 1 && !session.Shown, "an answer that arrives after the switch was turned off is dropped");
         });
-        Console.WriteLine("PASS: UP-07 the switch in Settings still turns the update check off");
+        WithSession(session =>
+        {
+            var prevEnv = Environment.GetEnvironmentVariable(PluginSettings.EnvDisableUpdateCheck);
+            var gatewayPath = PluginSettings.GatewayConfigFilePath;
+            try
+            {
+                Environment.SetEnvironmentVariable(PluginSettings.EnvDisableUpdateCheck, "1");
+                session.Notice.SetEnabled(true);
+                session.Idle(true, 5); session.Notice.TriggerFromUi(true);
+                Expect(session.Checks == 0, "BIMWRIGHT_DISABLE_UPDATE_CHECK=1 turns the check off");
+
+                Environment.SetEnvironmentVariable(PluginSettings.EnvDisableUpdateCheck, null);
+                File.WriteAllText(gatewayPath, "{\"disableUpdateCheck\": true}");
+                session.Notice.SetEnabled(true);
+                session.Idle(true, 5); session.Notice.TriggerFromUi(true);
+                Expect(session.Checks == 0, "disableUpdateCheck in dwgmcp.config.json turns the check off");
+
+                Environment.SetEnvironmentVariable(PluginSettings.EnvDisableUpdateCheck, "0");
+                session.Notice.SetEnabled(true);
+                session.Idle(true);
+                Expect(session.Checks == 1, "BIMWRIGHT_DISABLE_UPDATE_CHECK=0 overrides disableUpdateCheck in JSON");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(PluginSettings.EnvDisableUpdateCheck, prevEnv);
+                if (File.Exists(gatewayPath)) File.Delete(gatewayPath);
+            }
+        });
+        Console.WriteLine("PASS: UP-07 Settings, dwgmcp.config.json, and BIMWRIGHT_DISABLE_UPDATE_CHECK turn the update check off");
     }
 
     /// <summary>UP-06: Skip hides this version for good; Close only closes the card.</summary>
@@ -208,15 +237,21 @@ internal static class UpdateNoticeChecks
     {
         L.Initialize("en");
         var previousPath = PluginSettings.FilePathOverride;
+        var previousGatewayPath = PluginSettings.GatewayConfigFilePathOverride;
+        var previousEnv = Environment.GetEnvironmentVariable(PluginSettings.EnvDisableUpdateCheck);
         var sandbox = Path.Combine(Path.GetTempPath(), "dwg-update-notice-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(sandbox);
         PluginSettings.FilePathOverride = Path.Combine(sandbox, "settings.json");
+        PluginSettings.GatewayConfigFilePathOverride = Path.Combine(sandbox, "dwgmcp.config.json");
+        Environment.SetEnvironmentVariable(PluginSettings.EnvDisableUpdateCheck, null);
         var session = new Session();
         try { check(session); }
         finally
         {
             session.Notice.SetEnabled(false);
             PluginSettings.FilePathOverride = previousPath;
+            PluginSettings.GatewayConfigFilePathOverride = previousGatewayPath;
+            Environment.SetEnvironmentVariable(PluginSettings.EnvDisableUpdateCheck, previousEnv);
             Directory.Delete(sandbox, recursive: true);
         }
     }

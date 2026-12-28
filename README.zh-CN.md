@@ -169,6 +169,7 @@ Autodesk AutoCAD .NET API (ObjectARX 2022-2027)
 | [docs/tools.md](docs/tools.md) | 全部 84 个 MCP 工具参考、空间分页与输出路径策略 |
 | [docs/configuration.md](docs/configuration.md) | CLI 参数、环境变量、响应预算、输出工件与调用日志 |
 | [docs/safety.md](docs/safety.md) | 目标锁定、只读白名单、权限策略、C# 脚本、LISP 限制与健康检查 |
+| [PRIVACY.md](PRIVACY.md) | 无遥测说明、关闭 GitHub 更新检查、本地数据清单与 AI 客户端边界 |
 | [docs/host-ui.md](docs/host-ui.md) | 活动浮窗、会话历史、报告窗口与按图纸变更历史 |
 | [docs/workflows.md](docs/workflows.md) | 大图纸审计、安全编辑、Unicode 文本规范与冒烟检查清单 |
 | [docs/benchmarks/2026-11-23-autocad-2025.md](docs/benchmarks/2026-11-23-autocad-2025.md) | AutoCAD 2025 全部 78 个工具公开基准 |

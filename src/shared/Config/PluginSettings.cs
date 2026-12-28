@@ -16,6 +16,7 @@ namespace Bimwright.Dwg.Plugin
     {
         public const string EnvEnableToast = "BIMWRIGHT_DWG_ENABLE_TOAST";
         public const string EnvAutoStartTransport = "BIMWRIGHT_DWG_AUTO_START_TRANSPORT";
+        public const string EnvDisableUpdateCheck = "BIMWRIGHT_DISABLE_UPDATE_CHECK";
         public const bool DefaultAutoStartTransport = true;
         public const bool DefaultEnableToast = true;
         public const int DefaultToastIdleSeconds = 20;
@@ -25,6 +26,9 @@ namespace Bimwright.Dwg.Plugin
         /// <summary>Test hook: redirect the settings file to a fixture path.</summary>
         internal static string FilePathOverride { get; set; }
 
+        /// <summary>Test hook: redirect the shared gateway config file (dwgmcp.config.json) to a fixture path.</summary>
+        internal static string GatewayConfigFilePathOverride { get; set; }
+
         public static string DefaultFilePath =>
             Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -32,6 +36,11 @@ namespace Bimwright.Dwg.Plugin
 
         internal static string FilePath =>
             string.IsNullOrWhiteSpace(FilePathOverride) ? DefaultFilePath : FilePathOverride;
+
+        internal static string GatewayConfigFilePath =>
+            !string.IsNullOrWhiteSpace(GatewayConfigFilePathOverride)
+                ? GatewayConfigFilePathOverride
+                : Path.Combine(Path.GetDirectoryName(FilePath), "dwgmcp.config.json");
 
         internal static string LoadUiLanguage()
         {
@@ -122,8 +131,49 @@ namespace Bimwright.Dwg.Plugin
             return ReadToastSnoozedDate(FilePath);
         }
 
+        public static bool IsUpdateCheckDisabledByEnvironment(Func<string, string> envLookup = null)
+        {
+            var lookup = envLookup ?? Environment.GetEnvironmentVariable;
+            return ParseBool(lookup(EnvDisableUpdateCheck)) == true;
+        }
+
+        /// <summary>
+        /// True when GitHub release checks are disabled via <see cref="EnvDisableUpdateCheck"/>
+        /// or <c>disableUpdateCheck</c> in <c>dwgmcp.config.json</c> (env overrides JSON; corrupt
+        /// gateway config fails closed to disabled).
+        /// </summary>
+        public static bool IsUpdateCheckDisabled(Func<string, string> envLookup = null)
+        {
+            var lookup = envLookup ?? Environment.GetEnvironmentVariable;
+            var env = ParseBool(lookup(EnvDisableUpdateCheck));
+            if (env.HasValue)
+                return env.Value;
+
+            var path = GatewayConfigFilePath;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                return false;
+
+            try
+            {
+                var root = JToken.Parse(File.ReadAllText(path)) as JObject;
+                if (root == null)
+                    return true;
+                var value = root["disableUpdateCheck"];
+                if (value == null || value.Type == JTokenType.Null)
+                    return false;
+                if (value.Type == JTokenType.Boolean)
+                    return value.Value<bool>();
+                return true;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
         public static bool LoadReleaseNotifications()
         {
+            if (IsUpdateCheckDisabled()) return false;
             try
             {
                 if (!File.Exists(FilePath)) return true;

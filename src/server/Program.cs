@@ -81,6 +81,9 @@ namespace Bimwright.Dwg.Server
                 "                         On target loss, list targets and restart with the intended selector.\n" +
                 "  --enable-send-code / --disable-send-code (default: enabled).\n" +
                 "  --enable-call-log / --disable-call-log (default: disabled).\n" +
+                "  --disable-update-check / --enable-update-check (default: enabled).\n" +
+                "                         Disable GitHub release checks in the server (also set disableUpdateCheck\n" +
+                "                         in dwgmcp.config.json or BIMWRIGHT_DISABLE_UPDATE_CHECK=1 to disable both).\n" +
                 "  --enable-toolbaker / --disable-toolbaker\n" +
                 "  --response-budget-bytes <n>       Final MCP tool-result budget (default: 1048576 text, 83886080 image).\n" +
                 "  --response-warn-bytes <n>         Warning threshold (default: 65536 text, 1048576 image; capped by budget).\n" +
@@ -97,7 +100,7 @@ namespace Bimwright.Dwg.Server
                 "BIMWRIGHT_DWG_ENABLE_SEND_CODE, BIMWRIGHT_DWG_ENABLE_CALL_LOG,\n" +
                 "BIMWRIGHT_DWG_ALLOW_LAN_BIND, BIMWRIGHT_DWG_LOG_LEVEL,\n" +
                 "BIMWRIGHT_DWG_RESPONSE_BUDGET_BYTES, BIMWRIGHT_DWG_RESPONSE_WARN_BYTES,\n" +
-                "BIMWRIGHT_DWG_RESPONSE_STRONG_WARN_BYTES.\n" +
+                "BIMWRIGHT_DWG_RESPONSE_STRONG_WARN_BYTES, BIMWRIGHT_DISABLE_UPDATE_CHECK.\n" +
                 "\n" +
                 "  -h, --help             Show this help and exit.");
         }
