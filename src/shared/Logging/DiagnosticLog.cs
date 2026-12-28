@@ -64,10 +64,22 @@ namespace Bimwright.Dwg.Plugin
             text = text ?? "";
             var truncated = text.Length > limit;
             if (truncated) text = text.Substring(0, limit);
-            text = SecretMasker.Mask(text).Replace("\r", "\\r").Replace("\n", "\\n");
+            text = SanitizeText(text);
             if (truncated || text.Length > limit)
                 text = text.Substring(0, Math.Min(text.Length, limit - 12)) + " [truncated]";
             return text;
+        }
+
+        private static string SanitizeText(string text)
+        {
+            try
+            {
+                return ErrorSanitizer.Sanitize(SecretMasker.Mask(text)).Replace("\r", "\\r").Replace("\n", "\\n");
+            }
+            catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+            {
+                return "[REDACTED: diagnostic message timed out during redaction]";
+            }
         }
 
         /// <summary>Drain queued writes; future maintenance retries may still be pending.</summary>

@@ -239,6 +239,30 @@ namespace Bimwright.Dwg.Tests
         }
 
         [Fact]
+        public void Diagnostics_sanitizes_absolute_paths_and_masks_pem_and_password_secrets()
+        {
+            InDiagnostics(root =>
+            {
+                DiagnosticLog.Write(
+                    "Host",
+                    @"Failed opening C:\Users\alice\Documents\Tower East.dwg and \\fileserver\Client\secret.dwg with password=topsecret and /Users/alice/id_rsa:" +
+                    "\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFsynthetic\n-----END PRIVATE KEY-----",
+                    "2026");
+                Assert.True(DiagnosticLog.Flush(5000));
+                var log = File.ReadAllText(Path.Combine(root, "Bimwright", "dwg-mcp", "dwg-mcp.log"));
+                Assert.DoesNotContain(@"C:\Users\alice", log);
+                Assert.DoesNotContain(@"\\fileserver\Client", log);
+                Assert.DoesNotContain("/Users/alice", log);
+                Assert.DoesNotContain("Tower East.dwg", log);
+                Assert.DoesNotContain("secret.dwg", log);
+                Assert.DoesNotContain("topsecret", log);
+                Assert.DoesNotContain("MIIEvQIBADANBgkqhkiG9w0BAQEFsynthetic", log);
+                Assert.Contains("<path>", log);
+                Assert.Contains("password=<secret>", log);
+            });
+        }
+
+        [Fact]
         public void Diagnostic_caller_does_not_wait_for_disk_lock_and_storm_drops_safely()
         {
             InDiagnostics(root =>
