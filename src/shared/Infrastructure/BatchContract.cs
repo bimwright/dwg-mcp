@@ -25,6 +25,8 @@ namespace Bimwright.Dwg.Plugin
         // Commands whose only drawing effects are database writes made in a nested
         // db.TransactionManager transaction, so aborting the outer transaction undoes them.
         // Views, files, system variables, scripts, purge and rewrite/selection state are excluded.
+        // insert_block is atomic only without block_path: importing an external DWG calls
+        // Database.Insert outside the nested transaction (see SupportsAtomic(cmd, parameters)).
         private static readonly HashSet<string> AtomicCommands = new HashSet<string>(StringComparer.Ordinal)
         {
             "get_drawing_info", "get_entity_properties", "list_layers", "query_entities", "count_entities",
@@ -44,6 +46,18 @@ namespace Bimwright.Dwg.Plugin
             => parameters is JObject obj && obj["continue_on_error"]?.Type == JTokenType.Boolean && obj.Value<bool>("continue_on_error");
 
         public static bool SupportsAtomic(string cmd) => cmd != null && AtomicCommands.Contains(cmd);
+
+        public static bool SupportsAtomic(string cmd, JToken parameters)
+            => SupportsAtomic(cmd) && !UsesExternalBlockImport(cmd, parameters);
+
+        public static bool UsesExternalBlockImport(string cmd, JToken parameters)
+        {
+            if (!string.Equals(cmd, "insert_block", StringComparison.Ordinal)) return false;
+            if (!(parameters is JObject obj)) return false;
+            var blockPath = obj["block_path"];
+            if (blockPath == null || blockPath.Type == JTokenType.Null) return false;
+            return blockPath.Type != JTokenType.String || !string.IsNullOrWhiteSpace(blockPath.Value<string>());
+        }
 
         public static string TooManyCommandsMessage(int count)
             => $"INVALID_ARGUMENT: batch_execute supports at most {MaxCommands} commands (got {count}). Split the batch. Nothing was sent or started.";

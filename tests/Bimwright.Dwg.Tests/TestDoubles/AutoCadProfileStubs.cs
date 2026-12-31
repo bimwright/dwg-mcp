@@ -32,6 +32,7 @@ public readonly struct ObjectId : IEquatable<ObjectId>
     public static ObjectId Null => default;
     public bool IsNull => Slot == null;
     public bool IsErased => Slot?.Erased ?? false;
+    public bool IsValid => Slot != null && !IsErased;
     public bool IsEffectivelyErased => IsErased || Slot?.Value.OwnerId.IsErased == true;
     public Handle Handle => Slot?.Value.Handle ?? default;
     public bool Equals(ObjectId other) => ReferenceEquals(Slot, other.Slot);
@@ -63,6 +64,7 @@ public partial class Database
     public ObjectId BlockTableId { get; internal set; }
     public ObjectId LayerTableId { get; internal set; }
     public TransactionManager TransactionManager => profileTransactions ??= new TransactionManager(this);
+    public bool TryGetObjectId(Handle handle, out ObjectId id) { id = ObjectId.Null; return false; }
     internal List<ObjectId> ProfileOpenedIds { get; } = new();
     internal List<OpenMode> ProfileOpenModes { get; } = new();
     internal int ProfileTransactionStarts, ProfileTransactionCommits, ProfileTransactionDisposals, ProfileMutations;
@@ -93,6 +95,7 @@ public sealed class TransactionManager
         database.ProfileTransactionStarts++; active++;
         return new Transaction(database, () => active--);
     }
+    public Transaction StartOpenCloseTransaction() => StartTransaction();
 }
 
 public sealed class Transaction : IDisposable
@@ -111,6 +114,7 @@ public sealed class Transaction : IDisposable
         if (id.Slot.OpenFailure != null) throw id.Slot.OpenFailure;
         return id.Slot.Value;
     }
+    public DBObject GetObject(ObjectId id, OpenMode mode, bool openErased) => GetObject(id, mode);
     public void Commit() { if (ended) throw new ObjectDisposedException(nameof(Transaction)); database.ProfileTransactionCommits++; }
     public void Abort() => throw new NotSupportedException("Read-only fixture.");
     public void AddNewlyCreatedDBObject(DBObject value, bool add) => throw new NotSupportedException("Read-only fixture.");

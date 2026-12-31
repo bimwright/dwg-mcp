@@ -8,7 +8,14 @@ namespace Autodesk.AutoCAD.ApplicationServices
 {
     public partial class Document
     {
-        public string Name { get; set; }
+        private string name;
+        public Func<string> NameFactory;
+        public string Name
+        {
+            get => NameFactory == null ? name : NameFactory();
+            set => name = value;
+        }
+        public bool IsDisposed { get; set; }
         public bool IsReadOnly { get; set; }
         public bool IsNamedDrawing { get; set; }
         public object AcadDocument { get; set; }
@@ -63,8 +70,21 @@ namespace Autodesk.AutoCAD.DatabaseServices
 {
     public partial class Database
     {
-        public string Filename { get; set; }
-        public string FingerprintGuid { get; set; }
+        private string filename;
+        private string fingerprintGuid;
+        public Func<string> FilenameFactory;
+        public Func<string> FingerprintGuidFactory;
+        public string Filename
+        {
+            get => FilenameFactory == null ? filename : FilenameFactory();
+            set => filename = value;
+        }
+        public string FingerprintGuid
+        {
+            get => FingerprintGuidFactory == null ? fingerprintGuid : FingerprintGuidFactory();
+            set => fingerprintGuid = value;
+        }
+        public bool IsDisposed { get; set; }
     }
 
     public class HostApplicationServices

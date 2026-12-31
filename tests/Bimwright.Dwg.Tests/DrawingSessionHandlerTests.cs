@@ -304,11 +304,43 @@ public class DrawingSessionContractTests
     [InlineData(@"C:relative.dwg")]
     [InlineData(@"\root-relative.dwg")]
     [InlineData("https://example.test/model.dwg")]
+    [InlineData("x://host/a.dwg")]
+    [InlineData("X://host/model.dwg")]
+    [InlineData(@"C:\Models\a<b.dwg")]
+    [InlineData(@"C:\Models\a>b.dwg")]
+    [InlineData("C:\\Models\\a\"b.dwg")]
+    [InlineData(@"C:\Models\a|b.dwg")]
+    [InlineData(@"C:\Models\a?b.dwg")]
+    [InlineData(@"C:\Models\a*b.dwg")]
+    [InlineData("C:\\Models\\a\0b.dwg")]
     [InlineData(@"C:\Models\model.dxf")]
     [InlineData(@"C:\Models\template.dwt")]
     [InlineData(@"\\?\C:\Models\model.dwg")]
+    [InlineData(@"\\.\pipe\model.dwg")]
     public void Unsupported_paths_are_refused(string path)
         => Assert.Throws<ArgumentException>(() => DrawingSessionContract.NormalizeDwgPath(path));
+
+    [Theory]
+    [InlineData("x://host/a.dwg")]
+    [InlineData("X://host/model.dwg")]
+    [InlineData("https://example.test/model.dwg")]
+    [InlineData(@"C:\Models\a<b.dwg")]
+    [InlineData(@"C:\Models\a>b.dwg")]
+    [InlineData("C:\\Models\\a\"b.dwg")]
+    [InlineData(@"C:\Models\a|b.dwg")]
+    [InlineData(@"C:\Models\a?b.dwg")]
+    [InlineData(@"C:\Models\a*b.dwg")]
+    [InlineData("C:\\Models\\a\0b.dwg")]
+    [InlineData(@"\\server\share\a|b.dwg")]
+    public void IsAbsolutePath_rejects_uri_schemes_and_invalid_windows_path_characters(string path)
+        => Assert.False(DrawingSessionContract.IsAbsolutePath(path));
+
+    [Theory]
+    [InlineData(@"C:\Models\a.dwg")]
+    [InlineData("C:/Models/a.dwg")]
+    [InlineData(@"\\server\share\a.dwg")]
+    public void IsAbsolutePath_accepts_ordinary_drive_and_unc_paths(string path)
+        => Assert.True(DrawingSessionContract.IsAbsolutePath(path));
 
     [Fact]
     public void Ordinary_unc_paths_and_quoted_unicode_drive_paths_are_supported()

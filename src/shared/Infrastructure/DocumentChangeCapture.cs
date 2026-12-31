@@ -202,18 +202,22 @@ namespace Bimwright.Dwg.Plugin
 
         internal static string DrawingKey(Document doc)
         {
+            if (doc == null) return null;
             try
             {
+                if (doc.IsDisposed) return null;
+                var database = doc.Database;
+                if (database == null || database.IsDisposed) return null;
                 var path = doc.Name;
                 if (!doc.IsNamedDrawing || !DrawingSessionContract.IsAbsolutePath(path) || !File.Exists(path)
-                    || !Guid.TryParse(doc.Database.FingerprintGuid, out var fingerprint) || fingerprint == Guid.Empty) return null;
+                    || !Guid.TryParse(database.FingerprintGuid, out var fingerprint) || fingerprint == Guid.Empty) return null;
                 var normalized = Path.GetFullPath(path).ToUpperInvariant();
                 using (var hash = SHA256.Create())
                     return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes($"v1\n{normalized}\n{fingerprint:N}")))
                         .Replace("-", "").ToLowerInvariant();
             }
-            catch (System.Exception ex) when (ex is Autodesk.AutoCAD.Runtime.Exception || ex is IOException || ex is ArgumentException
-                || ex is UnauthorizedAccessException || ex is NotSupportedException)
+            catch (System.Exception ex) when (ex is ObjectDisposedException || ex is Autodesk.AutoCAD.Runtime.Exception
+                || ex is IOException || ex is ArgumentException || ex is UnauthorizedAccessException || ex is NotSupportedException)
             { return null; }
         }
     }
