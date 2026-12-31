@@ -93,7 +93,8 @@ public sealed class LogMaintenanceRetryTests : IDisposable
         WaitIdle();
         Assert.False(File.Exists(archive));
         Assert.Contains("state=completed", DiagnosticLog.MaintenanceStatus);
-        foreach (var path in Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Where(path => Path.GetFileName(path) != "dwg-mcp.log"))
+        foreach (var path in Directory.GetFiles(folder, "*", SearchOption.AllDirectories)
+            .Where(path => Path.GetFileName(path) != "dwg-mcp.log" && Path.GetFileName(path) != ".log-maintenance.stamp"))
             Assert.Equal("preserve", File.ReadAllText(path));
     }
 

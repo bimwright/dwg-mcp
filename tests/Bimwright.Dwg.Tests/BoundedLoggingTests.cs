@@ -538,6 +538,332 @@ namespace Bimwright.Dwg.Tests
             });
         }
 
+        [Fact]
+        public void CompactDiagnosticsIfOversized_returns_true_only_when_oversized_and_keep_all_is_off()
+        {
+            var previousKeepAll = LogRetentionPolicy.KeepAllOverride;
+            try
+            {
+                InRoot(root =>
+                {
+                    Directory.CreateDirectory(root);
+                    var path = Path.Combine(root, "debug.log");
+                    const long budget = 64 * 1024;
+
+                    LogRetentionPolicy.KeepAllOverride = false;
+                    Assert.False(BoundedLogFile.CompactDiagnosticsIfOversized(path, budget));
+
+                    File.WriteAllText(path, "small line\n");
+                    Assert.False(BoundedLogFile.CompactDiagnosticsIfOversized(path, budget));
+
+                    WriteNumberedLog(path, 100 * 1024);
+                    var oversizedLength = new FileInfo(path).Length;
+                    Assert.True(oversizedLength > budget);
+
+                    LogRetentionPolicy.KeepAllOverride = true;
+                    Assert.False(BoundedLogFile.CompactDiagnosticsIfOversized(path, budget));
+                    Assert.Equal(oversizedLength, new FileInfo(path).Length);
+
+                    LogRetentionPolicy.KeepAllOverride = false;
+                    Assert.True(BoundedLogFile.CompactDiagnosticsIfOversized(path, budget));
+                    Assert.InRange(new FileInfo(path).Length, 1, budget);
+                    Assert.False(BoundedLogFile.CompactDiagnosticsIfOversized(path, budget));
+                });
+            }
+            finally { LogRetentionPolicy.KeepAllOverride = previousKeepAll; }
+        }
+
+        [Fact]
+        public void MaintainGroupChanged_reports_true_only_on_rotation_or_prune()
+        {
+            InRoot(root =>
+            {
+                Assert.False(BoundedLogFile.MaintainGroupChanged(root, "journal"));
+
+                Directory.CreateDirectory(root);
+                var active = Path.Combine(root, "journal.jsonl");
+                File.WriteAllText(active, "recent\n");
+                Assert.False(BoundedLogFile.MaintainGroupChanged(root, "journal"));
+
+                SetSize(active, BoundedLogFile.RecordFileBytes + 1);
+                Assert.True(BoundedLogFile.MaintainGroupChanged(root, "journal"));
+                Assert.False(BoundedLogFile.MaintainGroupChanged(root, "journal"));
+
+                var expired = Path.Combine(root, "journal-20200101-000000.jsonl");
+                File.WriteAllText(expired, "expired\n");
+                File.SetLastWriteTimeUtc(expired, DateTime.UtcNow.AddDays(-40));
+                Assert.True(BoundedLogFile.MaintainGroupChanged(root, "journal"));
+                Assert.False(File.Exists(expired));
+                Assert.False(BoundedLogFile.MaintainGroupChanged(root, "journal"));
+            });
+        }
+
+        [Fact]
+        public void Already_compacted_debug_log_produces_no_repeated_retained_tail_and_tags_role()
+        {
+            InMaintenanceClock((root, setNow) =>
+            {
+                var now = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+                setNow(now);
+                var current = Path.Combine(root, "Bimwright", "dwg-mcp");
+                var logPath = Path.Combine(current, "dwg-mcp.log");
+                var legacyDir = Path.Combine(root, "Bimwright", "Dwg");
+                Directory.CreateDirectory(legacyDir);
+                var boundedLegacy = Path.Combine(legacyDir, "debug.log");
+                File.WriteAllText(boundedLegacy, "already small line\n");
+
+                // 1. Clean no-op startup with already-bounded legacy file stays quiet and stamps cooldown.
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+                Assert.False(File.Exists(logPath));
+                Assert.True(File.Exists(Path.Combine(current, ".log-maintenance.stamp")));
+
+                // 2. Oversized legacy file after cooldown expires compacts ONCE and emits Retained tail ONCE with role.
+                now = now.AddHours(7);
+                setNow(now);
+                WriteNumberedLog(boundedLegacy, 100 * 1024);
+                File.AppendAllText(boundedLegacy, "final-marker\n");
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+                Assert.InRange(new FileInfo(boundedLegacy).Length, 1, 64 * 1024);
+                var firstLines = File.ReadAllLines(logPath);
+                var retained = Assert.Single(firstLines, l => l.Contains("Retained tail from debug.log"));
+                Assert.Contains("autocad=server [LegacyDiagnostics]", retained);
+                Assert.Contains("final-marker", retained);
+
+                // 3. Repeated startups after another 7 hours against <=64 KiB debug.log emit ZERO new lines.
+                now = now.AddHours(7);
+                setNow(now);
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+                Assert.Equal(firstLines.Length, File.ReadAllLines(logPath).Length);
+            });
+        }
+
+        [Fact]
+        public void Maintenance_stamp_enforces_cooldown_and_invalidates_immediately_when_keep_all_turns_off()
+        {
+            InMaintenanceClock((root, setNow) =>
+            {
+                var now = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+                setNow(now);
+                var current = Path.Combine(root, "Bimwright", "dwg-mcp");
+                Directory.CreateDirectory(current);
+
+                // 1. Startup with KeepAll=true stamps cooldown with keep_all=1.
+                LogRetentionPolicy.KeepAllOverride = true;
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+
+                // 2. Turning KeepAll OFF invalidates cooldown immediately and prunes without waiting 6h.
+                var firstExpired = Path.Combine(current, "journal-20200101-000000.jsonl");
+                File.WriteAllText(firstExpired, "expired-1\n");
+                File.SetLastWriteTimeUtc(firstExpired, DateTime.UtcNow.AddDays(-40));
+                LogRetentionPolicy.KeepAllOverride = false;
+                now = now.AddMinutes(5);
+                setNow(now);
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+                Assert.False(File.Exists(firstExpired));
+                Assert.Contains("state=completed", DiagnosticLog.MaintenanceStatus);
+
+                // 3. Another startup within 6h while KeepAll stays off skips re-scan via cooldown.
+                var secondExpired = Path.Combine(current, "journal-20200102-000000.jsonl");
+                File.WriteAllText(secondExpired, "expired-2\n");
+                File.SetLastWriteTimeUtc(secondExpired, DateTime.UtcNow.AddDays(-40));
+                now = now.AddMinutes(10);
+                setNow(now);
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+                Assert.True(File.Exists(secondExpired));
+                Assert.Contains("state=skipped", DiagnosticLog.MaintenanceStatus);
+                Assert.Contains("reason=cooldown", DiagnosticLog.MaintenanceStatus);
+
+                // 4. After 6 hours pass, maintenance runs again and prunes the archive.
+                now = now.AddHours(6);
+                setNow(now);
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+                Assert.False(File.Exists(secondExpired));
+                Assert.Contains("state=completed", DiagnosticLog.MaintenanceStatus);
+            });
+        }
+
+        [Fact]
+        public void Failed_maintenance_never_stamps_cooldown_and_tags_role_on_log_maintenance()
+        {
+            if (!OperatingSystem.IsWindows()) return;
+
+            InMaintenanceClock((root, setNow) =>
+            {
+                var now = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+                setNow(now);
+                var current = Path.Combine(root, "Bimwright", "dwg-mcp");
+                var logPath = Path.Combine(current, "dwg-mcp.log");
+                var stampPath = Path.Combine(current, ".log-maintenance.stamp");
+                Directory.CreateDirectory(current);
+                var debug = Path.Combine(current, "debug.log");
+                WriteNumberedLog(debug, 100 * 1024);
+                File.SetAttributes(debug, FileAttributes.ReadOnly);
+                try
+                {
+                    DiagnosticLog.MaintainLegacyLogs("2026");
+                    WaitMaintenanceIdle();
+                    Assert.Contains("state=failed attempt=1/3", DiagnosticLog.MaintenanceStatus);
+                    Assert.Contains("reason=access_denied", DiagnosticLog.MaintenanceStatus);
+                    Assert.False(File.Exists(stampPath));
+                    var failLine = Assert.Single(File.ReadAllLines(logPath), l => l.Contains("[LogMaintenance]"));
+                    Assert.Contains("autocad=2026 [LogMaintenance]", failLine);
+                }
+                finally { File.SetAttributes(debug, FileAttributes.Normal); }
+
+                // Re-running immediately at the exact same timestamp executes without waiting for cooldown.
+                DiagnosticLog.MaintainLegacyLogs("2026");
+                WaitMaintenanceIdle();
+                Assert.Contains("state=completed attempt=1/3", DiagnosticLog.MaintenanceStatus);
+                Assert.InRange(new FileInfo(debug).Length, 1, 64 * 1024);
+                Assert.True(File.Exists(stampPath));
+            });
+        }
+
+        [Fact]
+        public void Held_maintenance_lock_skips_attempt_one_without_blocking_or_leaking_pending_count()
+        {
+            InMaintenanceClock((root, setNow) =>
+            {
+                var now = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+                setNow(now);
+                LogRetentionPolicy.KeepAllOverride = true;
+                var current = Path.Combine(root, "Bimwright", "dwg-mcp");
+                var logPath = Path.Combine(current, "dwg-mcp.log");
+                var stampPath = Path.Combine(current, ".log-maintenance.stamp");
+                Directory.CreateDirectory(current);
+
+                var lockPath = Path.Combine(current, ".log-maintenance.lock");
+                using (var held = new Mutex(false, BoundedLogFile.MutexName(lockPath)))
+                {
+                    Assert.True(held.WaitOne(TimeSpan.FromSeconds(2)));
+                    try
+                    {
+                        var sw = Stopwatch.StartNew();
+                        DiagnosticLog.MaintainLegacyLogs("server");
+                        WaitMaintenanceIdle();
+                        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2));
+                        Assert.Equal(0, DiagnosticLog.PendingMaintenance);
+                        Assert.Contains("state=skipped", DiagnosticLog.MaintenanceStatus);
+                        Assert.Contains("reason=in_progress", DiagnosticLog.MaintenanceStatus);
+                        Assert.False(File.Exists(logPath));
+                        Assert.False(File.Exists(stampPath));
+                    }
+                    finally { held.ReleaseMutex(); }
+                }
+
+                // Once released, the next startup runs normally and emits the notice.
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+                Assert.Equal(0, DiagnosticLog.PendingMaintenance);
+                Assert.True(File.Exists(stampPath));
+                var lines = File.ReadAllLines(logPath);
+                Assert.Single(lines);
+                Assert.Contains("autocad=server [LogRetention]", lines[0]);
+            });
+        }
+
+        [Fact]
+        public void Keep_all_notice_deduplicates_per_role_over_cooldown_and_reemits_when_log_is_absent()
+        {
+            InMaintenanceClock((root, setNow) =>
+            {
+                var now = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+                setNow(now);
+                LogRetentionPolicy.KeepAllOverride = true;
+                var current = Path.Combine(root, "Bimwright", "dwg-mcp");
+                var logPath = Path.Combine(current, "dwg-mcp.log");
+                Directory.CreateDirectory(current);
+
+                // 1. First server startup logs [LogRetention] once with role=server.
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+                var lines1 = File.ReadAllLines(logPath);
+                Assert.Single(lines1);
+                Assert.Contains("autocad=server [LogRetention]", lines1[0]);
+
+                // 2. Second server startup within 6h cooldown emits ZERO lines.
+                now = now.AddMinutes(10);
+                setNow(now);
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+                Assert.Single(File.ReadAllLines(logPath));
+
+                // 3. Different role ("2026") within 6h gets its own single [LogRetention] notice.
+                now = now.AddMinutes(5);
+                setNow(now);
+                DiagnosticLog.MaintainLegacyLogs("2026");
+                WaitMaintenanceIdle();
+                var lines3 = File.ReadAllLines(logPath);
+                Assert.Equal(2, lines3.Length);
+                Assert.Contains("autocad=2026 [LogRetention]", lines3[1]);
+
+                // 4. Repeat for "2026" within 6h emits ZERO lines.
+                now = now.AddMinutes(5);
+                setNow(now);
+                DiagnosticLog.MaintainLegacyLogs("2026");
+                WaitMaintenanceIdle();
+                Assert.Equal(2, File.ReadAllLines(logPath).Length);
+
+                // 5. If dwg-mcp.log is absent (fresh folder or just rotated) during cooldown, notice emits immediately.
+                File.Delete(logPath);
+                now = now.AddMinutes(5);
+                setNow(now);
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+                var lines5 = File.ReadAllLines(logPath);
+                Assert.Single(lines5);
+                Assert.Contains("autocad=server [LogRetention]", lines5[0]);
+
+                // 6. Past the 6h cooldown window, "server" emits [LogRetention] again.
+                now = now.AddHours(7);
+                setNow(now);
+                DiagnosticLog.MaintainLegacyLogs("server");
+                WaitMaintenanceIdle();
+                var lines6 = File.ReadAllLines(logPath);
+                Assert.Equal(2, lines6.Length);
+                Assert.Contains("autocad=server [LogRetention]", lines6[1]);
+            });
+        }
+
+        private static void WaitMaintenanceIdle()
+        {
+            Assert.True(DiagnosticLog.Flush(10000));
+            Assert.True(SpinWait.SpinUntil(() => DiagnosticLog.PendingMaintenance == 0, 10000), DiagnosticLog.MaintenanceStatus);
+            Assert.True(DiagnosticLog.Flush(10000));
+        }
+
+        private static void InMaintenanceClock(Action<string, Action<DateTime>> test)
+        {
+            var previousRoot = DiagnosticLog.LocalAppDataOverride;
+            var previousNow = DiagnosticLog.MaintenanceUtcNow;
+            var previousCooldown = DiagnosticLog.MaintenanceCooldown;
+            var previousKeepAll = LogRetentionPolicy.KeepAllOverride;
+            var currentNow = DateTime.UtcNow;
+            InRoot(root =>
+            {
+                WaitMaintenanceIdle();
+                DiagnosticLog.LocalAppDataOverride = root;
+                DiagnosticLog.MaintenanceUtcNow = () => currentNow;
+                DiagnosticLog.MaintenanceCooldown = TimeSpan.FromHours(6);
+                try { test(root, utc => currentNow = utc); }
+                finally
+                {
+                    WaitMaintenanceIdle();
+                    LogRetentionPolicy.KeepAllOverride = previousKeepAll;
+                    DiagnosticLog.MaintenanceCooldown = previousCooldown;
+                    DiagnosticLog.MaintenanceUtcNow = previousNow;
+                    DiagnosticLog.LocalAppDataOverride = previousRoot;
+                }
+            });
+        }
+
         private static string WriteNumberedLog(string path, int minimumBytes)
         {
             var builder = new StringBuilder(minimumBytes + 256);

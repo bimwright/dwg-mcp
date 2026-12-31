@@ -25,7 +25,7 @@ namespace Bimwright.Dwg.Server
             }
             ValidateTarget(config.Target);
             ServerState.Config = config;
-            Bimwright.Dwg.Plugin.DiagnosticLog.MaintainLegacyLogs();
+            Bimwright.Dwg.Plugin.DiagnosticLog.MaintainLegacyLogs("server");
             Bimwright.Dwg.Plugin.OutputArtifactStore.MaintainInBackground();
             WarnIfUnwiredOptions(config);
             var enabled = ToolsetFilter.Resolve(config);
