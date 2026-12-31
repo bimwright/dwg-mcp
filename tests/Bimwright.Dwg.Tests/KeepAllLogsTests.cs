@@ -127,7 +127,7 @@ namespace Bimwright.Dwg.Tests
                 Assert.Equal(backupText, File.ReadAllText(diagnostics + ".1"));
                 var lines = File.ReadAllLines(diagnostics);
                 Assert.Single(lines, line => line.Contains("[LogRetention] " + LogRetentionPolicy.EnvironmentVariable + " is on"));
-                Assert.Contains(lines, line => line.Contains("Retained tail from debug.log"));
+                Assert.DoesNotContain(lines, line => line.Contains("Retained tail from debug.log"));
             }));
         }
 

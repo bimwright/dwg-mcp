@@ -83,20 +83,26 @@ namespace Bimwright.Dwg.Plugin
         }
 
         /// <summary>Apply retention on startup even when an opt-in logger is currently disabled.</summary>
-        public static void MaintainGroup(string directory, string group)
+        public static void MaintainGroup(string directory, string group) => MaintainGroupChanged(directory, group);
+
+        internal static bool MaintainGroupChanged(string directory, string group)
         {
             directory = Path.GetFullPath(directory);
-            if (!Directory.Exists(directory)) return;
+            if (!Directory.Exists(directory)) return false;
             var utc = DateTime.UtcNow;
             var active = Path.Combine(directory, group + ".jsonl");
             var lockPath = active;
-            WithLock(lockPath, () =>
+            return WithLock(lockPath, () =>
             {
                 RefuseLink(active);
+                var rotated = false;
                 if (File.Exists(active) && (new FileInfo(active).Length > RecordFileBytes || File.GetLastWriteTimeUtc(active) < utc.AddDays(-RecordRetentionDays)))
+                {
                     Rotate(active, utc);
-                Prune(directory, group, active, RecordGroupBytes, utc.AddDays(-RecordRetentionDays));
-                return true;
+                    rotated = true;
+                }
+                var deleted = Prune(directory, group, active, RecordGroupBytes, utc.AddDays(-RecordRetentionDays));
+                return rotated || deleted > 0;
             }, 250);
         }
 
@@ -110,11 +116,12 @@ namespace Bimwright.Dwg.Plugin
                 .OrderBy(p => File.GetLastWriteTimeUtc(p)).ThenBy(p => p, StringComparer.Ordinal).ToArray();
         }
 
-        private static void Prune(string directory, string group, string active, long budget, DateTime cutoff)
+        private static int Prune(string directory, string group, string active, long budget, DateTime cutoff)
         {
-            if (LogRetentionPolicy.KeepAll) return; // Keep every archive; no budget refusal either.
+            if (LogRetentionPolicy.KeepAll) return 0; // Keep every archive; no budget refusal either.
             var files = Files(directory, group);
             long total = files.Sum(p => new FileInfo(p).Length);
+            var deleted = 0;
             foreach (var file in files)
             {
                 if (string.Equals(file, active, StringComparison.OrdinalIgnoreCase)) continue;
@@ -126,8 +133,10 @@ namespace Bimwright.Dwg.Plugin
                 // A locked archive prevents the new append; it never permits unbounded growth.
                 File.Delete(file);
                 total -= length;
+                deleted++;
             }
             if (total > budget) throw new IOException("Log group budget is unavailable.");
+            return deleted;
         }
 
         public static void RefuseLink(string path)
@@ -183,11 +192,13 @@ namespace Bimwright.Dwg.Plugin
         }
 
         /// <summary>Keep a recent UTF-8 tail of a known diagnostics file without copying its full size.</summary>
-        public static void CompactDiagnostics(string path, long budget)
+        public static void CompactDiagnostics(string path, long budget) => CompactDiagnosticsIfOversized(path, budget);
+
+        internal static bool CompactDiagnosticsIfOversized(string path, long budget)
         {
             RefuseLink(path);
-            if (LogRetentionPolicy.KeepAll) return; // Never trim a log tail while keep-all is on.
-            if (!File.Exists(path) || new FileInfo(path).Length <= budget) return;
+            if (LogRetentionPolicy.KeepAll) return false; // Never trim a log tail while keep-all is on.
+            if (!File.Exists(path) || new FileInfo(path).Length <= budget) return false;
             var temporary = path + ".compact-" + Guid.NewGuid().ToString("N");
             try
             {
@@ -206,7 +217,7 @@ namespace Bimwright.Dwg.Plugin
                     {
                         if (File.Exists(path)) File.Replace(temporary, path, null);
                         else File.Move(temporary, path);
-                        break;
+                        return true;
                     }
                     catch (IOException) when (attempt < 5) { Thread.Sleep(attempt * 10); }
                     catch (UnauthorizedAccessException) when (attempt < 5) { Thread.Sleep(attempt * 10); }

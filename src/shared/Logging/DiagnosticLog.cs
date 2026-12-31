@@ -16,10 +16,16 @@ namespace Bimwright.Dwg.Plugin
         private sealed class Repeat { public Entry Entry; public int Count; public long Started; }
         private sealed class Maintenance
         {
-            public string Root, FailureReason;
+            public string Root, Year, FailureReason;
             public List<Action> Pending;
             public int Attempt, Failed;
             public long Due;
+        }
+        private sealed class MaintenanceStamp
+        {
+            public DateTime? MaintenanceUtc;
+            public bool KeepAll;
+            public readonly Dictionary<string, DateTime> RoleNoticesUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         }
         public const int QueueCapacity = 256;
         public const int RepeatCapacity = 64;
@@ -37,6 +43,11 @@ namespace Bimwright.Dwg.Plugin
         /// <summary>Worker-scheduled roots. Flush first to consume already queued startup requests.</summary>
         public static int PendingMaintenance => Volatile.Read(ref _pendingMaintenance);
         internal static string LocalAppDataOverride { get; set; }
+        internal static TimeSpan MaintenanceCooldown { get; set; } = TimeSpan.FromHours(6);
+        internal static Func<DateTime> MaintenanceUtcNow { get; set; } = () => DateTime.UtcNow;
+        private const string MaintenanceStampFileName = ".log-maintenance.stamp";
+        private const string MaintenanceLockFileName = ".log-maintenance.lock";
+        private const int MaxStoredRoleNotices = 16;
         public static long Dropped => Interlocked.Read(ref _dropped);
         public const long FileBytes = 10L * 1024 * 1024;
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
@@ -90,16 +101,25 @@ namespace Bimwright.Dwg.Plugin
             return signal.Task.Wait(milliseconds);
         }
 
-        public static void MaintainLegacyLogs()
+        public static void MaintainLegacyLogs(string year = null)
         {
             try
             {
                 var root = Path.GetFullPath(Path.Combine(LocalAppDataOverride ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Bimwright", "dwg-mcp"));
-                if (!Queue.TryAdd(new Entry { Cleanup = true, Root = root })) Interlocked.Increment(ref _dropped);
-                if (LogRetentionPolicy.KeepAll)
-                    Write("LogRetention", LogRetentionPolicy.EnvironmentVariable + " is on: automatic deletion of logs, journals and reports is skipped.");
+                if (!Queue.TryAdd(new Entry { Cleanup = true, Root = root, Year = NormalizeRole(year) })) Interlocked.Increment(ref _dropped);
             }
             catch { Interlocked.Increment(ref _dropped); }
+        }
+
+        private static string NormalizeRole(string year)
+        {
+            if (string.IsNullOrWhiteSpace(year)) return "unknown";
+            var trimmed = year.Trim();
+            if (trimmed.Length > 32) trimmed = trimmed.Substring(0, 32);
+            foreach (var c in trimmed)
+                if (!(char.IsLetterOrDigit(c) && c <= 127) && c != '-' && c != '_')
+                    return "unknown";
+            return trimmed;
         }
 
         private static void Run()
@@ -123,7 +143,8 @@ namespace Bimwright.Dwg.Plugin
                         { Interlocked.Increment(ref _dropped); Volatile.Write(ref _maintenanceStatus, "state=refused reason=maintenance_queue_full"); }
                         else
                         {
-                            maintenance.Add(entry.Root, new Maintenance { Root = entry.Root, Pending = CleanupOperations(entry.Root), Due = Stopwatch.GetTimestamp() });
+                            var role = string.IsNullOrEmpty(entry.Year) ? "unknown" : entry.Year;
+                            maintenance.Add(entry.Root, new Maintenance { Root = entry.Root, Year = role, Pending = CleanupOperations(entry.Root, role), Due = Stopwatch.GetTimestamp() });
                             Interlocked.Increment(ref _pendingMaintenance);
                         }
                     }
@@ -156,7 +177,7 @@ namespace Bimwright.Dwg.Plugin
                 Append(repeat.Entry, Safe(repeat.Entry.Message, MaxMessageCharacters - 32) + " [repeated=" + repeat.Count + "]");
         }
 
-        private static void Append(Entry entry, string message, bool throwOnError = false)
+        private static bool Append(Entry entry, string message, bool throwOnError = false)
         {
             try
             {
@@ -188,11 +209,13 @@ namespace Bimwright.Dwg.Plugin
                     using (var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read)) stream.Write(bytes, 0, bytes.Length);
                     return true;
                 }, 250);
+                return true;
             }
             catch
             {
                 if (throwOnError) throw;
                 Interlocked.Increment(ref _dropped); // No recursive log/fallback file.
+                return false;
             }
         }
 
@@ -202,6 +225,72 @@ namespace Bimwright.Dwg.Plugin
             foreach (var candidate in maintenance.Values)
                 if (candidate.Due <= Stopwatch.GetTimestamp() && (work == null || candidate.Due < work.Due)) work = candidate;
             if (work == null) return;
+            // Single-flight cross-process gate: short-lived server spawns never pile up on log mutexes.
+            // Attempt 1 is non-blocking (another process is already maintaining); retries wait briefly.
+            var lockPath = Path.Combine(work.Root, MaintenanceLockFileName);
+            using (var gate = new Mutex(false, BoundedLogFile.MutexName(lockPath)))
+            {
+                var acquired = false;
+                try
+                {
+                    try { acquired = gate.WaitOne(work.Attempt == 0 ? 0 : 250); }
+                    catch (AbandonedMutexException) { acquired = true; }
+                    if (!acquired && work.Attempt == 0)
+                    {
+                        work.Pending.Clear();
+                        SetMaintenanceStatus(work, "skipped", "in_progress");
+                        maintenance.Remove(work.Root);
+                        Interlocked.Decrement(ref _pendingMaintenance);
+                        return;
+                    }
+                    RunDueMaintenanceLocked(maintenance, work);
+                }
+                finally { if (acquired) gate.ReleaseMutex(); }
+            }
+        }
+
+        private static void RunDueMaintenanceLocked(Dictionary<string, Maintenance> maintenance, Maintenance work)
+        {
+            var nowUtc = MaintenanceUtcNow();
+            var keepAll = LogRetentionPolicy.KeepAll;
+            var stampPath = Path.Combine(work.Root, MaintenanceStampFileName);
+            var logPath = Path.Combine(work.Root, "dwg-mcp.log");
+            MaintenanceStamp stamp = null;
+            var stampDirty = false;
+
+            if (work.Attempt == 0)
+            {
+                stamp = ReadMaintenanceStamp(stampPath);
+                if (keepAll)
+                {
+                    var noticeDue = !File.Exists(logPath)
+                        || !stamp.RoleNoticesUtc.TryGetValue(work.Year, out var lastNotice)
+                        || nowUtc < lastNotice
+                        || (nowUtc - lastNotice) >= MaintenanceCooldown;
+                    if (noticeDue
+                        && Append(new Entry { Component = "LogRetention", Year = work.Year, Root = work.Root },
+                            LogRetentionPolicy.EnvironmentVariable + " is on: automatic deletion of logs, journals and reports is skipped."))
+                    {
+                        stamp.RoleNoticesUtc[work.Year] = nowUtc;
+                        stampDirty = true;
+                    }
+                }
+                // Time-bounded cross-process cooldown; turning KeepAll off invalidates it immediately.
+                var cooldownActive = stamp.MaintenanceUtc.HasValue
+                    && nowUtc >= stamp.MaintenanceUtc.Value
+                    && (nowUtc - stamp.MaintenanceUtc.Value) < MaintenanceCooldown
+                    && !(stamp.KeepAll && !keepAll);
+                if (cooldownActive)
+                {
+                    if (stampDirty) TryWriteMaintenanceStamp(stampPath, stamp);
+                    work.Pending.Clear();
+                    SetMaintenanceStatus(work, "skipped", "cooldown");
+                    maintenance.Remove(work.Root);
+                    Interlocked.Decrement(ref _pendingMaintenance);
+                    return;
+                }
+            }
+
             work.Attempt++;
             SetMaintenanceStatus(work, "running", "none");
             var retry = new List<Action>();
@@ -219,6 +308,14 @@ namespace Bimwright.Dwg.Plugin
                 }
             }
             work.Pending = retry;
+            if (retry.Count == 0 && work.Failed == 0)
+            {
+                stamp = stamp ?? ReadMaintenanceStamp(stampPath);
+                stamp.MaintenanceUtc = nowUtc;
+                stamp.KeepAll = keepAll;
+                stampDirty = true;
+            }
+            if (stampDirty) TryWriteMaintenanceStamp(stampPath, stamp);
             if (retry.Count > 0)
             {
                 work.Due = Stopwatch.GetTimestamp() + Stopwatch.Frequency * MaintenanceRetryDelayMilliseconds / 1000;
@@ -230,6 +327,65 @@ namespace Bimwright.Dwg.Plugin
                 maintenance.Remove(work.Root);
                 Interlocked.Decrement(ref _pendingMaintenance);
             }
+        }
+
+        private static MaintenanceStamp ReadMaintenanceStamp(string path)
+        {
+            var stamp = new MaintenanceStamp();
+            try
+            {
+                BoundedLogFile.RefuseLink(path);
+                if (!File.Exists(path)) return stamp;
+                foreach (var rawLine in File.ReadAllLines(path, Utf8))
+                {
+                    var eq = rawLine.IndexOf('=');
+                    if (eq <= 0) continue;
+                    var key = rawLine.Substring(0, eq).Trim();
+                    var val = rawLine.Substring(eq + 1).Trim();
+                    if (key == "maintenance_utc" && DateTime.TryParse(val, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.RoundtripKind, out var maintUtc))
+                        stamp.MaintenanceUtc = maintUtc.ToUniversalTime();
+                    else if (key == "keep_all")
+                        stamp.KeepAll = val == "1";
+                    else if (key.StartsWith("notice.", StringComparison.Ordinal) && stamp.RoleNoticesUtc.Count < MaxStoredRoleNotices
+                        && DateTime.TryParse(val, System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.RoundtripKind, out var noticeUtc))
+                    {
+                        var role = NormalizeRole(key.Substring(7));
+                        stamp.RoleNoticesUtc[role] = noticeUtc.ToUniversalTime();
+                    }
+                }
+            }
+            catch { /* A corrupt or unreadable stamp simply triggers a normal maintenance pass. */ }
+            return stamp;
+        }
+
+        private static void TryWriteMaintenanceStamp(string path, MaintenanceStamp stamp)
+        {
+            string temporary = null;
+            try
+            {
+                BoundedLogFile.RefuseLink(path);
+                var directory = Path.GetDirectoryName(path);
+                Directory.CreateDirectory(directory);
+                var sb = new StringBuilder();
+                if (stamp.MaintenanceUtc.HasValue)
+                    sb.Append("maintenance_utc=").Append(stamp.MaintenanceUtc.Value.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+                sb.Append("keep_all=").Append(stamp.KeepAll ? "1" : "0").Append('\n');
+                var count = 0;
+                foreach (var pair in stamp.RoleNoticesUtc)
+                {
+                    if (count++ >= MaxStoredRoleNotices) break;
+                    sb.Append("notice.").Append(NormalizeRole(pair.Key)).Append('=')
+                        .Append(pair.Value.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+                }
+                temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
+                File.WriteAllText(temporary, sb.ToString(), Utf8);
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+            }
+            catch { /* Best-effort cooldown metadata must never fail startup or drop logs. */ }
+            finally { if (temporary != null && File.Exists(temporary)) { try { File.Delete(temporary); } catch { } } }
         }
 
         internal static bool IsTransientMaintenanceFailure(Exception error)
@@ -256,10 +412,10 @@ namespace Bimwright.Dwg.Plugin
                 + " blocked_reason=" + (work.FailureReason ?? "none");
             Volatile.Write(ref _maintenanceStatus, status);
             if (state == "retry_pending" || state == "failed" || state == "completed" && work.Attempt > 1)
-                Append(new Entry { Root = work.Root, Component = "LogMaintenance", Year = "unknown" }, status);
+                Append(new Entry { Root = work.Root, Component = "LogMaintenance", Year = work.Year }, status);
         }
 
-        private static List<Action> CleanupOperations(string current)
+        private static List<Action> CleanupOperations(string current, string year)
         {
             var operations = new List<Action>();
             var local = Path.GetDirectoryName(Path.GetDirectoryName(current));
@@ -270,8 +426,8 @@ namespace Bimwright.Dwg.Plugin
             {
                 BoundedLogFile.WithLock(diagnostics, () =>
                 {
-                    BoundedLogFile.CompactDiagnostics(diagnostics, FileBytes);
-                    BoundedLogFile.CompactDiagnostics(diagnostics + ".1", FileBytes);
+                    BoundedLogFile.CompactDiagnosticsIfOversized(diagnostics, FileBytes);
+                    BoundedLogFile.CompactDiagnosticsIfOversized(diagnostics + ".1", FileBytes);
                     return true;
                 }, 250);
             });
@@ -279,14 +435,17 @@ namespace Bimwright.Dwg.Plugin
                 foreach (var name in new[] { "debug.log" })
                 {
                     var old = Path.Combine(root, name);
+                    var compacted = false;
                     operations.Add(() =>
                     {
+                        if (LogRetentionPolicy.KeepAll) return;
                         if (!File.Exists(old)) return;
                         BoundedLogFile.WithLock(old, () =>
                         {
-                            BoundedLogFile.CompactDiagnostics(old, 64 * 1024);
+                            if (!compacted) compacted = BoundedLogFile.CompactDiagnosticsIfOversized(old, 64 * 1024);
+                            if (!compacted) return true;
                             var tail = string.Join(" | ", BoundedLogFile.ReadTail(old, 8));
-                            var entry = new Entry { Component = "LegacyDiagnostics", Year = "unknown", Root = current };
+                            var entry = new Entry { Component = "LegacyDiagnostics", Year = year, Root = current };
                             Append(entry, "Retained tail from " + Path.GetFileName(old) + ": " + SecretMasker.Mask(tail), throwOnError: true);
                             // Preserve the bounded original tail as recovery data; do not delete an active legacy writer's file.
                             return true;
@@ -296,7 +455,7 @@ namespace Bimwright.Dwg.Plugin
             foreach (var root in roots)
             {
                 foreach (var group in new[] { "dwg-mcp-calls", "journal" })
-                    operations.Add(() => BoundedLogFile.MaintainGroup(root, group));
+                    operations.Add(() => BoundedLogFile.MaintainGroupChanged(root, group));
             }
             return operations;
         }

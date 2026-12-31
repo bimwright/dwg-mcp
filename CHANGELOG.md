@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix startup diagnostic log maintenance and retention noise: `DiagnosticLog.MaintainLegacyLogs` now coordinates across processes with a non-blocking single-flight lock and a 6-hour `.log-maintenance.stamp` cooldown (immediately invalidated if `BIMWRIGHT_KEEP_ALL_LOGS` turns off, and never stamped on failed or retrying passes), stops repeatedly dumping `Retained tail from debug.log` for already-compacted (`<= 64 KiB`) legacy logs or while `BIMWRIGHT_KEEP_ALL_LOGS` is on, tags maintenance and retention entries with the process role (`server` or AutoCAD year), and deduplicates `BIMWRIGHT_KEEP_ALL_LOGS` notices per role over the cooldown window (still logging immediately into a new or rotated `dwg-mcp.log`).
+
 ## 2.6.2 - 2026-12-28
 
 Privacy documentation and unified update-check opt-out, Russian UI localization (#62), zero-shader own-thread compact activity toast and quieter update card, per-year installer selection, culture-invariant number handling, and fixes for Paper Space capture, AutoCAD 2024 associative bookkeeping, and `dwg_send_code` cancellation reporting (#58).

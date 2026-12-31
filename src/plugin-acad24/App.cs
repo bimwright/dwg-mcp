@@ -55,7 +55,7 @@ namespace Bimwright.Dwg.Plugin
         public void Initialize()
         {
             L.Initialize(PluginSettings.LoadUiLanguage());
-            DiagnosticLog.MaintainLegacyLogs();
+            DiagnosticLog.MaintainLegacyLogs(PluginTarget.AutoCadYear);
             OutputArtifactStore.MaintainInBackground();
             Reports.Acad.ReportsModule.CleanupInBackground();
             LoadStartupPreference();
