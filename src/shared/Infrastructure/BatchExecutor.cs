@@ -50,14 +50,38 @@ namespace Bimwright.Dwg.Plugin
                 return RunSteps(commands, execute, atomic: false, continueOnError: continueOnError, out _);
 
             var unsupported = new List<string>();
+            var hasExternalBlockImport = false;
             foreach (var item in commands)
             {
-                var cmd = item?["cmd"]?.Value<string>();
-                if (!BatchContract.SupportsAtomic(cmd) && !unsupported.Contains(cmd)) unsupported.Add(cmd);
+                var cmd = item?["cmd"]?.Value<string>()?.Trim();
+                var itemParams = item?["params"];
+                if (!BatchContract.SupportsAtomic(cmd, itemParams))
+                {
+                    if (BatchContract.UsesExternalBlockImport(cmd, itemParams))
+                    {
+                        hasExternalBlockImport = true;
+                        const string label = "insert_block (block_path)";
+                        if (!unsupported.Contains(label)) unsupported.Add(label);
+                    }
+                    else if (!unsupported.Contains(cmd))
+                    {
+                        unsupported.Add(cmd);
+                    }
+                }
             }
             if (unsupported.Count > 0)
+            {
+                if (hasExternalBlockImport && unsupported.Count == 1)
+                    return CommandResult.Fail(
+                        "ATOMIC_UNSUPPORTED_COMMANDS: insert_block with block_path cannot run inside an atomic batch because importing an external block uses Database.Insert outside the nested transaction and cannot be guaranteed to roll back atomically. Use atomic=false or call insert_block separately. The batch was not started.");
+
+                var externalNote = hasExternalBlockImport
+                    ? " Importing an external block via insert_block block_path uses Database.Insert outside the nested transaction and cannot be guaranteed to roll back atomically."
+                    : string.Empty;
                 return CommandResult.Fail("ATOMIC_UNSUPPORTED_COMMANDS: " + string.Join(", ", unsupported) +
-                    " cannot run inside one AutoCAD transaction. Use atomic=false or call them separately. The batch was not started.");
+                    " cannot run inside one AutoCAD transaction." + externalNote +
+                    " Use atomic=false or call them separately. The batch was not started.");
+            }
             if (beginTransaction == null)
                 return CommandResult.Fail("ATOMIC_BATCH_UNAVAILABLE: this host cannot open an outer transaction. The batch was not started.");
 

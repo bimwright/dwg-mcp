@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Harden document identity and path validation: guard disposed `Document`/`Database` objects and `ObjectDisposedException` across `DocumentChangeCapture.DrawingKey`, `DocumentTargetGuard`, `AcadReportResolver`, and `HealthHandler`, handle invalid-character drawing titles safely on `net48` and `.NET`, and reject URI schemes (such as `x://...`) and invalid Windows path characters (`<`, `>`, `"`, `|`, `?`, `*`) in `DrawingSessionContract.IsAbsolutePath`.
+- Refuse `insert_block` with a non-empty `block_path` inside `atomic=true` batches before starting the outer transaction (`ATOMIC_UNSUPPORTED_COMMANDS`), since importing an external DWG via `Database.Insert` runs outside the nested transaction and cannot be guaranteed to roll back atomically. Already-loaded `insert_block` calls remain allowed in atomic batches, and external `block_path` imports remain allowed with `atomic=false` or direct calls.
 
 ## 2.6.2 - 2026-12-28
 

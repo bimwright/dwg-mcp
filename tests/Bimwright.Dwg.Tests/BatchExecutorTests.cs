@@ -749,5 +749,127 @@ namespace Bimwright.Dwg.Tests
             Assert.True(JToken.DeepEquals(entities, body["results"][0]["result"]));
             Assert.Equal("skipped", body["results"][1].Value<string>("outcome"));
         }
+
+        [Theory]
+        [InlineData("{}")]
+        [InlineData("{\"block_name\":\"VALVE\"}")]
+        [InlineData("{\"block_name\":\"VALVE\",\"block_path\":null}")]
+        [InlineData("{\"block_name\":\"VALVE\",\"block_path\":\"\"}")]
+        [InlineData("{\"block_name\":\"VALVE\",\"block_path\":\"   \"}")]
+        public void Atomic_allows_insert_block_without_external_block_path(string paramsJson)
+        {
+            var tx = new FakeTransaction();
+            var executed = new List<string>();
+            var itemParams = JObject.Parse(paramsJson);
+            Assert.True(BatchContract.SupportsAtomic("insert_block"));
+            Assert.True(BatchContract.SupportsAtomic("insert_block", itemParams));
+
+            var request = new JObject
+            {
+                ["commands"] = new JArray
+                {
+                    new JObject { ["cmd"] = "  insert_block  ", ["params"] = itemParams }
+                },
+                ["atomic"] = true
+            };
+            var result = BatchExecutor.Run(request, (cmd, _) =>
+            {
+                executed.Add(cmd);
+                return CommandResult.Success(new { handle = "2A" });
+            }, () => tx);
+
+            Assert.True(result.Ok, result.Error);
+            Assert.Equal(new[] { "insert_block" }, executed);
+            Assert.Equal(1, tx.Commits);
+            Assert.Equal(0, tx.Aborts);
+        }
+
+        [Theory]
+        [InlineData("insert_block", "{\"block_name\":\"VALVE\",\"block_path\":\"C:\\\\Blocks\\\\valve.dwg\"}")]
+        [InlineData(" insert_block ", "{\"block_name\":\"VALVE\",\"block_path\":\"C:\\\\Blocks\\\\valve.dwg\"}")]
+        [InlineData("insert_block", "{\"block_name\":\"VALVE\",\"block_path\":123}")]
+        public void Atomic_refuses_insert_block_with_block_path_before_starting_transaction(string cmdName, string paramsJson)
+        {
+            var executed = 0;
+            var begun = 0;
+            var itemParams = JObject.Parse(paramsJson);
+            Assert.False(BatchContract.SupportsAtomic(cmdName.Trim(), itemParams));
+
+            var request = new JObject
+            {
+                ["commands"] = new JArray
+                {
+                    new JObject { ["cmd"] = "create_line", ["params"] = new JObject() },
+                    new JObject { ["cmd"] = cmdName, ["params"] = itemParams }
+                },
+                ["atomic"] = true
+            };
+            var result = BatchExecutor.Run(request,
+                (_, _) => { executed++; return CommandResult.Success(null); },
+                () => { begun++; return new FakeTransaction(); });
+
+            Assert.False(result.Ok);
+            Assert.Equal(0, executed);
+            Assert.Equal(0, begun);
+            Assert.StartsWith("ATOMIC_UNSUPPORTED_COMMANDS:", result.Error, StringComparison.Ordinal);
+            Assert.Contains("block_path", result.Error, StringComparison.Ordinal);
+            Assert.Contains("Database.Insert", result.Error, StringComparison.Ordinal);
+            Assert.Contains("atomic=false", result.Error, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void Atomic_refusal_reports_both_external_block_import_and_other_unsupported_commands()
+        {
+            var executed = 0;
+            var begun = 0;
+            var request = new JObject
+            {
+                ["commands"] = new JArray
+                {
+                    new JObject { ["cmd"] = "zoom_extents", ["params"] = new JObject() },
+                    new JObject { ["cmd"] = "insert_block", ["params"] = new JObject { ["block_name"] = "VALVE", ["block_path"] = @"C:\Blocks\valve.dwg" } }
+                },
+                ["atomic"] = true
+            };
+            var result = BatchExecutor.Run(request,
+                (_, _) => { executed++; return CommandResult.Success(null); },
+                () => { begun++; return new FakeTransaction(); });
+
+            Assert.False(result.Ok);
+            Assert.Equal(0, executed);
+            Assert.Equal(0, begun);
+            Assert.StartsWith("ATOMIC_UNSUPPORTED_COMMANDS:", result.Error, StringComparison.Ordinal);
+            Assert.Contains("zoom_extents", result.Error, StringComparison.Ordinal);
+            Assert.Contains("insert_block (block_path)", result.Error, StringComparison.Ordinal);
+            Assert.Contains("Database.Insert", result.Error, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void Non_atomic_batch_still_allows_insert_block_with_block_path()
+        {
+            var executed = new List<string>();
+            var begun = 0;
+            var request = new JObject
+            {
+                ["commands"] = new JArray
+                {
+                    new JObject
+                    {
+                        ["cmd"] = "insert_block",
+                        ["params"] = new JObject { ["block_name"] = "VALVE", ["block_path"] = @"C:\Blocks\valve.dwg" }
+                    }
+                },
+                ["atomic"] = false
+            };
+            var result = BatchExecutor.Run(request, (cmd, _) =>
+            {
+                executed.Add(cmd);
+                return CommandResult.Success(new { handle = "2B", imported = true });
+            }, () => { begun++; return new FakeTransaction(); });
+
+            Assert.True(result.Ok, result.Error);
+            Assert.Equal(new[] { "insert_block" }, executed);
+            Assert.Equal(0, begun);
+        }
     }
 }
