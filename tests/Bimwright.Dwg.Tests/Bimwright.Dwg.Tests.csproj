@@ -130,6 +130,8 @@
     <Compile Include="..\..\src\shared\Infrastructure\CommandDispatcher.Core.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Infrastructure\PluginTarget.cs" LinkBase="Shared\Infrastructure" />
     <Compile Include="..\..\src\shared\Handlers\Drawing\SessionDrawingHandlers.cs" LinkBase="Shared\Handlers\Drawing" />
+    <Compile Include="..\..\src\shared\Handlers\HealthHandler.cs" LinkBase="Shared\Handlers" />
+    <Compile Include="..\..\src\shared\Reports\Acad\AcadReportResolver.cs" LinkBase="Shared\Reports\Acad" />
   </ItemGroup>
   <Target Name="CopyScriptingProbe" AfterTargets="Build">
     <ItemGroup><ScriptingProbeFiles Include="../Bimwright.Dwg.Scripting.Probe/bin/$(Configuration)/net8.0/**/*" /></ItemGroup>

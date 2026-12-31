@@ -3,7 +3,10 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.DatabaseServices;
 using Bimwright.Dwg.Plugin;
+using Bimwright.Dwg.Plugin.Handlers;
+using Bimwright.Dwg.Plugin.Reports.Acad;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -107,6 +110,129 @@ namespace Bimwright.Dwg.Tests
 
             if (refusal == null) Assert.Null(error);
             else Assert.StartsWith(refusal, Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void Capture_and_Id_handle_disposed_or_throwing_document_without_throwing()
+        {
+            var disposed = new Document
+            {
+                IsDisposed = true,
+                NameFactory = () => throw new InvalidOperationException("Name must not be read when Document.IsDisposed is true.")
+            };
+            Assert.Null(DocumentTargetGuard.Id(disposed));
+            var disposedReceipt = DocumentTargetGuard.Capture(disposed);
+            Assert.Null(disposedReceipt.Value<string>("document_id"));
+            Assert.Null(disposedReceipt.Value<string>("document_title"));
+            Assert.Equal(Process.GetCurrentProcess().Id, disposedReceipt.Value<int>("pid"));
+
+            var throwingDisposed = new Document { NameFactory = () => throw new ObjectDisposedException("Document") };
+            var disposedExReceipt = DocumentTargetGuard.Capture(throwingDisposed);
+            Assert.Null(disposedExReceipt.Value<string>("document_id"));
+            Assert.Null(disposedExReceipt.Value<string>("document_title"));
+
+            var throwingAcad = new Document { NameFactory = () => throw new Autodesk.AutoCAD.Runtime.Exception() };
+            var acadExReceipt = DocumentTargetGuard.Capture(throwingAcad);
+            Assert.Null(acadExReceipt.Value<string>("document_id"));
+            Assert.Null(acadExReceipt.Value<string>("document_title"));
+        }
+
+        [Fact]
+        public void AcadReportResolver_Describe_handles_disposed_and_invalid_name_documents_safely()
+        {
+            Assert.Null(AcadReportResolver.Describe(null));
+
+            var disposedDoc = new Document
+            {
+                IsDisposed = true,
+                IsNamedDrawing = true,
+                NameFactory = () => throw new InvalidOperationException("Name must not be read when Document.IsDisposed is true."),
+                DatabaseFactory = () => throw new InvalidOperationException("Database must not be read when Document.IsDisposed is true.")
+            };
+            Assert.Null(AcadReportResolver.Describe(disposedDoc));
+
+            var throwingNameDoc = new Document
+            {
+                NameFactory = () => throw new ObjectDisposedException("Document")
+            };
+            Assert.Null(AcadReportResolver.Describe(throwingNameDoc));
+
+            var disposedDbDoc = new Document
+            {
+                Name = @"C:\Work\Plan.dwg",
+                IsNamedDrawing = true,
+                Database = new Database
+                {
+                    IsDisposed = true,
+                    FilenameFactory = () => throw new InvalidOperationException("Filename must not be read when Database.IsDisposed is true.")
+                }
+            };
+            var describedDisposedDb = AcadReportResolver.Describe(disposedDbDoc);
+            Assert.NotNull(describedDisposedDb);
+            Assert.Equal("Plan.dwg", describedDisposedDb.Title);
+            Assert.Null(describedDisposedDb.Path);
+            Assert.Equal("Plan", describedDisposedDb.MatchName);
+
+            var invalidNameDoc = new Document
+            {
+                Name = @"C:\Work\bad|name.dwg",
+                IsNamedDrawing = true,
+                Database = new Database
+                {
+                    FilenameFactory = () => throw new ArgumentException("Illegal characters in path.")
+                }
+            };
+            var describedInvalid = AcadReportResolver.Describe(invalidNameDoc);
+            Assert.NotNull(describedInvalid);
+            Assert.Equal("bad|name.dwg", describedInvalid.Title);
+            Assert.Null(describedInvalid.Path);
+            Assert.Equal("bad|name", describedInvalid.MatchName);
+        }
+
+        [Fact]
+        public void HealthHandler_Read_handles_disposed_and_invalid_name_active_documents()
+        {
+            var previous = Application.DocumentManager;
+            var identity = new JObject { ["host_year"] = 2027, ["process_id"] = Process.GetCurrentProcess().Id };
+            DocumentInvoker.Initialize();
+            try
+            {
+                var disposed = new Document
+                {
+                    IsDisposed = true,
+                    NameFactory = () => throw new InvalidOperationException("Name must not be read when Document.IsDisposed is true.")
+                };
+                Application.DocumentManager = new DocumentCollection { MdiActiveDocument = disposed };
+                var disposedHealth = (JObject)HealthHandler.Read(identity).Result;
+                Assert.True(disposedHealth.Value<bool>("ok"));
+                Assert.False(disposedHealth.Value<bool>("has_active_document"));
+                Assert.Null(disposedHealth.Value<string>("document_title"));
+                Assert.Equal(JTokenType.Null, disposedHealth["is_quiescent"].Type);
+                Assert.Null(disposedHealth["target"].Value<string>("document_id"));
+
+                var throwingMidProbe = new Document
+                {
+                    NameFactory = () => throw new ObjectDisposedException("Document")
+                };
+                Application.DocumentManager = new DocumentCollection { MdiActiveDocument = throwingMidProbe };
+                var midProbeHealth = (JObject)HealthHandler.Read(identity).Result;
+                Assert.True(midProbeHealth.Value<bool>("ok"));
+                Assert.False(midProbeHealth.Value<bool>("has_active_document"));
+                Assert.Null(midProbeHealth.Value<string>("document_title"));
+
+                var invalidName = new Document { Name = @"C:\Work\bad|name.dwg" };
+                Application.DocumentManager = new DocumentCollection { MdiActiveDocument = invalidName };
+                var invalidNameHealth = (JObject)HealthHandler.Read(identity).Result;
+                Assert.True(invalidNameHealth.Value<bool>("ok"));
+                Assert.True(invalidNameHealth.Value<bool>("has_active_document"));
+                Assert.Equal("bad|name.dwg", invalidNameHealth.Value<string>("document_title"));
+                Assert.True(invalidNameHealth.Value<bool>("is_quiescent"));
+            }
+            finally
+            {
+                DocumentInvoker.Shutdown();
+                Application.DocumentManager = previous;
+            }
         }
     }
 }

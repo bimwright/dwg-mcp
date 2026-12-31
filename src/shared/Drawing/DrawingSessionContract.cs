@@ -60,11 +60,15 @@ namespace Bimwright.Dwg.Plugin
             return path;
         }
 
+        private static readonly char[] InvalidWindowsPathChars = { '<', '>', '"', '|', '?', '*' };
+
         public static bool IsAbsolutePath(string path)
         {
             if (string.IsNullOrWhiteSpace(path)) return false;
+            if (path.IndexOf("://", StringComparison.Ordinal) >= 0) return false;
             // Device paths are intentionally unsupported; accept ordinary drive/UNC paths only.
             if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)) return false;
+            if (path.IndexOfAny(InvalidWindowsPathChars) >= 0 || path.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return false;
             if (path.Length >= 3 && char.IsLetter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/')) return true;
             if (!path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
             var parts = path.Substring(2).Split('\\');

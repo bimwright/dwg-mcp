@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Harden document identity and path validation: guard disposed `Document`/`Database` objects and `ObjectDisposedException` across `DocumentChangeCapture.DrawingKey`, `DocumentTargetGuard`, `AcadReportResolver`, and `HealthHandler`, handle invalid-character drawing titles safely on `net48` and `.NET`, and reject URI schemes (such as `x://...`) and invalid Windows path characters (`<`, `>`, `"`, `|`, `?`, `*`) in `DrawingSessionContract.IsAbsolutePath`.
+
 ## 2.6.2 - 2026-12-28
 
 Privacy documentation and unified update-check opt-out, Russian UI localization (#62), zero-shader own-thread compact activity toast and quieter update card, per-year installer selection, culture-invariant number handling, and fixes for Paper Space capture, AutoCAD 2024 associative bookkeeping, and `dwg_send_code` cancellation reporting (#58).
