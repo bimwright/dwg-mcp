@@ -106,6 +106,9 @@ namespace Bimwright.Dwg.Server
                 }
                 var health = response?.Result as JObject;
                 stamp = health?["target"] as JObject;
+                if (response?.Id == id && response.Ok == false
+                    && response.Error?.StartsWith(ClientSandbox.Code + ":", StringComparison.Ordinal) == true)
+                    throw new InvalidOperationException(response.Error);
                 if (response?.Id == id && (response.Ok && health?.Value<bool?>("ok") == true && stamp?.Value<int?>("protocol") != 1
                     || !response.Ok && response.Error == "unknown command: health"))
                     throw new InvalidOperationException("PAIRING_REQUIRED: gateway and plugin must both support target/document guards. Update them together; previous binding was preserved.");
@@ -152,6 +155,8 @@ namespace Bimwright.Dwg.Server
                     {
                         var healthId = Guid.NewGuid().ToString("N");
                         var health = await SendToAsync(call, "health", new JObject(), healthId, Timeout, true, bindTask: false);
+                        if (health?.Ok == false && health.Error?.StartsWith(ClientSandbox.Code + ":", StringComparison.Ordinal) == true)
+                            return Error(requestId, health.Error);
                         if (health?.Id != healthId || health.Ok != true ||
                             (health.Result as JObject)?.Value<int?>("script_inputs_version") != ScriptInputContract.Version)
                             return Error(requestId, "SCRIPT_INPUTS_UNSUPPORTED: the plugin did not confirm data/compile_only support. No script was sent or executed. Update gateway and plugin together.");
@@ -171,6 +176,8 @@ namespace Bimwright.Dwg.Server
                         var batchParams = parameters as JToken ?? (parameters == null ? null : JToken.FromObject(parameters));
                         var healthId = Guid.NewGuid().ToString("N");
                         var health = await SendToAsync(call, "health", new JObject(), healthId, Timeout, true, bindTask: false);
+                        if (health?.Ok == false && health.Error?.StartsWith(ClientSandbox.Code + ":", StringComparison.Ordinal) == true)
+                            return Error(requestId, health.Error);
                         var healthResult = health?.Id == healthId && health.Ok ? health.Result as JObject : null;
                         if (BatchContract.IsAtomic(batchParams) &&
                             healthResult?.Value<int?>("atomic_batch_version") != BatchContract.AtomicVersion)
@@ -187,6 +194,8 @@ namespace Bimwright.Dwg.Server
 
                         var healthId = Guid.NewGuid().ToString("N");
                         var health = await SendToAsync(call, "health", new JObject(), healthId, Timeout, true, bindTask: false);
+                        if (health?.Ok == false && health.Error?.StartsWith(ClientSandbox.Code + ":", StringComparison.Ordinal) == true)
+                            return Error(requestId, health.Error);
                         if (health?.Id != healthId || health.Ok != true
                             || (health.Result as JObject)?.Value<int?>("report_changes_version") != ReportChanges.Version)
                             return Error(requestId, "REPORT_HISTORY_UNSUPPORTED: the plugin did not confirm call reference support. No report was saved.");
@@ -307,11 +316,15 @@ namespace Bimwright.Dwg.Server
         internal static string FormatPipePidMismatchError(string pipeName, int expectedPid, uint actualPid) =>
             $"TARGET_UNAVAILABLE: refused pipe '{pipeName}' because server PID {actualPid} does not match expected target PID {expectedPid}.";
 
+        /// <summary>Test seam: runs immediately before NamedPipeClientStream.ConnectAsync.</summary>
+        internal static readonly AsyncLocal<Action<string>> BeforePipeConnectForTests = new AsyncLocal<Action<string>>();
+
         internal static async Task<McpResponse> SendPipeAsync(DiscoveryInfo discovery, string requestId, string json, TimeSpan readTimeout, string command, Func<Func<Task>, Task> write, bool verifyServerPid = true)
         {
             using var pipe = CreatePipeClient(discovery.PipeName);
             try
             {
+                BeforePipeConnectForTests.Value?.Invoke(discovery.PipeName);
                 var connectTask = pipe.ConnectAsync((int)Timeout.TotalMilliseconds);
                 if (await Task.WhenAny(connectTask, Task.Delay(Timeout)) != connectTask)
                     return Error(requestId, "plugin pipe connect timeout");
@@ -319,7 +332,10 @@ namespace Bimwright.Dwg.Server
             }
             catch (UnauthorizedAccessException)
             {
-                return Error(requestId, FormatPipeAccessDeniedError(discovery.PipeName));
+                var sandbox = ClientSandbox.ForPipeAccessDenied(AuthToken.DefaultRoot);
+                return Error(requestId, sandbox.Detected
+                    ? ClientSandbox.MessageFor(sandbox)
+                    : FormatPipeAccessDeniedError(discovery.PipeName));
             }
 
             if (verifyServerPid && discovery.Pid > 0 && !VerifyPipeServerPid(pipe, discovery.Pid, out var actualPid))
