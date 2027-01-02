@@ -106,6 +106,50 @@ namespace Bimwright.Dwg.Tests
             if (OperatingSystem.IsWindows()) Assert.False(ClientSandbox.ProbeTokenIsAppContainer());
             else Assert.Null(ClientSandbox.ProbeTokenIsAppContainer());
         }
+
+        [Theory]
+        [InlineData(0x0000u, true)]
+        [InlineData(0x1000u, true)]
+        [InlineData(0x1FFFu, true)]
+        [InlineData(0x2000u, false)]
+        [InlineData(0x3000u, false)]
+        [InlineData(0x4000u, false)]
+        public void FC_TGT_07_low_integrity_check_flags_only_levels_below_medium(uint rid, bool expectedLow)
+            => Assert.Equal(expectedLow, ClientSandbox.IsLowIntegrity(rid));
+
+        [Fact]
+        public void FC_TGT_07_null_integrity_level_is_not_flagged_as_low()
+            => Assert.False(ClientSandbox.IsLowIntegrity(null));
+
+        [Fact]
+        public void FC_TGT_07_pipe_access_denied_classifier_prefers_appcontainer_then_low_integrity_then_none()
+        {
+            var ac = ClientSandbox.Classify(true, Normal);
+            var both = ClientSandbox.ClassifyPipeAccessDenied(ac, 0x1000u);
+            Assert.True(both.Detected);
+            Assert.Equal(ClientSandbox.KindAppContainer, both.Kind);
+
+            var low = ClientSandbox.ClassifyPipeAccessDenied(ClientSandboxResult.None, 0x1000u);
+            Assert.True(low.Detected);
+            Assert.Equal(ClientSandbox.KindLowIntegrity, low.Kind);
+            Assert.Equal(new[] { ClientSandbox.EvidenceLowIntegrity }, low.Evidence);
+
+            Assert.False(ClientSandbox.ClassifyPipeAccessDenied(ClientSandboxResult.None, 0x2000u).Detected);
+            Assert.False(ClientSandbox.ClassifyPipeAccessDenied(ClientSandboxResult.None, null).Detected);
+        }
+
+        [Fact]
+        public void FC_TGT_07_integrity_probe_reads_this_test_process_as_medium_or_higher()
+        {
+            var rid = ClientSandbox.ProbeTokenIntegrityLevel();
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.NotNull(rid);
+                Assert.True(rid.Value >= ClientSandbox.MediumIntegrityRid, $"Expected >= 0x2000, got 0x{rid.Value:X}");
+                Assert.False(ClientSandbox.IsLowIntegrity(rid));
+            }
+            else Assert.Null(rid);
+        }
     }
 
     // FC-TGT-07: shell cases through the real server methods with the sandbox seam.
@@ -359,5 +403,112 @@ namespace Bimwright.Dwg.Tests
                     return true;
                 });
             });
+
+        [Fact]
+        public async Task FC_TGT_07_low_integrity_pipe_access_denied_reports_client_sandboxed_while_medium_keeps_elevation_guidance()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "dwg-lowil-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(root, "dwg-mcp"));
+            using var current = Process.GetCurrentProcess();
+            var pipeName = "BimwrightDwg-lowil-" + Guid.NewGuid().ToString("N");
+            File.WriteAllText(Path.Combine(root, "dwg-mcp", $"acad-2026-{current.Id}.json"), JsonConvert.SerializeObject(new DiscoveryInfo
+            {
+                Target = "2026",
+                TargetId = $"acad-2026-{current.Id}",
+                Pid = current.Id,
+                ProcessStartUtc = current.StartTime.ToUniversalTime(),
+                Transport = "pipe",
+                PipeName = pipeName,
+                Token = "test-tok"
+            }));
+
+            var previousConfig = ServerState.Config;
+            AuthToken.RootOverride.Value = root;
+            ClientSandbox.Override.Value = ClientSandboxResult.None;
+            PluginClient.BeforePipeConnectForTests.Value = _ => throw new UnauthorizedAccessException("Access to the path is denied.");
+            try
+            {
+                ServerState.Config = new DwgMcpConfig();
+
+                // Low integrity -> CLIENT_SANDBOXED on tool call, switch_target(verify=true), and health.
+                ClientSandbox.IntegrityRidOverride.Value = 0x1000u;
+                var lowClient = new PluginClient(() => AuthToken.Resolve());
+                var toolReply = await lowClient.SendAsync("list_open_documents", new JObject());
+                Assert.False(toolReply.Ok);
+                Assert.Equal(ClientSandbox.LowIntegrityMessage, toolReply.Error);
+                Assert.DoesNotContain("elevation", toolReply.Error);
+
+                var switchEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    new PluginClient(() => AuthToken.Resolve()).SwitchTargetAsync($"pid:{current.Id}", verify: true));
+                Assert.Equal(ClientSandbox.LowIntegrityMessage, switchEx.Message);
+
+                using var http = new HttpClient(new ReleaseUpdateCheckTests.Handler());
+                var healthReply = await new HealthTools(new PluginClient(() => AuthToken.Resolve()), new ReleaseUpdateCheck(http), Gateway()).Health();
+                Assert.True(healthReply.IsError);
+                var health = Data(healthReply);
+                Assert.Equal(ClientSandbox.Code, health["error"].Value<string>("code"));
+                Assert.Equal(ClientSandbox.LowIntegrityMessage, health["error"].Value<string>("message"));
+                Assert.NotNull(health["sandbox"]);
+                Assert.Equal(ClientSandbox.KindLowIntegrity, health["sandbox"].Value<string>("kind"));
+                Assert.Equal(new[] { ClientSandbox.EvidenceLowIntegrity }, health["sandbox"]["evidence"].Values<string>());
+
+                // Medium integrity -> keeps TARGET_UNAVAILABLE user/elevation guidance.
+                ClientSandbox.IntegrityRidOverride.Value = 0x2000u;
+                var medReply = await new PluginClient(() => AuthToken.Resolve()).SendAsync("list_open_documents", new JObject());
+                Assert.False(medReply.Ok);
+                Assert.StartsWith("TARGET_UNAVAILABLE:", medReply.Error);
+                Assert.Contains("elevation", medReply.Error);
+
+                var medHealthReply = await new HealthTools(new PluginClient(() => AuthToken.Resolve()), new ReleaseUpdateCheck(http), Gateway()).Health();
+                Assert.True(medHealthReply.IsError);
+                var medHealth = Data(medHealthReply);
+                Assert.Equal("TARGET_UNAVAILABLE", medHealth["error"].Value<string>("code"));
+                Assert.Null(medHealth["sandbox"]);
+            }
+            finally
+            {
+                ServerState.Config = previousConfig;
+                AuthToken.RootOverride.Value = null;
+                ClientSandbox.Override.Value = null;
+                ClientSandbox.IntegrityRidOverride.Value = null;
+                PluginClient.BeforePipeConnectForTests.Value = null;
+                try { Directory.Delete(root, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public async Task FC_TGT_07_low_integrity_keeps_autocad_2022_2024_tcp_working()
+        {
+            using var fake = new FakePluginServer(line =>
+            {
+                var request = JObject.Parse(line);
+                return new JObject
+                {
+                    ["id"] = request["id"], ["ok"] = true,
+                    ["result"] = new JObject { ["ok"] = true, ["documents"] = new JArray() }
+                }.ToString(Formatting.None);
+            });
+            ClientSandbox.IntegrityRidOverride.Value = 0x1000u;
+            try
+            {
+                await InScope(false, async _ =>
+                {
+                    var client = new PluginClient(() => AuthToken.Resolve());
+                    var response = await client.SendAsync("list_open_documents", new JObject());
+                    Assert.True(response.Ok, response.Error);
+
+                    using var http = new HttpClient(new ReleaseUpdateCheckTests.Handler());
+                    var healthReply = await new HealthTools(new PluginClient(() => AuthToken.Resolve()), new ReleaseUpdateCheck(http), Gateway()).Health();
+                    Assert.False(healthReply.IsError);
+                    var health = Data(healthReply);
+                    Assert.True(health.Value<bool>("host_connected"));
+                    Assert.Null(health["sandbox"]);
+                }, fake.Port);
+            }
+            finally
+            {
+                ClientSandbox.IntegrityRidOverride.Value = null;
+            }
+        }
     }
 }

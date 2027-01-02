@@ -84,9 +84,11 @@ namespace Bimwright.Dwg.Server.Tools
 
             HealthRuntimeInfo.Enrich(health, gateway, connected);
             health["binding"] = client.CurrentTarget;
-            // FC-TGT-07: report the client sandbox only when detected, so normal health is unchanged.
+            // FC-TGT-07: report the client sandbox when detected (AppContainer, or low-integrity pipe denial).
             var root = AuthToken.DefaultRoot;
             var sandbox = ClientSandbox.Detect(root);
+            if (!sandbox.Detected && string.Equals(health["error"]?.Value<string>("code"), ClientSandbox.Code, StringComparison.Ordinal))
+                sandbox = ClientSandbox.ForPipeAccessDenied(root);
             if (sandbox.Detected) health["sandbox"] = ClientSandbox.Report(sandbox, AuthToken.JsonDiscoveryDir(root));
             if (ServerState.Config is { IsConfigCorrupt: true } corruptConfig)
                 health["config"] = new JObject
